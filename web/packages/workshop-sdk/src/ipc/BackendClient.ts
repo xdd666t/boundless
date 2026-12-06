@@ -1,0 +1,294 @@
+import type { BoundlessHostAction } from "@boundless/fusion";
+import type { LocalFileRef } from "../foundation";
+import type {
+  BackendEventTopicMap,
+  KnownBackendEventTopic,
+  KnownRpcMethod,
+  RpcMethodMap,
+} from "./index";
+
+interface RPCResponseEnvelope<T> {
+  readonly requestId?: string;
+  readonly ok: boolean;
+  readonly result?: T;
+  readonly error?: {
+    readonly code?: string;
+    readonly message?: string;
+  };
+}
+
+export class BackendRpcError extends Error {
+  public readonly code: string;
+  public constructor(code: string, message: string) {
+    super(message);
+    this.name = "BackendRpcError";
+    this.code = code;
+  }
+}
+
+export type HostActionDelegate = (
+  action: BoundlessHostAction,
+  params?: Record<string, unknown>,
+) => Promise<unknown>;
+
+const DELEGATED_HOST_METHODS: Readonly<Record<string, BoundlessHostAction>> = {
+  "host.pickFile": "pickFile",
+  "host.pickFiles": "pickFiles",
+  "host.pickDirectory": "pickDirectory",
+  "host.saveFileAs": "saveFileAs",
+  "host.openPath": "openPath",
+  "host.showInFolder": "showInFolder",
+  "host.openExternal": "openExternal",
+  "host.writeClipboard": "writeClipboard",
+  "host.readClipboard": "readClipboard",
+};
+
+export class BackendClient {
+  private httpBaseUrl = "";
+  private sessionToken = "";
+  private nativeBackend = false;
+  private hostActionDelegate: HostActionDelegate | null = null;
+  private reqCounter = 0;
+  private eventSource: EventSource | null = null;
+  private closed = false;
+  private readonly topicListeners = new Map<string, Set<(payload: unknown) => void>>();
+
+  public constructor(opts?: {
+    baseUrl?: string;
+    sessionToken?: string;
+    nativeBackend?: boolean;
+  }) {
+    if (opts?.baseUrl) this.setHttpBaseUrl(opts.baseUrl);
+    if (opts?.sessionToken) this.setSessionToken(opts.sessionToken);
+    if (opts?.nativeBackend !== undefined) this.nativeBackend = opts.nativeBackend;
+  }
+
+  public setHttpBaseUrl(url: string): void {
+    const clean = url.trim().replace(/\/+$/, "");
+    if (clean) this.httpBaseUrl = clean;
+  }
+
+  public getHttpBaseUrl(): string {
+    return this.httpBaseUrl;
+  }
+
+  public setSessionToken(token: string): void {
+    const clean = token.trim();
+    if (clean) this.sessionToken = clean;
+  }
+
+  public getSessionToken(): string {
+    return this.sessionToken;
+  }
+
+  public setNativeBackendAvailable(available: boolean): void {
+    this.nativeBackend = available;
+    if (available && this.topicListeners.size > 0) {
+      this.ensureEventStream();
+    }
+  }
+
+  public isNativeBackendAvailable(): boolean {
+    return this.nativeBackend;
+  }
+
+  public setHostActionDelegate(delegate: HostActionDelegate | null): void {
+    this.hostActionDelegate = delegate;
+  }
+
+  public isUsingNativeIPC(): boolean {
+    return this.nativeBackend || this.hostActionDelegate !== null;
+  }
+
+  public startWindowDrag(): void {
+    // 嵌入态由宿主顶栏处理窗口拖拽
+  }
+
+  private buildAuthHeaders(extra?: HeadersInit): Headers {
+    const headers = new Headers(extra);
+    if (this.sessionToken && !headers.has("X-Boundless-Token")) {
+      headers.set("X-Boundless-Token", this.sessionToken);
+    }
+    return headers;
+  }
+
+  public resolveStreamUrl(refOrToken: string | LocalFileRef): string {
+    if (typeof refOrToken !== "string") {
+      if (refOrToken.streamUrl.startsWith("http://") || refOrToken.streamUrl.startsWith("https://")) {
+        return refOrToken.streamUrl;
+      }
+      return `${this.getHttpBaseUrl()}/api/local-file/${refOrToken.token}`;
+    }
+    if (refOrToken.startsWith("http://") || refOrToken.startsWith("https://")) return refOrToken;
+    return `${this.getHttpBaseUrl()}/api/local-file/${refOrToken}`;
+  }
+
+  public resolveApiUrl(apiPath: string): string {
+    const clean = apiPath.startsWith("/") ? apiPath : `/${apiPath}`;
+    return `${this.getHttpBaseUrl()}${clean}`;
+  }
+
+  public async fetchBinaryResponse(apiPath: string, init?: RequestInit): Promise<Response> {
+    if (!this.nativeBackend) {
+      throw new BackendRpcError(
+        "NATIVE_BACKEND_UNAVAILABLE",
+        "当前处于纯 Web 模式，该能力需连接本地无界引擎 (boundlessd)",
+      );
+    }
+    const headers = this.buildAuthHeaders(init?.headers);
+    return fetch(this.resolveApiUrl(apiPath), { ...init, headers });
+  }
+
+  public async stageFile(file: File): Promise<LocalFileRef> {
+    if (!this.nativeBackend) {
+      throw new BackendRpcError(
+        "NATIVE_BACKEND_UNAVAILABLE",
+        "纯 Web 模式不支持本地磁盘暂存",
+      );
+    }
+    const endpoint = `${this.getHttpBaseUrl()}/api/stage-file?name=${encodeURIComponent(file.name || "pasted.bin")}`;
+    const resp = await fetch(endpoint, {
+      method: "POST",
+      headers: this.buildAuthHeaders({
+        "Content-Type": file.type || "application/octet-stream",
+        "X-File-Name": encodeURIComponent(file.name || "pasted.bin"),
+      }),
+      body: file,
+    });
+    const parsed = (await resp.json().catch(() => null)) as { ok?: boolean; file?: LocalFileRef; error?: string } | null;
+    if (!resp.ok || !parsed?.ok || !parsed.file) {
+      throw new BackendRpcError(`HTTP_${resp.status}`, parsed?.error ?? `暂存本地文件失败 (${file.name})`);
+    }
+    const f = parsed.file;
+    return {
+      ...f,
+      name: decodeURIComponent(f.name || file.name),
+      streamUrl: this.resolveStreamUrl(f),
+    };
+  }
+
+  public async stageFiles(files: FileList | readonly File[]): Promise<LocalFileRef[]> {
+    const out: LocalFileRef[] = [];
+    for (const file of Array.from(files)) {
+      out.push(await this.stageFile(file));
+    }
+    return out;
+  }
+
+  public async registerLocalFiles(paths: readonly string[]): Promise<LocalFileRef[]> {
+    const cleaned = paths.map((p) => p.trim()).filter(Boolean);
+    if (cleaned.length === 0 || !this.nativeBackend) return [];
+    const res = await this.call("host.registerLocalFiles", { paths: cleaned });
+    const raw = (res.files ?? []) as LocalFileRef[];
+    return raw.map((f) => ({ ...f, streamUrl: this.resolveStreamUrl(f) }));
+  }
+
+  public call<M extends KnownRpcMethod>(
+    method: M,
+    params?: RpcMethodMap[M]["req"],
+  ): Promise<RpcMethodMap[M]["resp"]>;
+  public call<T = unknown>(method: string, params?: unknown): Promise<T>;
+  public async call<T = unknown>(method: string, params?: unknown): Promise<T> {
+    // 优先通过宿主桥接执行系统原生对话框/文件打开/剪贴板（例如由 Mote 桌面壳弹出归属主窗的 Win32 文件选择器）
+    const delegatedAction = DELEGATED_HOST_METHODS[method];
+    if (delegatedAction && this.hostActionDelegate) {
+      try {
+        return (await this.hostActionDelegate(
+          delegatedAction,
+          (params ?? {}) as Record<string, unknown>,
+        )) as T;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "";
+        if (msg !== "HOST_UNSUPPORTED") {
+          throw err;
+        }
+      }
+    }
+
+    if (!this.nativeBackend) {
+      throw new BackendRpcError(
+        "NATIVE_BACKEND_UNAVAILABLE",
+        `当前处于纯 Web 模式，${method} 需要连接本地无界引擎 (boundlessd)`,
+      );
+    }
+
+    this.reqCounter += 1;
+    const requestId = `bl-req-${Date.now()}-${this.reqCounter}`;
+    const response = await fetch(`${this.getHttpBaseUrl()}/api/rpc`, {
+      method: "POST",
+      headers: this.buildAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        requestId,
+        method,
+        params: params ?? {},
+      }),
+    });
+
+    const envelope = (await response.json().catch(() => null)) as RPCResponseEnvelope<T> | null;
+    if (!response.ok || !envelope?.ok) {
+      throw new BackendRpcError(
+        envelope?.error?.code ?? `HTTP_${response.status}`,
+        envelope?.error?.message ?? `RPC 调用失败 (${method})`,
+      );
+    }
+    return envelope.result as T;
+  }
+
+  public subscribe<K extends KnownBackendEventTopic>(
+    topic: K,
+    listener: (payload: BackendEventTopicMap[K]) => void,
+  ): () => void {
+    let bucket = this.topicListeners.get(topic);
+    if (!bucket) {
+      bucket = new Set();
+      this.topicListeners.set(topic, bucket);
+    }
+    const wrapped = listener as (payload: unknown) => void;
+    bucket.add(wrapped);
+    if (this.nativeBackend) {
+      this.ensureEventStream();
+    }
+    return () => {
+      bucket?.delete(wrapped);
+    };
+  }
+
+  private ensureEventStream(): void {
+    if (this.closed || this.eventSource || !this.nativeBackend || typeof window === "undefined") {
+      return;
+    }
+    if (typeof EventSource !== "function") return;
+    const qs = this.sessionToken ? `?token=${encodeURIComponent(this.sessionToken)}` : "";
+    const es = new EventSource(`${this.getHttpBaseUrl()}/api/events${qs}`);
+    es.onmessage = (msg) => {
+      try {
+        const parsed = JSON.parse(msg.data) as { topic?: string; payload?: unknown };
+        if (typeof parsed.topic === "string") {
+          this.dispatchEvent(parsed.topic, parsed.payload);
+        }
+      } catch {
+        // ignore keepalive
+      }
+    };
+    this.eventSource = es;
+  }
+
+  private dispatchEvent(topic: string, payload: unknown): void {
+    const bucket = this.topicListeners.get(topic);
+    if (!bucket) return;
+    for (const fn of bucket) {
+      try {
+        fn(payload);
+      } catch {
+        // isolate subscriber errors
+      }
+    }
+  }
+
+  public close(): void {
+    this.closed = true;
+    this.eventSource?.close();
+    this.eventSource = null;
+    this.topicListeners.clear();
+  }
+}

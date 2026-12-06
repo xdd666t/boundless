@@ -1,0 +1,402 @@
+package sysgeek
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/xdd666t/boundless/backend/internal/core/foundation"
+)
+
+func TestAgeCryptoRenameDedupAndLANShare(t *testing.T) {
+	dir := t.TempDir()
+	paths, err := foundation.ResolveAppPaths(filepath.Join(dir, "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := NewRuntime(paths, nil, nil)
+	defer func() { _ = rt.Shutdown(context.Background()) }()
+
+	// 1. filippo.io/age 文件加密与解密往返
+	secretFile := filepath.Join(dir, "secret.txt")
+	if err = os.WriteFile(secretFile, []byte("mote-zero-trust-payload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	encRes, err := EncryptFileAge(secretFile, "", "strong-passphrase")
+	if err != nil {
+		t.Fatalf("EncryptFileAge failed: %v", err)
+	}
+	decPath := filepath.Join(dir, "restored.txt")
+	if _, err = DecryptFileAge(encRes.OutputPath, decPath, "strong-passphrase"); err != nil {
+		t.Fatalf("DecryptFileAge failed: %v", err)
+	}
+	got, _ := os.ReadFile(decPath)
+	if string(got) != "mote-zero-trust-payload" {
+		t.Fatalf("decrypted mismatch: %q", string(got))
+	}
+
+	// 2. 批量重命名与一键撤销
+	renDir := filepath.Join(dir, "rename")
+	_ = os.MkdirAll(renDir, 0o755)
+	_ = os.WriteFile(filepath.Join(renDir, "photo_a.jpg"), []byte("111"), 0o644)
+	_ = os.WriteFile(filepath.Join(renDir, "photo_b.jpg"), []byte("222"), 0o644)
+
+	req := RenamePlanRequest{DirPath: renDir, FindPattern: "photo_", ReplaceWith: "shot_"}
+	cnt, err := rt.ExecuteBatchRename(req)
+	if err != nil || cnt != 2 {
+		t.Fatalf("ExecuteBatchRename failed: cnt=%d err=%v", cnt, err)
+	}
+	if _, err = os.Stat(filepath.Join(renDir, "shot_a.jpg")); err != nil {
+		t.Fatalf("renamed file missing: %v", err)
+	}
+	undone, err := rt.UndoLastRename()
+	if err != nil || undone != 2 {
+		t.Fatalf("UndoLastRename failed: undone=%d err=%v", undone, err)
+	}
+	if _, err = os.Stat(filepath.Join(renDir, "photo_a.jpg")); err != nil {
+		t.Fatalf("original file not restored: %v", err)
+	}
+
+	// 3. 重复文件精确 SHA-256 去重
+	dupDir := filepath.Join(dir, "dup")
+	_ = os.MkdirAll(dupDir, 0o755)
+	payload := strings.Repeat("duplicate-data-", 200)
+	_ = os.WriteFile(filepath.Join(dupDir, "a.bin"), []byte(payload), 0o644)
+	_ = os.WriteFile(filepath.Join(dupDir, "b.bin"), []byte(payload), 0o644)
+	dedupRes, err := ScanDuplicates(context.Background(), dupDir, 100)
+	if err != nil || len(dedupRes.DuplicateGroups) != 1 || dedupRes.ReclaimableBytes != int64(len(payload)) {
+		t.Fatalf("ScanDuplicates unexpected: %+v err=%v", dedupRes, err)
+	}
+
+	// 4. 局域网快传启动 + PIN 校验 + 停止（同时验证跳过 198.18 TUN 虚拟网段）
+	lanStatus, err := rt.StartLANShare(dupDir, 0, false)
+	if err != nil || !lanStatus.Running || lanStatus.PinCode == "" {
+		t.Fatalf("StartLANShare failed: %+v err=%v", lanStatus, err)
+	}
+	if strings.Contains(lanStatus.URL, "198.18.") {
+		t.Fatalf("detectLANIPv4 should skip Clash/TUN 198.18.x.x, got %s", lanStatus.URL)
+	}
+	// 用本机回环地址测试 HTTP 服务响应避免系统防火墙拦截
+	localURL := lanStatus.URL
+	if idx := strings.Index(localURL, "://"); idx >= 0 {
+		rest := localURL[idx+3:]
+		if colon := strings.Index(rest, ":"); colon >= 0 {
+			localURL = "http://127.0.0.1" + rest[colon:]
+		}
+	}
+	client := &http.Client{Timeout: 3 * time.Second}
+	defer client.CloseIdleConnections()
+	resp, err := client.Get(localURL)
+	if err != nil {
+		t.Fatalf("LAN share GET failed: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "a.bin") {
+		t.Fatalf("unexpected LAN response: status=%d", resp.StatusCode)
+	}
+	rt.StopLANShare(context.Background())
+
+	// 5. 归档打包/浏览/解压、本地 Ripgrep/Go 搜索与大文件/空目录扫描
+	zipOut := filepath.Join(dir, "pack.zip")
+	if _, err = rt.CreateArchive(context.Background(), ArchiveCreateRequest{
+		InputPaths: []string{secretFile},
+		OutputPath: zipOut,
+		Format:     "zip",
+	}); err != nil {
+		t.Fatalf("CreateArchive failed: %v", err)
+	}
+	listed, err := rt.ListArchive(context.Background(), zipOut, "")
+	if err != nil || len(listed.Entries) == 0 {
+		t.Fatalf("ListArchive failed: %+v err=%v", listed, err)
+	}
+	searchRes, err := rt.RipgrepSearch(context.Background(), RipgrepSearchRequest{
+		RootDir: dir,
+		Pattern: "zero-trust",
+	})
+	if err != nil || len(searchRes.Matches) == 0 {
+		t.Fatalf("RipgrepSearch failed: %+v err=%v", searchRes, err)
+	}
+	emptyDir := filepath.Join(dir, "empty_child")
+	_ = os.MkdirAll(emptyDir, 0o755)
+	cleanupRes, err := rt.ScanDiskCleanup(context.Background(), CleanupScanRequest{
+		RootDir: dir,
+		Mode:    "empty_dirs",
+	})
+	if err != nil || len(cleanupRes.Items) == 0 {
+		t.Fatalf("ScanDiskCleanup empty_dirs failed: %+v err=%v", cleanupRes, err)
+	}
+}
+
+func TestSysGeekHardeningRegressions(t *testing.T) {
+	dir := t.TempDir()
+	paths, err := foundation.ResolveAppPaths(filepath.Join(dir, "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := NewRuntime(paths, nil, nil)
+	defer func() { _ = rt.Shutdown(context.Background()) }()
+
+	t.Run("AgeValidationAndNestedOutput", func(t *testing.T) {
+		if _, err := EncryptFileAge("", "", "pw"); err == nil {
+			t.Fatal("expected error for empty input path")
+		}
+		if _, err := EncryptFileAge(dir, "", "pw"); err == nil {
+			t.Fatal("expected error for directory input path")
+		}
+		src := filepath.Join(dir, "plain.txt")
+		_ = os.WriteFile(src, []byte("secret-content"), 0o600)
+		nestedOut := filepath.Join(dir, "nested", "out", "plain.age")
+		if _, err := EncryptFileAge(src, nestedOut, "pw123"); err != nil {
+			t.Fatalf("EncryptFileAge nested output failed: %v", err)
+		}
+		if _, err := DecryptFileAge(nestedOut, filepath.Join(dir, "wrong.txt"), "bad-pw"); err == nil {
+			t.Fatal("expected error for wrong passphrase")
+		}
+	})
+
+	t.Run("BatchRenameChainAndConflictGuards", func(t *testing.T) {
+		renDir := filepath.Join(dir, "chain_ren")
+		_ = os.MkdirAll(filepath.Join(renDir, "existing_sub"), 0o755)
+		// 链式重命名测试：1.txt -> 2.txt, 2.txt -> 3.txt（用正则替换数字）
+		_ = os.WriteFile(filepath.Join(renDir, "item_1.txt"), []byte("content-one"), 0o644)
+		_ = os.WriteFile(filepath.Join(renDir, "item_2.txt"), []byte("content-two"), 0o644)
+		// 将 item_1 -> item_1_001, item_2 -> item_2_002 之前先测纯链式 swap:
+		// 使用两阶段互换函数直接验证 a<->b 循环与链式不丢数据
+		aPath := filepath.Join(renDir, "a.txt")
+		bPath := filepath.Join(renDir, "b.txt")
+		_ = os.WriteFile(aPath, []byte("AAA"), 0o644)
+		_ = os.WriteFile(bPath, []byte("BBB"), 0o644)
+		if _, err := runTwoPhaseRenames([]renameUndoEntry{
+			{OldPath: aPath, NewPath: bPath},
+			{OldPath: bPath, NewPath: aPath},
+		}); err != nil {
+			t.Fatalf("cyclic two-phase rename failed: %v", err)
+		}
+		gotA, _ := os.ReadFile(aPath)
+		gotB, _ := os.ReadFile(bPath)
+		if string(gotA) != "BBB" || string(gotB) != "AAA" {
+			t.Fatalf("cyclic swap corrupted contents: a=%q b=%q", gotA, gotB)
+		}
+
+		// 验证目录冲突与非法字符冲突检测
+		_ = os.WriteFile(filepath.Join(renDir, "existing_sub.txt"), []byte("x"), 0o644)
+		preview, err := PreviewBatchRename(RenamePlanRequest{
+			DirPath: renDir,
+			Prefix:  "bad:name_",
+		})
+		if err != nil {
+			t.Fatalf("PreviewBatchRename failed: %v", err)
+		}
+		hasInvalid := false
+		for _, it := range preview {
+			if it.Conflict && it.Reason != "" {
+				hasInvalid = true
+			}
+		}
+		if !hasInvalid {
+			t.Fatal("expected invalid character conflict in preview")
+		}
+		if _, err := rt.ExecuteBatchRename(RenamePlanRequest{DirPath: renDir, Prefix: "bad:name_"}); err == nil {
+			t.Fatal("expected ExecuteBatchRename to block invalid filename")
+		}
+	})
+
+	t.Run("LANShareSpecialFilenameUploadDedupAndSecurity", func(t *testing.T) {
+		lanDir := filepath.Join(dir, "lan_special")
+		_ = os.MkdirAll(filepath.Join(lanDir, "subdir"), 0o755)
+		specialName := "report #1 (100%) 中文.txt"
+		_ = os.WriteFile(filepath.Join(lanDir, specialName), []byte("special-ok"), 0o644)
+		_ = os.WriteFile(filepath.Join(lanDir, "dup.txt"), []byte("original-data"), 0o644)
+
+		st, err := rt.StartLANShare(lanDir, 0, true)
+		if err != nil || !st.Running {
+			t.Fatalf("StartLANShare failed: %v", err)
+		}
+		defer rt.StopLANShare(context.Background())
+
+		portPart := st.URL[strings.LastIndex(st.URL, ":"):]
+		portNum := portPart[1:strings.Index(portPart, "/")]
+		base := "http://127.0.0.1:" + portNum
+		client := &http.Client{Timeout: 3 * time.Second}
+
+		// 1. 错误 PIN 拒绝
+		r401, err := client.Get(base + "/?pin=000000")
+		if err != nil || r401.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("expected 401 for wrong pin, got %v %v", r401, err)
+		}
+		r401.Body.Close()
+
+		// 2. 首页中特殊文件名链接可正常下载
+		rIdx, err := client.Get(base + "/?pin=" + st.PinCode)
+		if err != nil || rIdx.StatusCode != http.StatusOK {
+			t.Fatalf("index GET failed: %v", err)
+		}
+		idxHTML, _ := io.ReadAll(rIdx.Body)
+		rIdx.Body.Close()
+		if !strings.Contains(string(idxHTML), "execCommand('copy')") {
+			t.Fatal("expected HTTP clipboard fallback in mobile page")
+		}
+		hrefRe := regexp.MustCompile(`href="(/dl/[^"]+)"`)
+		matches := hrefRe.FindAllStringSubmatch(string(idxHTML), -1)
+		downloadedSpecial := false
+		for _, m := range matches {
+			if strings.Contains(m[1], "report") {
+				dlResp, dlErr := client.Get(base + m[1])
+				if dlErr != nil {
+					t.Fatalf("download special file failed: %v", dlErr)
+				}
+				dlBody, _ := io.ReadAll(dlResp.Body)
+				dlResp.Body.Close()
+				if dlResp.StatusCode != http.StatusOK || string(dlBody) != "special-ok" {
+					t.Fatalf("unexpected special file download: status=%d body=%q", dlResp.StatusCode, string(dlBody))
+				}
+				downloadedSpecial = true
+			}
+		}
+		if !downloadedSpecial {
+			t.Fatalf("did not find escaped special file link in %s", string(idxHTML))
+		}
+
+		// 3. 阻止目录列举与路径穿越（关闭自动跟随 301 重定向，验证绝不返回 200 文件内容）
+		noRedirectClient := &http.Client{
+			Timeout: 3 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
+		for _, badPath := range []string{"/dl/.", "/dl/..", "/dl/%2e%2e", "/dl/subdir"} {
+			badResp, bErr := noRedirectClient.Get(base + badPath + "?pin=" + st.PinCode)
+			if bErr != nil {
+				t.Fatal(bErr)
+			}
+			badResp.Body.Close()
+			if badResp.StatusCode == http.StatusOK {
+				t.Fatalf("expected %s to be rejected, got 200", badPath)
+			}
+		}
+
+		// 4. 上传同名文件不覆盖原文件（自动重命名为 dup (1).txt）
+		var bodyBuf bytes.Buffer
+		mw := multipart.NewWriter(&bodyBuf)
+		fw, _ := mw.CreateFormFile("file", "dup.txt")
+		_, _ = fw.Write([]byte("uploaded-new"))
+		mw.Close()
+		upReq, _ := http.NewRequest(http.MethodPost, base+"/upload?pin="+st.PinCode, &bodyBuf)
+		upReq.Header.Set("Content-Type", mw.FormDataContentType())
+		upResp, err := client.Do(upReq)
+		if err != nil || upResp.StatusCode != http.StatusOK {
+			t.Fatalf("upload failed: %v %v", upResp, err)
+		}
+		var upJSON struct {
+			OK      bool   `json:"ok"`
+			SavedAs string `json:"savedAs"`
+		}
+		_ = json.NewDecoder(upResp.Body).Decode(&upJSON)
+		upResp.Body.Close()
+		if !upJSON.OK || upJSON.SavedAs != "dup (1).txt" {
+			t.Fatalf("expected deduplicated upload name 'dup (1).txt', got %+v", upJSON)
+		}
+		orig, _ := os.ReadFile(filepath.Join(lanDir, "dup.txt"))
+		if string(orig) != "original-data" {
+			t.Fatalf("original file was overwritten: %q", string(orig))
+		}
+
+		stopped := rt.StopLANShare(context.Background())
+		if stopped.Running || stopped.PinCode != "" || stopped.URL != "" {
+			t.Fatalf("StopLANShare should clear url & pin, got %+v", stopped)
+		}
+	})
+
+	t.Run("ArchiveSafetyAndZipSlip", func(t *testing.T) {
+		if _, err := rt.CreateArchive(context.Background(), ArchiveCreateRequest{
+			InputPaths: []string{filepath.Join(dir, "does-not-exist.txt")},
+			Format:     "zip",
+		}); err == nil {
+			t.Fatal("expected error for missing input path")
+		}
+		sample := filepath.Join(dir, "sample_arc.txt")
+		_ = os.WriteFile(sample, []byte("hello"), 0o644)
+		if _, err := rt.CreateArchive(context.Background(), ArchiveCreateRequest{
+			InputPaths: []string{sample},
+			Format:     "tar",
+			Password:   "secret",
+		}); err == nil {
+			t.Fatal("expected error for encrypted tar archive")
+		}
+		if _, err := rt.ListArchive(context.Background(), dir, ""); err == nil {
+			t.Fatal("expected error when listing a directory")
+		}
+
+		// 构造含 Zip-Slip 条目的恶意 zip
+		evilZip := filepath.Join(dir, "evil.zip")
+		zf, _ := os.Create(evilZip)
+		zw := zip.NewWriter(zf)
+		w, _ := zw.Create("../escape.txt")
+		_, _ = w.Write([]byte("pwned"))
+		_ = zw.Close()
+		_ = zf.Close()
+		if _, err := rt.ExtractArchive(context.Background(), ArchiveExtractRequest{
+			ArchivePath: evilZip,
+			OutputDir:   filepath.Join(dir, "evil_out"),
+		}); err == nil {
+			t.Fatal("expected Zip-Slip extraction to be blocked")
+		}
+	})
+
+	t.Run("SearchUnicodeMultiGlobAndTruncation", func(t *testing.T) {
+		sDir := filepath.Join(dir, "search_edge")
+		_ = os.MkdirAll(sDir, 0o755)
+		// 包含土耳其语 İ 与开尔文符号 K 以及超长中文行
+		longCN := strings.Repeat("中文检索测试", 80) + " TARGET_TOKEN"
+		_ = os.WriteFile(filepath.Join(sDir, "alpha.ts"), []byte("İK hello Target_Token\n"+longCN+"\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(sDir, "beta.min.js"), []byte("Target_Token should be excluded\n"), 0o644)
+
+		res, err := rt.RipgrepSearch(context.Background(), RipgrepSearchRequest{
+			RootDir:       sDir,
+			Pattern:       "  target_token  ",
+			CaseSensitive: false,
+			GlobFilter:    "*.{ts,js}, !*.min.js",
+		})
+		if err != nil {
+			t.Fatalf("RipgrepSearch failed: %v", err)
+		}
+		if len(res.Matches) != 2 {
+			t.Fatalf("expected 2 matches in alpha.ts (excluding beta.min.js), got %d: %+v", len(res.Matches), res.Matches)
+		}
+		for _, m := range res.Matches {
+			if !utf8.ValidString(m.LineText) {
+				t.Fatalf("truncated LineText is invalid UTF-8: %q", m.LineText)
+			}
+		}
+		if _, err := rt.RipgrepSearch(context.Background(), RipgrepSearchRequest{
+			RootDir: sDir,
+			Pattern: "[unclosed",
+			IsRegex: true,
+		}); err == nil {
+			t.Fatal("expected error for invalid regex")
+		}
+	})
+
+	t.Run("TrashRootGuard", func(t *testing.T) {
+		rootPath := "/"
+		if runtime.GOOS == "windows" {
+			rootPath = `C:\`
+		}
+		if _, err := rt.TrashCleanupFiles([]string{rootPath}); err == nil {
+			t.Fatalf("expected root path %s to be blocked by TrashCleanupFiles", rootPath)
+		}
+	})
+}

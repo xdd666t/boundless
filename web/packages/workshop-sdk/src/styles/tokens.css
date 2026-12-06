@@ -1,0 +1,515 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+  --mote-app-bg: #f6f7f9;
+  --mote-rail-bg: #f7f8fc;
+  --mote-sidebar-item-hover: #edf0f6;
+  --mote-sidebar-item-selected: #ffffff;
+  --mote-sidebar-item-selected-border: rgba(208, 215, 226, 0.65);
+  --mote-sidebar-item-selected-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --mote-surface: #ffffff;
+  --mote-surface-subtle: #f2f4f8;
+  --mote-surface-hover: #eaedf3;
+  --mote-skeleton-base: #e7ebf2;
+  --mote-skeleton-highlight: #f5f7fb;
+  --mote-border: #e6eaf0;
+  --mote-border-strong: #d0d7e2;
+  --mote-text-primary: #111827;
+  --mote-text-secondary: #4b5563;
+  --mote-text-tertiary: #8792a2;
+  --mote-accent: #2563eb;
+  --mote-accent-hover: #1d4ed8;
+  --mote-accent-soft: rgba(37, 99, 235, 0.1);
+  --mote-accent-soft-strong: rgba(37, 99, 235, 0.16);
+  --mote-accent-ring: rgba(37, 99, 235, 0.28);
+  --mote-on-accent: #ffffff;
+  --mote-success: #16a34a;
+  --mote-success-soft: rgba(22, 163, 74, 0.11);
+  --mote-warning: #d97706;
+  --mote-warning-soft: rgba(217, 119, 6, 0.12);
+  --mote-danger: #e11d48;
+  --mote-danger-soft: rgba(225, 29, 72, 0.09);
+  --mote-purple: #7c3aed;
+  --mote-purple-soft: rgba(124, 58, 237, 0.1);
+  --mote-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.03), 0 4px 14px -4px rgba(15, 23, 42, 0.045);
+  --mote-shadow-card-hover: 0 2px 6px rgba(15, 23, 42, 0.05), 0 10px 24px -8px rgba(15, 23, 42, 0.08);
+  --mote-shadow-pill: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 1px rgba(15, 23, 42, 0.03);
+  --mote-shadow-float: 0 18px 42px -12px rgba(15, 23, 42, 0.18), 0 4px 12px -4px rgba(15, 23, 42, 0.08);
+  --mote-tooltip-bg: rgba(20, 26, 38, 0.96);
+  --mote-tooltip-border: rgba(255, 255, 255, 0.1);
+  --mote-tooltip-text: #f8fafc;
+  --mote-tooltip-shadow: 0 12px 28px -8px rgba(15, 23, 42, 0.24), 0 4px 10px -2px rgba(15, 23, 42, 0.12);
+  --mote-tooltip-card-bg: rgba(255, 255, 255, 0.985);
+  --mote-tooltip-card-border: #dce2ec;
+  --mote-tooltip-card-shadow: 0 16px 38px -10px rgba(15, 23, 42, 0.18), 0 4px 12px -3px rgba(15, 23, 42, 0.08);
+  --mote-backdrop: rgba(14, 18, 27, 0.46);
+  --mote-backdrop-lightbox: rgba(8, 11, 18, 0.82);
+  --mote-radius-ctrl: 0.625rem;
+  --mote-radius-card: 1rem;
+  --mote-font-size-base: 14px;
+  --color-sidebar: 247 248 252;
+  --color-canvas: 246 247 249;
+  --color-surface: 255 255 255;
+  --color-surface-muted: 242 244 248;
+  --color-surface-hover: 234 237 243;
+  --color-ink: 17 24 39;
+  --color-ink-muted: 75 85 99;
+  --color-ink-subtle: 135 146 162;
+  --color-border: 230 234 240;
+  --color-border-strong: 208 215 226;
+  --color-accent: 37 99 235;
+  --color-accent-hover: 29 78 216;
+  --color-accent-soft: 229 238 255;
+  --color-accent-ink: 30 64 175;
+  --color-accent-contrast: 255 255 255;
+  --color-success: 22 163 74;
+  --color-warning: 217 119 6;
+  --color-danger: 225 29 72;
+  accent-color: var(--mote-accent);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --mote-app-bg: #0f131b;
+  --mote-rail-bg: #131822;
+  --mote-sidebar-item-hover: #1b2232;
+  --mote-sidebar-item-selected: #1f293c;
+  --mote-sidebar-item-selected-border: rgba(55, 70, 97, 0.55);
+  --mote-sidebar-item-selected-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+  --mote-surface: #181e2b;
+  --mote-surface-subtle: #202838;
+  --mote-surface-hover: #273145;
+  --mote-skeleton-base: #232c3f;
+  --mote-skeleton-highlight: #303d55;
+  --mote-border: #253044;
+  --mote-border-strong: #374661;
+  --mote-text-primary: #f1f5f9;
+  --mote-text-secondary: #9fb0c8;
+  --mote-text-tertiary: #6a7c96;
+  --mote-accent-soft: rgba(59, 130, 246, 0.18);
+  --mote-accent-soft-strong: rgba(59, 130, 246, 0.28);
+  --mote-accent-ring: rgba(59, 130, 246, 0.42);
+  --mote-success: #22c55e;
+  --mote-success-soft: rgba(34, 197, 94, 0.16);
+  --mote-warning: #f59e0b;
+  --mote-warning-soft: rgba(245, 158, 11, 0.18);
+  --mote-danger: #fb7185;
+  --mote-danger-soft: rgba(251, 113, 133, 0.16);
+  --mote-purple: #a78bfa;
+  --mote-purple-soft: rgba(167, 139, 250, 0.18);
+  --mote-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28), 0 6px 18px -6px rgba(0, 0, 0, 0.34);
+  --mote-shadow-card-hover: 0 4px 12px rgba(0, 0, 0, 0.38), 0 12px 28px -8px rgba(0, 0, 0, 0.45);
+  --mote-shadow-pill: 0 1px 3px rgba(0, 0, 0, 0.32);
+  --mote-shadow-float: 0 22px 48px -12px rgba(0, 0, 0, 0.62), 0 6px 16px -4px rgba(0, 0, 0, 0.35);
+  --mote-tooltip-bg: rgba(31, 40, 58, 0.97);
+  --mote-tooltip-border: #384764;
+  --mote-tooltip-text: #f1f5f9;
+  --mote-tooltip-shadow: 0 14px 34px -8px rgba(0, 0, 0, 0.56), 0 4px 10px -2px rgba(0, 0, 0, 0.34);
+  --mote-tooltip-card-bg: rgba(27, 34, 49, 0.985);
+  --mote-tooltip-card-border: #35445e;
+  --mote-tooltip-card-shadow: 0 20px 44px -10px rgba(0, 0, 0, 0.64), 0 6px 16px -4px rgba(0, 0, 0, 0.4);
+  --mote-backdrop: rgba(6, 10, 18, 0.64);
+  --mote-backdrop-lightbox: rgba(4, 6, 12, 0.86);
+  --color-sidebar: 19 24 34;
+  --color-canvas: 15 19 27;
+  --color-surface: 24 30 43;
+  --color-surface-muted: 32 40 56;
+  --color-surface-hover: 39 49 69;
+  --color-ink: 241 245 249;
+  --color-ink-muted: 159 176 200;
+  --color-ink-subtle: 106 124 150;
+  --color-border: 37 48 68;
+  --color-border-strong: 55 70 97;
+  --color-accent: 59 130 246;
+  --color-accent-hover: 96 165 250;
+  --color-accent-soft: 34 48 80;
+  --color-accent-ink: 147 197 253;
+  --color-accent-contrast: 15 23 42;
+  --color-success: 34 197 94;
+  --color-warning: 245 158 11;
+  --color-danger: 251 113 133;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--mote-app-bg);
+  color: var(--mote-text-primary);
+  font-size: var(--mote-font-size-base);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* 细洁克制滚动条 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--mote-border-strong);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--mote-text-tertiary);
+}
+
+/* 激活聚焦内描边防父容器裁切 */
+.mote-focus-ring:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--mote-accent);
+}
+
+/* 卡片优雅微升质感 */
+.mote-card-interactive {
+  box-shadow: var(--mote-shadow-card);
+  transition: border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
+}
+.mote-card-interactive:hover {
+  box-shadow: var(--mote-shadow-card-hover);
+  border-color: var(--mote-border-strong);
+}
+
+/* 精致原生滑块跟随主题强调色 */
+input[type="range"] {
+  accent-color: var(--mote-accent);
+  height: 4px;
+}
+
+/* 稳定滚动条槽位防切 Tab 抖动 */
+.mote-scroll-stable {
+  scrollbar-gutter: stable;
+}
+
+/* 双程平滑弹层过渡（保留轻量局部动画 + 统一 Radix Presence 双程进退场） */
+@keyframes moteFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes moteFadeOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes moteScaleIn {
+  from { opacity: 0; transform: translate3d(0, 8px, 0) scale(0.975); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes moteScaleOut {
+  from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  to { opacity: 0; transform: translate3d(0, 6px, 0) scale(0.978); }
+}
+@keyframes motePaletteIn {
+  from { opacity: 0; transform: translate3d(0, -6px, 0) scale(0.985); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes motePaletteOut {
+  from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  to { opacity: 0; transform: translate3d(0, -4px, 0) scale(0.985); }
+}
+@keyframes moteSlideRight {
+  from { opacity: 0; transform: translate3d(28px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes moteSlideRightOut {
+  from { opacity: 1; transform: translate3d(0, 0, 0); }
+  to { opacity: 0; transform: translate3d(28px, 0, 0); }
+}
+@keyframes moteSlideLeft {
+  from { opacity: 0; transform: translate3d(-28px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes moteSlideLeftOut {
+  from { opacity: 1; transform: translate3d(0, 0, 0); }
+  to { opacity: 0; transform: translate3d(-28px, 0, 0); }
+}
+@keyframes moteLightboxIn {
+  from { opacity: 0; transform: translate3d(0, 6px, 0) scale(0.985); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes moteLightboxOut {
+  from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  to { opacity: 0; transform: translate3d(0, 6px, 0) scale(0.985); }
+}
+@keyframes motePresenceHoldIn {
+  from { opacity: 0.999; }
+  to { opacity: 1; }
+}
+@keyframes motePresenceHoldOut {
+  from { opacity: 1; }
+  to { opacity: 0.999; }
+}
+@keyframes moteOverlayNudge {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  25% { transform: translate3d(-4px, 0, 0); }
+  55% { transform: translate3d(4px, 0, 0); }
+  80% { transform: translate3d(-2px, 0, 0); }
+}
+
+@keyframes motePopoverStageIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.mote-animate-fade {
+  animation: moteFadeIn 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.mote-popover-stage {
+  animation: motePopoverStageIn 170ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform;
+}
+.mote-animate-panel {
+  animation: moteScaleIn 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.mote-animate-drawer {
+  animation: moteSlideRight 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* 精致斜向柔光骨架屏（双主题自适配） */
+@keyframes moteShimmerSweep {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+.mote-shimmer {
+  background: linear-gradient(
+    105deg,
+    var(--mote-skeleton-base) 25%,
+    var(--mote-skeleton-highlight) 48%,
+    var(--mote-skeleton-base) 72%
+  );
+  background-size: 240% 100%;
+  animation: moteShimmerSweep 1.55s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+.mote-shimmer-accent {
+  background: linear-gradient(
+    105deg,
+    var(--mote-accent-soft-strong) 25%,
+    var(--mote-accent-ring) 48%,
+    var(--mote-accent-soft-strong) 72%
+  );
+  background-size: 240% 100%;
+  animation: moteShimmerSweep 1.55s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* 统一顶层弹层双程 Presence 动画（播完退场再卸载 DOM，零波及底页） */
+.mote-overlay-layer {
+  isolation: isolate;
+}
+.mote-overlay-layer[data-state="open"] {
+  animation: motePresenceHoldIn 240ms linear;
+}
+.mote-overlay-layer[data-state="closed"] {
+  pointer-events: none;
+  animation: motePresenceHoldOut 195ms linear forwards;
+}
+.mote-overlay-backdrop {
+  will-change: opacity;
+  backface-visibility: hidden;
+  contain: strict;
+}
+.mote-overlay-layer[data-state="open"] > .mote-overlay-backdrop {
+  animation: moteFadeIn 190ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.mote-overlay-layer[data-state="closed"] > .mote-overlay-backdrop {
+  animation: moteFadeOut 175ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+.mote-overlay-surface {
+  will-change: transform, opacity;
+  backface-visibility: hidden;
+  contain: layout style paint;
+}
+.mote-overlay-layer[data-overlay-motion="modal"][data-state="open"] .mote-overlay-surface {
+  animation: moteScaleIn 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.mote-overlay-layer[data-overlay-motion="modal"][data-state="closed"] .mote-overlay-surface {
+  animation: moteScaleOut 165ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+.mote-overlay-layer[data-overlay-motion="palette"][data-state="open"] .mote-overlay-surface {
+  animation: motePaletteIn 190ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.mote-overlay-layer[data-overlay-motion="palette"][data-state="closed"] .mote-overlay-surface {
+  animation: motePaletteOut 150ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+.mote-overlay-layer[data-overlay-motion="drawer-right"][data-state="open"] .mote-overlay-surface {
+  animation: moteSlideRight 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.mote-overlay-layer[data-overlay-motion="drawer-right"][data-state="closed"] .mote-overlay-surface {
+  animation: moteSlideRightOut 185ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+.mote-overlay-layer[data-overlay-motion="drawer-left"][data-state="open"] .mote-overlay-surface {
+  animation: moteSlideLeft 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.mote-overlay-layer[data-overlay-motion="drawer-left"][data-state="closed"] .mote-overlay-surface {
+  animation: moteSlideLeftOut 185ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+.mote-overlay-layer[data-overlay-motion="lightbox"][data-state="open"] .mote-overlay-surface {
+  animation: moteLightboxIn 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.mote-overlay-layer[data-overlay-motion="lightbox"][data-state="closed"] .mote-overlay-surface {
+  animation: moteLightboxOut 165ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+.mote-overlay-surface[data-nudging="true"] {
+  animation: moteOverlayNudge 220ms cubic-bezier(0.36, 0.07, 0.19, 0.97) !important;
+}
+
+@keyframes moteTooltipInTop {
+  from { opacity: 0; transform: translate3d(0, 4px, 0) scale(0.985); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes moteTooltipInBottom {
+  from { opacity: 0; transform: translate3d(0, -4px, 0) scale(0.985); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+.mote-tooltip-enter[data-placement="top"] {
+  animation: moteTooltipInTop 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.mote-tooltip-enter[data-placement="bottom"] {
+  animation: moteTooltipInBottom 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.mote-markdown {
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--mote-text-primary);
+}
+.mote-markdown > :first-child {
+  margin-top: 0;
+}
+.mote-markdown > :last-child {
+  margin-bottom: 0;
+}
+.mote-markdown h1,
+.mote-markdown h2,
+.mote-markdown h3,
+.mote-markdown h4 {
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--mote-text-primary);
+  margin: 0.75em 0 0.35em;
+}
+.mote-markdown h1 { font-size: 15px; }
+.mote-markdown h2 { font-size: 14px; }
+.mote-markdown h3,
+.mote-markdown h4 { font-size: 13px; }
+.mote-markdown p {
+  margin: 0.45em 0;
+}
+.mote-markdown ul,
+.mote-markdown ol {
+  margin: 0.4em 0;
+  padding-left: 1.25rem;
+}
+.mote-markdown ul {
+  list-style-type: disc;
+}
+.mote-markdown ol {
+  list-style-type: decimal;
+}
+.mote-markdown li {
+  margin: 0.25em 0;
+}
+.mote-markdown li > ul,
+.mote-markdown li > ol {
+  margin: 0.2em 0;
+}
+.mote-markdown strong {
+  font-weight: 600;
+  color: var(--mote-text-primary);
+}
+.mote-markdown code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.85em;
+  padding: 0.08rem 0.35rem;
+  border-radius: 5px;
+  background-color: var(--mote-surface);
+  border: 1px solid var(--mote-border);
+  color: var(--mote-text-primary);
+  word-break: break-word;
+}
+.mote-markdown pre {
+  margin: 0.55em 0;
+  padding: 0.65rem 0.75rem;
+  border-radius: 8px;
+  background-color: var(--mote-surface);
+  border: 1px solid var(--mote-border);
+  overflow-x: auto;
+  line-height: 1.5;
+}
+.mote-markdown pre code {
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-size: 12px;
+  word-break: normal;
+}
+.mote-markdown blockquote {
+  margin: 0.5em 0;
+  padding: 0.15rem 0.75rem;
+  border-left: 3px solid var(--mote-accent);
+  color: var(--mote-text-secondary);
+}
+.mote-markdown a {
+  color: var(--mote-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.mote-markdown a:hover {
+  color: var(--mote-accent-hover);
+}
+.mote-markdown hr {
+  margin: 0.75em 0;
+  border: 0;
+  border-top: 1px solid var(--mote-border);
+}
+.mote-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.55em 0;
+  font-size: 12px;
+}
+.mote-markdown th,
+.mote-markdown td {
+  border: 1px solid var(--mote-border);
+  padding: 0.3rem 0.5rem;
+  text-align: left;
+}
+.mote-markdown th {
+  font-weight: 600;
+  background-color: var(--mote-surface);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mote-overlay-layer[data-state="open"],
+  .mote-overlay-layer[data-state="closed"],
+  .mote-overlay-layer[data-state="open"] > .mote-overlay-backdrop,
+  .mote-overlay-layer[data-state="closed"] > .mote-overlay-backdrop,
+  .mote-overlay-layer[data-state="open"] .mote-overlay-surface,
+  .mote-overlay-layer[data-state="closed"] .mote-overlay-surface,
+  .mote-tooltip-enter[data-placement="top"],
+  .mote-tooltip-enter[data-placement="bottom"],
+  .mote-shimmer,
+  .mote-shimmer-accent {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

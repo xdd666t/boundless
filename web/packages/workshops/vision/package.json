@@ -1,0 +1,47 @@
+{
+    "name":  "@boundless/workshop-vision",
+    "version":  "0.1.0",
+    "private":  true,
+    "type":  "module",
+    "main":  "./src/index.ts",
+    "types":  "./.tsbuild/index.d.ts",
+    "exports":  {
+                    ".":  {
+                              "types":  "./.tsbuild/index.d.ts",
+                              "default":  "./src/index.ts"
+                          }
+                },
+    "dependencies":  {
+                         "@boundless/workshop-sdk":  "workspace:*",
+                         "@cantoo/pdf-lib":  "^2.11.1",
+                         "@jsquash/avif":  "^2.1.1",
+                         "@jsquash/jpeg":  "^1.6.0",
+                         "@jsquash/jxl":  "^1.3.0",
+                         "@jsquash/oxipng":  "^2.3.0",
+                         "@jsquash/png":  "^3.1.1",
+                         "@jsquash/qoi":  "^1.1.0",
+                         "@jsquash/resize":  "^2.1.1",
+                         "@jsquash/webp":  "^1.5.0",
+                         "@zxing/browser":  "^0.2.1",
+                         "clsx":  "^2.1.1",
+                         "exifr":  "^7.1.3",
+                         "fflate":  "^0.8.3",
+                         "gifenc":  "^1.0.3",
+                         "gifuct-js":  "^2.1.2",
+                         "konva":  "^10.11.0",
+                         "libheif-js":  "^1.23.5",
+                         "libimagequant-wasm":  "^0.5.0",
+                         "lucide-react":  "^0.511.0",
+                         "pixelmatch":  "^8.0.0",
+                         "qrcode":  "^1.5.4",
+                         "react-advanced-cropper":  "^0.20.1",
+                         "react-konva":  "^19.3.2",
+                         "ssim.js":  "^3.5.0",
+                         "svgo":  "^4.1.0",
+                         "utif2":  "^4.1.0"
+                     },
+    "peerDependencies":  {
+                             "react":  "^19.1.0",
+                             "react-dom":  "^19.1.0"
+                         }
+}

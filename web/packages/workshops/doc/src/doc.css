@@ -1,0 +1,163 @@
+/* 文档与 Office 深度工坊 (@mote/feature-doc-ui) 私有样式表 */
+
+@keyframes omDrawerSlideInLeft {
+  from { opacity: 0; transform: translate3d(-10px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+.om-animate-drawer-left {
+  animation: omDrawerSlideInLeft 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.om-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.5rem;
+  color: rgb(var(--color-ink-muted));
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease, transform 120ms ease, box-shadow 150ms ease;
+}
+.om-icon-btn:hover {
+  background-color: rgb(var(--color-surface-hover));
+  color: rgb(var(--color-ink));
+}
+.om-icon-btn:active {
+  transform: scale(0.95);
+}
+.om-input {
+  width: 100%;
+  background-color: rgb(var(--color-surface));
+  color: rgb(var(--color-ink));
+  border: 1px solid rgb(var(--color-border));
+  border-radius: 0.5rem;
+  padding: 0.42rem 0.72rem;
+  font-size: 0.8125rem;
+  outline: none;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+.om-input:focus {
+  border-color: rgb(var(--color-accent));
+  box-shadow: 0 0 0 3px rgb(var(--color-accent) / 0.14);
+}
+.om-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  background-color: rgb(var(--color-accent));
+  color: rgb(var(--color-accent-contrast));
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
+  padding: 0.42rem 0.85rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  transition: background-color 150ms ease, opacity 150ms ease, transform 120ms ease, box-shadow 150ms ease;
+}
+.om-btn-primary:hover:not(:disabled) {
+  background-color: rgb(var(--color-accent-hover));
+}
+.om-btn-primary:active:not(:disabled) {
+  transform: scale(0.975);
+}
+.om-btn-primary:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+.om-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  background-color: rgb(var(--color-surface-muted));
+  color: rgb(var(--color-ink));
+  border: 1px solid rgb(var(--color-border));
+  border-radius: 0.5rem;
+  padding: 0.42rem 0.85rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease, transform 120ms ease, box-shadow 150ms ease;
+}
+.om-btn-secondary:hover:not(:disabled) {
+  background-color: rgb(var(--color-surface-hover));
+  border-color: rgb(var(--color-border-strong));
+}
+.om-btn-secondary:active:not(:disabled) {
+  transform: scale(0.98);
+}
+.om-btn-secondary:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+.om-btn-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  background-color: rgb(var(--color-danger));
+  color: #ffffff;
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
+  padding: 0.42rem 0.85rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: opacity 150ms ease, transform 120ms ease;
+}
+.om-btn-danger:hover:not(:disabled) {
+  opacity: 0.9;
+}
+.om-btn-danger:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+.om-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    to right,
+    rgb(var(--color-accent)) var(--om-range-pct, 0%),
+    rgb(var(--color-surface-muted)) var(--om-range-pct, 0%)
+  );
+  cursor: pointer;
+  outline: none;
+}
+.om-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 14px;
+  width: 14px;
+  border-radius: 9999px;
+  background-color: rgb(var(--color-surface));
+  border: 2px solid rgb(var(--color-accent));
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.22);
+  transition: transform 120ms ease;
+}
+.om-range::-webkit-slider-thumb:hover {
+  transform: scale(1.1);
+}
+
+.om-scroll-stable {
+  scrollbar-gutter: stable;
+}
+
+.om-animate-fade {
+  animation: moteFadeIn 160ms ease backwards;
+}
+
+.om-animate-menu {
+  animation: moteScaleIn 120ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.om-docx-paper-host section.om-docx-preview {
+  background: #ffffff;
+  border: 1px solid rgb(var(--color-border-strong));
+  border-radius: 0.5rem;
+  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.08);
+  margin: 0 auto 1rem auto;
+}

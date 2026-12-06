@@ -1,0 +1,229 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/xdd666t/boundless/backend/internal/core/contract"
+	"github.com/xdd666t/boundless/backend/internal/core/foundation"
+	"github.com/xdd666t/boundless/backend/internal/core/persistence"
+	"github.com/xdd666t/boundless/backend/internal/core/platform"
+)
+
+// CoreRPCSchemaCatalog 声明 Boundless 无界守护进程核心底座的 JSON-RPC 契约。
+var CoreRPCSchemaCatalog = []contract.RPCSchemaEntry{
+	{Method: "host.status", ReqTS: "Record<string, never>", RespTS: "{ appVersion: string; platformKey: string; httpBaseUrl: string; nativeBackend: boolean; enginesDir: string; dataDir: string }"},
+	{Method: "host.openPath", ReqTS: "{ path: string }", RespTS: "{ ok: boolean }"},
+	{Method: "host.showInFolder", ReqTS: "{ path: string }", RespTS: "{ ok: boolean }"},
+	{Method: "host.openExternal", ReqTS: "{ url: string }", RespTS: "{ ok: boolean }"},
+	{Method: "host.pickFile", ReqTS: "{ title?: string; defaultDir?: string }", RespTS: "{ path: string | null }"},
+	{Method: "host.pickFiles", ReqTS: "{ title?: string; defaultDir?: string; extensions?: string[] }", RespTS: "{ paths: string[] }"},
+	{Method: "host.pickDirectory", ReqTS: "{ title?: string; defaultDir?: string }", RespTS: "{ path: string | null }"},
+	{Method: "host.saveFileAs", ReqTS: "{ sourcePath: string; title?: string; defaultName?: string }", RespTS: "{ savedPath: string | null }"},
+	{Method: "host.writeClipboard", ReqTS: "{ text: string }", RespTS: "{ ok: boolean }"},
+	{Method: "host.readClipboard", ReqTS: "Record<string, never>", RespTS: "{ text: string }"},
+	{Method: "host.registerLocalFiles", ReqTS: "{ paths: string[] }", RespTS: "{ files: unknown[] }"},
+	{Method: "host.moveToTrash", ReqTS: "{ paths: string[] }", RespTS: "{ trashed: number }"},
+	{Method: "trace.snapshot", ReqTS: "Record<string, never>", RespTS: "Record<string, string>"},
+	{Method: "trace.writeBatch", ReqTS: "{ updates: Record<string, string> }", RespTS: "Record<string, string>"},
+	{Method: "jobs.snapshot", ReqTS: "Record<string, never>", RespTS: "{ jobs: unknown[]; activeCount: number }"},
+	{Method: "jobs.cancel", ReqTS: "{ jobId: string }", RespTS: "{ cancelled: boolean }"},
+	{Method: "jobs.clearCompleted", ReqTS: "Record<string, never>", RespTS: "{ removed: number }"},
+	{Method: "diagnostics.queryLogs", ReqTS: "{ level?: string; scope?: string; keyword?: string; limit?: number }", RespTS: "{ entries: unknown[] }"},
+	{Method: "diagnostics.clearLogs", ReqTS: "Record<string, never>", RespTS: "{ ok: boolean }"},
+}
+
+// CoreEventTopicCatalog 声明 Boundless 核心事件主题。
+var CoreEventTopicCatalog = []contract.EventTopicEntry{
+	{Topic: "jobs.updated", PayloadTS: "Record<string, unknown>"},
+	{Topic: "jobs.snapshot", PayloadTS: "Record<string, unknown>"},
+}
+
+func (r *BoundlessRuntime) registerCoreRPC() {
+	reg := r.IPCServer.Register
+
+	reg("host.status", func(_ context.Context, _ json.RawMessage) (any, error) {
+		return map[string]any{
+			"appVersion":    foundation.AppVersion(),
+			"platformKey":   platform.PlatformKey(),
+			"httpBaseUrl":   r.IPCServer.BaseURL(),
+			"nativeBackend": true,
+			"enginesDir":    r.Paths.EnginesDir,
+			"dataDir":       r.Paths.DataDir,
+		}, nil
+	})
+	reg("host.openPath", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct{ Path string `json:"path"` }](raw)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, foundation.OpenPath(p.Path)
+	})
+	reg("host.showInFolder", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct{ Path string `json:"path"` }](raw)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, foundation.ShowItemInFolder(p.Path)
+	})
+	reg("host.openExternal", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct{ URL string `json:"url"` }](raw)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, foundation.OpenExternalURL(p.URL)
+	})
+	reg("host.pickFile", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			Title      string `json:"title"`
+			DefaultDir string `json:"defaultDir"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		files, pickErr := foundation.PickFiles(p.Title, p.DefaultDir, false, nil)
+		if pickErr != nil || len(files) == 0 {
+			return map[string]any{"path": nil}, nil
+		}
+		return map[string]any{"path": files[0]}, nil
+	})
+	reg("host.pickFiles", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			Title      string   `json:"title"`
+			DefaultDir string   `json:"defaultDir"`
+			Extensions []string `json:"extensions"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		var filters []foundation.FileFilter
+		if len(p.Extensions) > 0 {
+			filters = []foundation.FileFilter{{Name: "支持的文件", Extensions: p.Extensions}}
+		}
+		files, pickErr := foundation.PickFiles(p.Title, p.DefaultDir, true, filters)
+		if pickErr != nil || files == nil {
+			return map[string]any{"paths": []string{}}, nil
+		}
+		return map[string]any{"paths": files}, nil
+	})
+	reg("host.pickDirectory", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			Title      string `json:"title"`
+			DefaultDir string `json:"defaultDir"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		dirs, pickErr := foundation.PickDirectories(p.Title, p.DefaultDir, false)
+		if pickErr != nil || len(dirs) == 0 {
+			return map[string]any{"path": nil}, nil
+		}
+		return map[string]any{"path": dirs[0]}, nil
+	})
+	reg("host.saveFileAs", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			SourcePath  string `json:"sourcePath"`
+			Title       string `json:"title"`
+			DefaultName string `json:"defaultName"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		src := filepath.Clean(p.SourcePath)
+		data, err := os.ReadFile(src)
+		if err != nil {
+			return nil, fmt.Errorf("读取源文件失败: %w", err)
+		}
+		defPath := p.DefaultName
+		if defPath == "" {
+			defPath = filepath.Base(src)
+		}
+		dest, err := foundation.SaveFileDialog(p.Title, defPath, nil)
+		if err != nil || dest == "" {
+			return map[string]any{"savedPath": nil}, nil
+		}
+		if err = persistence.AtomicWriteFile(dest, data, 0o644); err != nil {
+			return nil, err
+		}
+		return map[string]any{"savedPath": dest}, nil
+	})
+	reg("host.writeClipboard", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct{ Text string `json:"text"` }](raw)
+		if err != nil {
+			return nil, err
+		}
+		_ = foundation.WriteClipboardText(p.Text)
+		return map[string]any{"ok": true}, nil
+	})
+	reg("host.readClipboard", func(_ context.Context, _ json.RawMessage) (any, error) {
+		return map[string]any{"text": foundation.ReadClipboardText()}, nil
+	})
+	reg("host.registerLocalFiles", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct{ Paths []string `json:"paths"` }](raw)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"files": r.IPCServer.RegisterLocalFiles(p.Paths)}, nil
+	})
+	reg("host.moveToTrash", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct{ Paths []string `json:"paths"` }](raw)
+		if err != nil {
+			return nil, err
+		}
+		if err = platform.MoveToTrash(p.Paths); err != nil {
+			return nil, err
+		}
+		return map[string]any{"trashed": len(p.Paths)}, nil
+	})
+
+	reg("trace.snapshot", func(_ context.Context, _ json.RawMessage) (any, error) {
+		return r.Store.TraceSnapshot(), nil
+	})
+	reg("trace.writeBatch", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			Updates map[string]string `json:"updates"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		return r.Store.WriteTraceBatch(ctx, p.Updates, time.Now().UnixMilli())
+	})
+
+	reg("jobs.snapshot", func(_ context.Context, _ json.RawMessage) (any, error) {
+		return map[string]any{
+			"jobs":        r.JobManager.Snapshot(),
+			"activeCount": r.JobManager.ActiveCount(),
+		}, nil
+	})
+	reg("jobs.cancel", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct{ JobID string `json:"jobId"` }](raw)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"cancelled": r.JobManager.Cancel(p.JobID)}, nil
+	})
+	reg("jobs.clearCompleted", func(_ context.Context, _ json.RawMessage) (any, error) {
+		return map[string]any{"removed": r.JobManager.ClearCompleted()}, nil
+	})
+
+	reg("diagnostics.queryLogs", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			Level   string `json:"level"`
+			Scope   string `json:"scope"`
+			Keyword string `json:"keyword"`
+			Limit   int    `json:"limit"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"entries": r.Logger.Query(p.Level, p.Scope, p.Keyword, p.Limit)}, nil
+	})
+	reg("diagnostics.clearLogs", func(_ context.Context, _ json.RawMessage) (any, error) {
+		r.Logger.Clear()
+		return map[string]any{"ok": true}, nil
+	})
+}

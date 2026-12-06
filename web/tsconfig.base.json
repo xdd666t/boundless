@@ -1,0 +1,31 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "useDefineForClassFields": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "skipLibCheck": true,
+    "moduleResolution": "bundler",
+    "isolatedModules": true,
+    "moduleDetection": "force",
+    "composite": true,
+    "declaration": true,
+    "declarationMap": true,
+    "emitDeclarationOnly": true,
+    "jsx": "react-jsx",
+    "strict": true,
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    "noFallthroughCasesInSwitch": true,
+    "paths": {
+      "@boundless/fusion/react": ["./packages/fusion/src/react/index.tsx"],
+      "@boundless/fusion": ["./packages/fusion/src/index.ts"],
+      "@boundless/workshop-sdk": ["./packages/workshop-sdk/src/index.ts"],
+      "@boundless/workshop-vision": ["./packages/workshops/vision/src/index.ts"],
+      "@boundless/workshop-doc": ["./packages/workshops/doc/src/index.ts"],
+      "@boundless/workshop-media": ["./packages/workshops/media/src/index.ts"],
+      "@boundless/workshop-sysgeek": ["./packages/workshops/sysgeek/src/index.ts"],
+      "@boundless/workshop-engines": ["./packages/workshops/engines/src/index.ts"]
+    }
+  }
+}

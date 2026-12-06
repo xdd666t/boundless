@@ -1,0 +1,21 @@
+{
+    "name":  "@boundless/workshop-engines",
+    "version":  "0.1.0",
+    "private":  true,
+    "type":  "module",
+    "main":  "./src/index.ts",
+    "types":  "./.tsbuild/index.d.ts",
+    "exports":  {
+                    ".":  {
+                              "types":  "./.tsbuild/index.d.ts",
+                              "default":  "./src/index.ts"
+                          }
+                },
+    "dependencies":  {
+                         "@boundless/workshop-sdk":  "workspace:*",
+                         "lucide-react":  "^0.511.0"
+                     },
+    "peerDependencies":  {
+                             "react":  "^19.1.0"
+                         }
+}

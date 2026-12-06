@@ -1,0 +1,667 @@
+import React, { useEffect, useMemo, useRef } from "react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  Download,
+  ExternalLink,
+  FolderOpen,
+  Link2,
+  Loader2,
+  RefreshCw,
+  RotateCcw,
+  Trash2,
+} from "lucide-react";
+import { useAppEnvironment } from "@boundless/workshop-sdk";
+import { formatBytes, useScopedStore, useStore } from "@boundless/workshop-sdk";
+import { useMoteNavigation } from "@boundless/workshop-sdk";
+import type { EngineCategory, EngineStatusSnapshot } from "@boundless/workshop-sdk";
+import {
+  MoteBadge,
+  MoteButton,
+  MoteCard,
+  MoteConfirmDialog,
+  MoteDialogFrame,
+  MoteFilterPills,
+  MoteIconButton,
+  MoteInput,
+  MoteSearchInput,
+  MoteToolbar,
+} from "@boundless/workshop-sdk";
+import { createEnginesStore, EnginesStoreContext } from "./enginesStore";
+
+const CategoryDefs: readonly { readonly id: EngineCategory; readonly label: string }[] = [
+  { id: "all", label: "全部" },
+  { id: "vision", label: "视觉 AI" },
+  { id: "doc", label: "文档 PDF" },
+  { id: "media", label: "音视频" },
+  { id: "system", label: "系统极客" },
+];
+
+export const EnginesPage: React.FC = () => {
+  const env = useAppEnvironment();
+  const store = useScopedStore(() => createEnginesStore(env));
+  return (
+    <EnginesStoreContext.Provider store={store}>
+      <EnginesPageView />
+    </EnginesStoreContext.Provider>
+  );
+};
+
+const EnginesPageView: React.FC = () => {
+  const nav = useMoteNavigation();
+  const store = EnginesStoreContext.useStoreApi();
+  const snapshot = useStore(store, (s) => s.snapshot);
+  const loading = useStore(store, (s) => s.loading);
+  const loadError = useStore(store, (s) => s.loadError);
+  const activeCategory = useStore(store, (s) => s.activeCategory);
+  const searchKeyword = useStore(store, (s) => s.searchKeyword);
+  const rescanning = useStore(store, (s) => s.rescanning);
+  const busyEngineIds = useStore(store, (s) => s.busyEngineIds);
+  const busyModelIds = useStore(store, (s) => s.busyModelIds);
+  const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  const allEngines = snapshot?.engines ?? [];
+  const allModels = snapshot?.models ?? [];
+
+  // 外部工坊通过 highlightEngineId 跳转进来时，自动解除遮蔽它的筛选并滚动到可视区域
+  useEffect(() => {
+    const targetId = nav.highlightEngineId;
+    if (!targetId || allEngines.length === 0) return;
+    store.getState().ensureEngineVisible(targetId);
+    const el = cardRefs.current[targetId];
+    if (el && typeof el.scrollIntoView === "function") {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [nav.highlightEngineId, allEngines.length, store]);
+
+  const categoryItems = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const e of allEngines) {
+      counts.set(e.spec.category, (counts.get(e.spec.category) ?? 0) + 1);
+    }
+    return CategoryDefs.map((c) => ({
+      id: c.id,
+      label: c.label,
+      count: c.id === "all" ? allEngines.length : (counts.get(c.id) ?? 0),
+    }));
+  }, [allEngines]);
+
+  const filteredEngines = useMemo(() => {
+    const kw = searchKeyword.trim().toLowerCase();
+    return allEngines.filter((item) => {
+      if (activeCategory !== "all" && item.spec.category !== activeCategory) {
+        return false;
+      }
+      if (!kw) return true;
+      return (
+        item.spec.name.toLowerCase().includes(kw) ||
+        item.spec.summary.toLowerCase().includes(kw) ||
+        item.spec.id.toLowerCase().includes(kw)
+      );
+    });
+  }, [allEngines, activeCategory, searchKeyword]);
+
+  const filteredModels = useMemo(() => {
+    const kw = searchKeyword.trim().toLowerCase();
+    return allModels.filter((m) => {
+      if (activeCategory !== "all" && m.spec.category !== activeCategory) {
+        return false;
+      }
+      if (!kw) return true;
+      return (
+        m.spec.name.toLowerCase().includes(kw) ||
+        m.spec.summary.toLowerCase().includes(kw) ||
+        m.spec.id.toLowerCase().includes(kw) ||
+        m.spec.engineId.toLowerCase().includes(kw)
+      );
+    });
+  }, [allModels, activeCategory, searchKeyword]);
+
+  const hasActiveFilter = activeCategory !== "all" || searchKeyword.trim().length > 0;
+  const isEmptyAfterFilter =
+    !loading &&
+    !loadError &&
+    snapshot !== null &&
+    filteredEngines.length === 0 &&
+    filteredModels.length === 0;
+
+  const statusMeta = (item: EngineStatusSnapshot) => {
+    switch (item.status) {
+      case "builtin":
+        return { label: "内置", tone: "success" as const };
+      case "ready":
+        return {
+          label:
+            item.source === "system_path"
+              ? "本机复用"
+              : item.source === "custom_path"
+                ? "已绑定"
+                : "就绪",
+          tone: "success" as const,
+        };
+      case "installing":
+        return { label: "拉取中", tone: "accent" as const };
+      case "error":
+        return { label: "异常", tone: "danger" as const };
+      default:
+        return { label: "未安装", tone: "neutral" as const };
+    }
+  };
+
+  return (
+    <div className="flex w-full flex-col gap-3.5 p-4" data-testid="engines-page">
+      {/* 单行极简顶栏：分类胶囊 + 搜索 + 浓缩状态与快捷图标 */}
+      <MoteToolbar>
+        <MoteFilterPills
+          items={categoryItems}
+          value={activeCategory}
+          onChange={(id) => store.getState().selectCategory(id)}
+        />
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <MoteSearchInput
+            value={searchKeyword}
+            onChange={(v) => store.getState().setSearchKeyword(v)}
+            placeholder="搜索引擎或模型..."
+            ariaLabel="筛选开源引擎与模型"
+            className="w-[180px]"
+          />
+          <div
+            data-testid="engines-summary-pill"
+            className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 font-mono text-[11px] font-semibold tabular-nums"
+            style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-secondary)" }}
+          >
+            <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: "var(--mote-success)" }} />
+            <span>
+              {snapshot?.readyCount ?? 0}/{snapshot?.totalCount ?? 0}
+            </span>
+            <span className="hidden sm:inline" style={{ color: "var(--mote-border-strong)" }}>
+              ·
+            </span>
+            <span className="hidden sm:inline">{formatBytes(snapshot?.totalDiskBytes ?? 0)}</span>
+          </div>
+          <MoteIconButton
+            title="打开受管引擎目录"
+            aria-label="打开受管引擎目录"
+            disabled={!snapshot?.enginesDir}
+            onClick={() => store.getState().openEnginesDir()}
+          >
+            <FolderOpen size={14} />
+          </MoteIconButton>
+          <MoteIconButton
+            title="重新探测本机 PATH"
+            aria-label="重新探测本机 PATH"
+            disabled={rescanning}
+            onClick={() => void store.getState().rescan()}
+          >
+            <RefreshCw size={14} className={rescanning ? "animate-spin" : ""} />
+          </MoteIconButton>
+        </div>
+      </MoteToolbar>
+
+      {/* 初始加载状态 */}
+      {loading && !snapshot && (
+        <div data-testid="engines-loading">
+          <MoteCard className="flex items-center justify-center gap-2.5 py-14">
+            <Loader2 size={16} className="animate-spin" style={{ color: "var(--mote-accent)" }} />
+            <span className="text-[13px]" style={{ color: "var(--mote-text-secondary)" }}>
+              正在探测本机与受管开源引擎...
+            </span>
+          </MoteCard>
+        </div>
+      )}
+
+      {/* 加载失败重试态 */}
+      {!loading && loadError && !snapshot && (
+        <div data-testid="engines-load-error">
+          <MoteCard className="flex flex-col items-center justify-center gap-3 py-12 text-center">
+            <AlertCircle size={22} style={{ color: "var(--mote-danger)" }} />
+            <div className="flex flex-col gap-1">
+              <span className="text-[14px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+                无法加载引擎中心状态
+              </span>
+              <span className="text-xs" style={{ color: "var(--mote-text-tertiary)" }}>
+                {loadError}
+              </span>
+            </div>
+            <MoteButton
+              size="sm"
+              variant="primary"
+              icon={<RotateCcw size={12} />}
+              onClick={() => void store.getState().loadSnapshot()}
+            >
+              重新加载
+            </MoteButton>
+          </MoteCard>
+        </div>
+      )}
+
+      {/* 筛选零结果空态 */}
+      {isEmptyAfterFilter && (
+        <div data-testid="engines-empty-state">
+          <MoteCard className="flex flex-col items-center justify-center gap-3 py-12 text-center">
+            <span className="text-[13px] font-medium" style={{ color: "var(--mote-text-secondary)" }}>
+              未找到匹配当前筛选条件的引擎或模型
+            </span>
+            {hasActiveFilter && (
+              <MoteButton size="sm" variant="secondary" onClick={() => store.getState().resetFilters()}>
+                清空筛选条件
+              </MoteButton>
+            )}
+          </MoteCard>
+        </div>
+      )}
+
+      {/* 三列极净开源引擎网格 */}
+      {filteredEngines.length > 0 && (
+        <div
+          className="grid gap-3.5"
+          style={{ gridTemplateColumns: "repeat(auto-fill, minmax(308px, 1fr))" }}
+        >
+          {filteredEngines.map((item) => {
+            const st = statusMeta(item);
+            const highlighted = nav.highlightEngineId === item.spec.id;
+            const isReady = item.status === "ready" || item.status === "builtin";
+            const isSubmitting = busyEngineIds.has(item.spec.id);
+
+            return (
+              <div
+                key={item.spec.id}
+                ref={(el) => {
+                  cardRefs.current[item.spec.id] = el;
+                }}
+                data-testid={`engine-card-${item.spec.id}`}
+                data-highlighted={highlighted ? "true" : "false"}
+              >
+                <MoteCard
+                  active={highlighted}
+                  interactive
+                  className="flex h-full flex-col justify-between gap-3 p-4"
+                >
+                  <div className="flex flex-col gap-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className="truncate text-[14px] font-semibold"
+                            style={{ color: "var(--mote-text-primary)" }}
+                          >
+                            {item.spec.name}
+                          </span>
+                          <MoteBadge tone={st.tone} dot>
+                            {st.label}
+                          </MoteBadge>
+                        </div>
+                        <div
+                          className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]"
+                          style={{ color: "var(--mote-text-tertiary)" }}
+                        >
+                          <span
+                            className="rounded-[5px] px-1.5 py-0.5 font-mono text-[10px]"
+                            style={{
+                              backgroundColor: "var(--mote-surface-subtle)",
+                              color: "var(--mote-text-secondary)",
+                            }}
+                          >
+                            {item.spec.license}
+                          </span>
+                          {item.diskBytes > 0 ? (
+                            <span className="font-mono">{formatBytes(item.diskBytes)}</span>
+                          ) : item.spec.approxSizeMB > 0 ? (
+                            <span className="font-mono">~{item.spec.approxSizeMB} MB</span>
+                          ) : null}
+                        </div>
+                      </div>
+                      <MoteIconButton
+                        size="sm"
+                        variant="ghost"
+                        title="打开官方开源仓库"
+                        aria-label={`打开 ${item.spec.name} 官方仓库`}
+                        onClick={() => store.getState().openRepo(item.spec.repoUrl)}
+                      >
+                        <ExternalLink size={13} />
+                      </MoteIconButton>
+                    </div>
+
+                    <p className="line-clamp-2 text-xs leading-5" style={{ color: "var(--mote-text-secondary)" }}>
+                      {item.spec.summary}
+                    </p>
+
+                    {item.binaryPath && (
+                      <div
+                        className="truncate rounded-[8px] px-2.5 py-1 font-mono text-[11px]"
+                        title={item.binaryPath}
+                        style={{
+                          backgroundColor: "var(--mote-surface-subtle)",
+                          color: "var(--mote-text-tertiary)",
+                        }}
+                      >
+                        {item.binaryPath}
+                      </div>
+                    )}
+
+                    {item.lastError && (
+                      <div
+                        className="rounded-[8px] px-2.5 py-1 text-[11px]"
+                        style={{ backgroundColor: "var(--mote-danger-soft)", color: "var(--mote-danger)" }}
+                      >
+                        {item.lastError}
+                      </div>
+                    )}
+                  </div>
+
+                  <div
+                    className="flex items-center justify-between gap-2 pt-2.5"
+                    style={{ borderTop: "1px solid var(--mote-border)" }}
+                  >
+                    <span className="truncate font-mono text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                      {item.versionText ||
+                        (item.spec.tier === "system_probe" ? "探测本机安装" : "按需校验拉取")}
+                    </span>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      {item.spec.tier !== "builtin" && (
+                        <MoteIconButton
+                          size="sm"
+                          title="绑定本机自定义路径"
+                          aria-label={`绑定 ${item.spec.name} 本机自定义路径`}
+                          onClick={() => store.getState().openBindModal(item)}
+                        >
+                          <Link2 size={13} />
+                        </MoteIconButton>
+                      )}
+
+                      {item.canUninstall && item.status !== "installing" && (
+                        <MoteIconButton
+                          size="sm"
+                          variant="danger"
+                          title="卸载托管引擎"
+                          aria-label={`卸载 ${item.spec.name}`}
+                          onClick={() =>
+                            store.getState().setUninstallTarget({
+                              kind: "engine",
+                              id: item.spec.id,
+                              name: item.spec.name,
+                            })
+                          }
+                        >
+                          <Trash2 size={13} />
+                        </MoteIconButton>
+                      )}
+
+                      {item.status === "installing" ? (
+                        <MoteButton
+                          size="sm"
+                          variant="secondary"
+                          icon={<Loader2 size={12} className="animate-spin" />}
+                          onClick={() => nav.openJobDrawer()}
+                        >
+                          查看进度
+                        </MoteButton>
+                      ) : !isReady && item.canInstallAuto ? (
+                        <MoteButton
+                          size="sm"
+                          variant="primary"
+                          disabled={isSubmitting}
+                          icon={
+                            isSubmitting ? (
+                              <Loader2 size={12} className="animate-spin" />
+                            ) : (
+                              <Download size={12} />
+                            )
+                          }
+                          onClick={() => void store.getState().installEngine(item.spec.id, () => nav.openJobDrawer())}
+                        >
+                          {item.status === "error" ? "重试安装" : "安装"}
+                        </MoteButton>
+                      ) : isReady ? (
+                        <span
+                          className="inline-flex h-7 items-center gap-1 rounded-[8px] px-2 text-[11px] font-semibold"
+                          style={{ backgroundColor: "var(--mote-success-soft)", color: "var(--mote-success)" }}
+                        >
+                          <CheckCircle2 size={12} />
+                          可用
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+                </MoteCard>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* 受管离线 AI 权重模型清单（随分类与关键词同步过滤） */}
+      {filteredModels.length > 0 && (
+        <div className="flex flex-col gap-2.5 pt-1" data-testid="engines-models-section">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[13px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+              离线 AI 推理权重模型 ({filteredModels.filter((m) => m.status === "ready").length}/
+              {filteredModels.length} 就绪)
+            </span>
+            <span className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+              配合 Sherpa-ONNX 实现 100% 本地无网语音转文字与字幕打轴
+            </span>
+          </div>
+          <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(340px, 1fr))" }}>
+            {filteredModels.map((m) => {
+              const ready = m.status === "ready";
+              const installing = m.status === "installing";
+              const busy = busyModelIds.has(m.spec.id);
+              return (
+                <div key={m.spec.id} data-testid={`model-card-${m.spec.id}`}>
+                  <MoteCard className="flex h-full flex-col justify-between gap-2.5 p-4">
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-[13px] font-semibold">{m.spec.name}</span>
+                      <MoteBadge
+                        tone={ready ? "success" : installing ? "accent" : m.status === "error" ? "danger" : "neutral"}
+                        dot
+                      >
+                        {ready
+                          ? "就绪"
+                          : installing
+                            ? "下载中"
+                            : m.status === "error"
+                              ? "异常"
+                              : `~${m.spec.approxSizeMB} MB`}
+                      </MoteBadge>
+                    </div>
+                    <p className="text-xs leading-5" style={{ color: "var(--mote-text-secondary)" }}>
+                      {m.spec.summary}
+                    </p>
+                    {m.modelDir && (
+                      <div
+                        className="truncate rounded-[7px] px-2 py-1 font-mono text-[10px]"
+                        title={m.modelDir}
+                        style={{
+                          backgroundColor: "var(--mote-surface-subtle)",
+                          color: "var(--mote-text-tertiary)",
+                        }}
+                      >
+                        {m.modelDir}
+                      </div>
+                    )}
+                    {m.lastError && (
+                      <div
+                        className="rounded-[7px] px-2 py-1 text-[11px]"
+                        style={{ backgroundColor: "var(--mote-danger-soft)", color: "var(--mote-danger)" }}
+                      >
+                        {m.lastError}
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between pt-2" style={{ borderTop: "1px solid var(--mote-border)" }}>
+                    <span className="font-mono text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                      {m.spec.license} {m.diskBytes > 0 ? `· ${formatBytes(m.diskBytes)}` : ""}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {m.canUninstall && !installing && (
+                        <MoteIconButton
+                          size="sm"
+                          variant="danger"
+                          title="卸载模型"
+                          aria-label={`卸载模型 ${m.spec.name}`}
+                          onClick={() =>
+                            store.getState().setUninstallTarget({
+                              kind: "model",
+                              id: m.spec.id,
+                              name: m.spec.name,
+                            })
+                          }
+                        >
+                          <Trash2 size={12} />
+                        </MoteIconButton>
+                      )}
+                      {installing ? (
+                        <MoteButton
+                          size="sm"
+                          variant="secondary"
+                          icon={<Loader2 size={12} className="animate-spin" />}
+                          onClick={() => nav.openJobDrawer()}
+                        >
+                          查看进度
+                        </MoteButton>
+                      ) : !ready ? (
+                        <MoteButton
+                          size="sm"
+                          variant="primary"
+                          disabled={busy}
+                          icon={
+                            busy ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />
+                          }
+                          onClick={() => void store.getState().installModel(m.spec.id, () => nav.openJobDrawer())}
+                        >
+                          {m.status === "error" ? "重试下载" : "一键下载模型"}
+                        </MoteButton>
+                      ) : (
+                        <span
+                          className="inline-flex h-7 items-center gap-1 rounded-[8px] px-2 text-[11px] font-semibold"
+                          style={{ backgroundColor: "var(--mote-success-soft)", color: "var(--mote-success)" }}
+                        >
+                          <CheckCircle2 size={12} />
+                          已就绪
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </MoteCard>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      <EnginesDialogsHost />
+    </div>
+  );
+};
+
+const EnginesDialogsHost: React.FC = () => {
+  const store = EnginesStoreContext.useStoreApi();
+  const bindModal = EnginesStoreContext.useSelector((s) => s.bindModal);
+  const bindPathDraft = EnginesStoreContext.useSelector((s) => s.bindPathDraft);
+  const submittingBind = EnginesStoreContext.useSelector((s) => s.submittingBind);
+  const uninstallTarget = EnginesStoreContext.useSelector((s) => s.uninstallTarget);
+  const uninstalling = EnginesStoreContext.useSelector((s) => s.uninstalling);
+
+  return (
+    <>
+      <MoteDialogFrame
+        open={bindModal !== null}
+        onClose={() => store.getState().closeBindModal()}
+        title={bindModal ? `绑定 ${bindModal.engineName} 本机路径` : "绑定本机已安装引擎路径"}
+        subtitle="指向本机已部署的可执行文件，零重复下载直接复用。"
+        size="sm"
+        footer={
+          <div className="flex w-full items-center justify-between gap-2">
+            <div>
+              {bindModal?.source === "custom_path" && (
+                <MoteButton
+                  variant="ghost"
+                  disabled={submittingBind}
+                  onClick={() => void store.getState().submitCustomPath("")}
+                >
+                  清除绑定
+                </MoteButton>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <MoteButton
+                variant="secondary"
+                disabled={submittingBind}
+                onClick={() => store.getState().closeBindModal()}
+              >
+                取消
+              </MoteButton>
+              <MoteButton
+                variant="primary"
+                disabled={submittingBind}
+                onClick={() => void store.getState().submitCustomPath()}
+              >
+                {submittingBind ? "验证中..." : "保存验证"}
+              </MoteButton>
+            </div>
+          </div>
+        }
+      >
+        <div className="flex flex-col gap-2.5">
+          {bindModal?.currentPath && bindModal.source !== "custom_path" && (
+            <div
+              className="rounded-[8px] px-2.5 py-1.5 text-[11px]"
+              style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-secondary)" }}
+            >
+              当前自动探测路径：
+              <span className="ml-1 font-mono break-all" style={{ color: "var(--mote-text-primary)" }}>
+                {bindModal.currentPath}
+              </span>
+            </div>
+          )}
+          <div className="flex items-center gap-2">
+            <MoteInput
+              value={bindPathDraft}
+              onChange={(e) => store.getState().setBindPathDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void store.getState().submitCustomPath();
+                }
+              }}
+              placeholder="例如 C:\Tools\ffmpeg.exe（留空清除绑定）"
+              aria-label="引擎可执行文件路径"
+            />
+            <MoteButton
+              variant="secondary"
+              disabled={submittingBind}
+              onClick={() => void store.getState().pickBinaryAndFill()}
+            >
+              浏览
+            </MoteButton>
+          </div>
+        </div>
+      </MoteDialogFrame>
+
+      <MoteConfirmDialog
+        open={uninstallTarget !== null}
+        title={
+          uninstallTarget
+            ? uninstallTarget.kind === "model"
+              ? `卸载离线模型「${uninstallTarget.name}」`
+              : `卸载托管引擎「${uninstallTarget.name}」`
+            : "卸载确认"
+        }
+        description={
+          uninstallTarget?.kind === "model"
+            ? "将删除 Mote 受管模型目录中的离线权重文件以释放磁盘空间，后续可随时重新下载。"
+            : "仅删除 Mote 受管引擎目录文件，不影响系统 PATH 中的自有程序。"
+        }
+        confirmLabel={uninstalling ? "卸载中..." : "确认卸载"}
+        danger
+        onCancel={() => store.getState().setUninstallTarget(null)}
+        onConfirm={() => void store.getState().confirmUninstall()}
+      />
+    </>
+  );
+};

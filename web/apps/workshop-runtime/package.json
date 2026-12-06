@@ -1,0 +1,26 @@
+{
+  "name": "@boundless/workshop-runtime",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "sync-office-assets": "node scripts/sync-office-assets.mjs",
+    "gen-manifest": "node scripts/gen-static-manifest.mjs",
+    "predev": "node scripts/sync-office-assets.mjs && node scripts/gen-static-manifest.mjs",
+    "dev": "vite --port 5190",
+    "build": "node scripts/sync-office-assets.mjs && node scripts/gen-static-manifest.mjs && vite build && node scripts/sync-office-assets.mjs --verify-dist",
+    "preview": "vite preview --port 5190"
+  },
+  "dependencies": {
+    "@boundless/fusion": "workspace:*",
+    "@boundless/workshop-doc": "workspace:*",
+    "@boundless/workshop-engines": "workspace:*",
+    "@boundless/workshop-media": "workspace:*",
+    "@boundless/workshop-sdk": "workspace:*",
+    "@boundless/workshop-sysgeek": "workspace:*",
+    "@boundless/workshop-vision": "workspace:*",
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  }
+}

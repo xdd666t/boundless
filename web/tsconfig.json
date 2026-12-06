@@ -1,0 +1,14 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./packages/fusion" },
+    { "path": "./packages/workshop-sdk" },
+    { "path": "./packages/workshops/vision" },
+    { "path": "./packages/workshops/doc" },
+    { "path": "./packages/workshops/media" },
+    { "path": "./packages/workshops/sysgeek" },
+    { "path": "./packages/workshops/engines" },
+    { "path": "./apps/workshop-runtime" },
+    { "path": "./apps/demo-shell" }
+  ]
+}

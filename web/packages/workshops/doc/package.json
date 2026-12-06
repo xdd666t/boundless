@@ -1,0 +1,38 @@
+{
+    "name":  "@boundless/workshop-doc",
+    "version":  "0.1.0",
+    "private":  true,
+    "type":  "module",
+    "main":  "./src/index.ts",
+    "types":  "./.tsbuild/index.d.ts",
+    "exports":  {
+                    ".":  {
+                              "types":  "./.tsbuild/index.d.ts",
+                              "default":  "./src/index.ts"
+                          }
+                },
+    "dependencies":  {
+                         "@boundless/workshop-sdk":  "workspace:*",
+                         "@cantoo/pdf-lib":  "^2.11.1",
+                         "@neslinesli93/qpdf-wasm":  "^0.3.1",
+                         "clsx":  "^2.1.1",
+                         "diff":  "^9.0.0",
+                         "docx":  "^9.16.1",
+                         "docx-preview":  "^0.4.1",
+                         "dompurify":  "^3.5.0",
+                         "exceljs":  "^4.4.0",
+                         "fast-xml-parser":  "^5.12.1",
+                         "fflate":  "^0.8.3",
+                         "lucide-react":  "^0.511.0",
+                         "mammoth":  "^1.13.0",
+                         "marked":  "^18.3.0",
+                         "papaparse":  "^5.7.1",
+                         "pdfjs-dist":  "4.10.38",
+                         "pptxgenjs":  "^4.0.1",
+                         "turndown":  "^7.2.5"
+                     },
+    "peerDependencies":  {
+                             "react":  "^19.1.0",
+                             "react-dom":  "^19.1.0"
+                         }
+}

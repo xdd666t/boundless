@@ -1,0 +1,19 @@
+# Dependencies & build caches
+node_modules/
+.tsbuild/
+*.tsbuildinfo
+dist/
+web/dist/
+web/apps/*/dist/
+web/packages/*/dist/
+web/packages/*/.tsbuild/
+web/packages/*/*/.tsbuild/
+web/apps/workshop-runtime/public/cmaps/
+web/apps/workshop-runtime/public/standard_fonts/
+
+# Logs & OS artifacts
+*.log
+*.exe
+*.tmp
+.DS_Store
+Thumbs.db

@@ -1,0 +1,346 @@
+package media
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/xdd666t/boundless/backend/internal/core/jobs"
+)
+
+func TestFFprobeProgressGPUAndSRTRoundtrip(t *testing.T) {
+	sampleJSON := `{
+		"format": {"format_name": "mov,mp4", "duration": "125.4", "bit_rate": "2400000"},
+		"streams": [
+			{"index": 0, "codec_type": "video", "codec_name": "h264", "width": 1920, "height": 1080, "avg_frame_rate": "60000/1001"},
+			{"index": 1, "codec_type": "audio", "codec_name": "aac", "sample_rate": "48000", "channels": 2, "tags": {"language": "zh"}},
+			{"index": 2, "codec_type": "subtitle", "codec_name": "mov_text", "tags": {"language": "en", "title": "English"}}
+		]
+	}`
+	res := parseFFprobeJSON("/tmp/demo.mp4", 35000000, sampleJSON)
+	if res.Width != 1920 || res.Height != 1080 || res.FPS < 59.9 || len(res.AudioTracks) != 1 || len(res.SubtitleTracks) != 1 {
+		t.Fatalf("unexpected ffprobe parse result: %+v", res)
+	}
+
+	// GPU 硬编选择 & 目标体积码率反推
+	if enc := pickVideoEncoder("mp4_h264", "auto", []string{"h264_nvenc"}); enc != "h264_nvenc" {
+		t.Fatalf("expected h264_nvenc, got %s", enc)
+	}
+	ext, args := resolveTranscodeArgsPro("mp4_h264", TranscodeRequest{
+		TargetSizeMB: 10,
+		ScaleHeight:  720,
+		Loudnorm:     true,
+		Encoder:      "cpu",
+	}, 23, 60, nil)
+	joined := strings.Join(args, " ")
+	if ext != ".mp4" || !strings.Contains(joined, "-b:v") || !strings.Contains(joined, "scale=-2:720") || !strings.Contains(joined, "loudnorm") || !strings.Contains(joined, "-pix_fmt yuv420p") {
+		t.Fatalf("unexpected transcode args: ext=%s args=%s", ext, joined)
+	}
+
+	// 真实进度解析器
+	sp := ""
+	ParseFFmpegProgressLine("speed=3.5x", 100, &sp)
+	pct, detail, hit := ParseFFmpegProgressLine("out_time_us=42000000", 100, &sp)
+	if !hit || pct != 42 || !strings.Contains(detail, "3.5x") {
+		t.Fatalf("unexpected progress parse: pct=%d detail=%q hit=%v", pct, detail, hit)
+	}
+
+	// SRT / VTT / 文件导出往返
+	segs := []TranscriptSegment{
+		{Index: 1, StartSec: 1.25, EndSec: 4.5, Text: "你好，这是 Mote 离线转写测试。"},
+		{Index: 2, StartSec: 5.0, EndSec: 9.75, Text: "支持时间轴精准校对与字幕烧录。"},
+	}
+	srt := FormatSRT(segs)
+	parsed := ParseSRT(srt)
+	if len(parsed) != 2 || parsed[0].Text != segs[0].Text || parsed[1].EndSec != 9.75 {
+		t.Fatalf("SRT roundtrip mismatch: %+v", parsed)
+	}
+	outVTT := filepath.Join(t.TempDir(), "sub.vtt")
+	if _, err := ExportTranscript(outVTT, "vtt", segs); err != nil {
+		t.Fatalf("ExportTranscript vtt failed: %v", err)
+	}
+}
+
+func TestFFprobeAttachedPicAndFallbacks(t *testing.T) {
+	// 带专辑封面(attached_pic=1)的 MP3 绝不能被误判为视频
+	mp3WithCover := `warning: some header note
+	{
+		"format": {"format_name": "mp3", "duration": "", "bit_rate": "320000"},
+		"streams": [
+			{"index": 0, "codec_type": "audio", "codec_name": "mp3", "sample_rate": "44100", "channels": 2, "duration": "215.5"},
+			{"index": 1, "codec_type": "video", "codec_name": "mjpeg", "width": 600, "height": 600, "disposition": {"attached_pic": 1}}
+		]
+	}`
+	res := parseFFprobeJSON("/tmp/song.mp3", 8600000, mp3WithCover)
+	if res.VideoCodec != "" || res.Width != 0 {
+		t.Fatalf("attached_pic should not be treated as video stream: %+v", res)
+	}
+	if res.AudioCodec != "mp3" || res.DurationSec < 215.4 {
+		t.Fatalf("expected mp3 audio and stream duration fallback: %+v", res)
+	}
+
+	// avg_frame_rate 为 0/0 时回退 r_frame_rate
+	vfrJSON := `{
+		"format": {"format_name": "matroska,webm", "duration": "10.0"},
+		"streams": [
+			{"index": 0, "codec_type": "video", "codec_name": "vp9", "width": 1280, "height": 720, "avg_frame_rate": "0/0", "r_frame_rate": "30/1"}
+		]
+	}`
+	vfrRes := parseFFprobeJSON("/tmp/vfr.webm", 1024, vfrJSON)
+	if vfrRes.FPS != 30 {
+		t.Fatalf("expected r_frame_rate fallback 30, got %v", vfrRes.FPS)
+	}
+}
+
+func TestTranscodeSpeedChainRotateOrderAndAudioPreset(t *testing.T) {
+	// 4.0x 变速自动串联双 atempo=2.0；先旋转再缩放；按变速后时长反推目标码率
+	_, args4x := resolveTranscodeArgsPro("mp4_h264", TranscodeRequest{
+		Encoder:      "cpu",
+		Rotate:       90,
+		ScaleHeight:  720,
+		Speed:        4.0,
+		TargetSizeMB: 10,
+	}, 23, 80, nil)
+	j4 := strings.Join(args4x, " ")
+	if !strings.Contains(j4, "transpose=1,scale=-2:720,setpts=0.2500*PTS") {
+		t.Fatalf("expected rotate->scale->setpts order, got %s", j4)
+	}
+	if !strings.Contains(j4, "atempo=2.0,atempo=2.0000") {
+		t.Fatalf("expected chained atempo for 4.0x speed, got %s", j4)
+	}
+
+	// 0.25x 变速串联双 atempo=0.5
+	_, argsSlow := resolveTranscodeArgsPro("mp4_h264", TranscodeRequest{
+		Encoder: "cpu",
+		Speed:   0.25,
+	}, 23, 20, nil)
+	jSlow := strings.Join(argsSlow, " ")
+	if !strings.Contains(jSlow, "setpts=4.0000*PTS") || !strings.Contains(jSlow, "atempo=0.5,atempo=0.5000") {
+		t.Fatalf("expected 0.25x video+audio speed filters, got %s", jSlow)
+	}
+
+	// 纯音频预设即便误传 MuteAudio=true 也必须保留音频流和滤镜
+	ext, mp3Args := resolveTranscodeArgsPro("mp3", TranscodeRequest{
+		AudioBitrate: 320,
+		MuteAudio:    true,
+		Loudnorm:     true,
+		Speed:        1.5,
+	}, 23, 30, nil)
+	jMp3 := strings.Join(mp3Args, " ")
+	if ext != ".mp3" || strings.Contains(jMp3, "-an") || !strings.Contains(jMp3, "-b:a 320k") || !strings.Contains(jMp3, "loudnorm") || !strings.Contains(jMp3, "atempo=1.5000") {
+		t.Fatalf("audio preset should ignore MuteAudio and keep audio filters: %s", jMp3)
+	}
+}
+
+func TestBuildReencodeConcatArgs(t *testing.T) {
+	// 异构分辨率 + 片段2无音轨 -> filter_complex 统一画幅并补 anullsrc 静音轨
+	args := buildReencodeConcatArgs(
+		[]string{"a.mp4", "b.mov"},
+		[]MediaProbeResult{
+			{VideoCodec: "h264", AudioCodec: "aac", Width: 1920, Height: 1080, DurationSec: 5},
+			{VideoCodec: "hevc", AudioCodec: "", Width: 720, Height: 1280, DurationSec: 3},
+		},
+		"merged.mp4",
+		"cpu",
+		nil,
+	)
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "-filter_complex") || !strings.Contains(joined, "scale=1920:1080") || !strings.Contains(joined, "anullsrc") || !strings.Contains(joined, "concat=n=2:v=1:a=1[outv][outa]") {
+		t.Fatalf("unexpected heterogeneous concat filter_complex: %s", joined)
+	}
+
+	// 纯音频拼接
+	audioArgs := buildReencodeConcatArgs(
+		[]string{"a.mp3", "b.wav"},
+		[]MediaProbeResult{
+			{AudioCodec: "mp3", DurationSec: 4},
+			{AudioCodec: "pcm_s16le", DurationSec: 6},
+		},
+		"merged.m4a",
+		"cpu",
+		nil,
+	)
+	audioJoined := strings.Join(audioArgs, " ")
+	if !strings.Contains(audioJoined, "concat=n=2:v=0:a=1[outa]") || !strings.Contains(audioJoined, "-c:a aac") {
+		t.Fatalf("unexpected audio-only concat args: %s", audioJoined)
+	}
+}
+
+func TestYTDLPProbeLargeJSONAndDownloadArgs(t *testing.T) {
+	// 超过 300KB 的大型 info.json（模拟 YouTube 多格式元数据，验证临时文件读盘无截断）
+	tmpDir := t.TempDir()
+	pad := strings.Repeat("x", 320*1024)
+	largeJSON := fmt.Sprintf(`{
+		"_type": "video",
+		"title": "大型元数据测试 100%% 完整",
+		"uploader": "MoteLab",
+		"duration": 612,
+		"thumbnail": "https://example.com/thumb.jpg",
+		"description": "%s",
+		"formats": [
+			{"format_id": "137", "ext": "mp4", "height": 1080, "fps": 60, "vcodec": "avc1", "acodec": "none", "tbr": 4200},
+			{"format_id": "140", "ext": "m4a", "vcodec": "none", "acodec": "mp4a", "tbr": 128}
+		],
+		"subtitles": {"zh-Hans": [], "en": []}
+	}`, pad)
+	if err := os.WriteFile(filepath.Join(tmpDir, "probe.info.json"), []byte(largeJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := readProbeInfoJSON(tmpDir)
+	if err != nil {
+		t.Fatalf("readProbeInfoJSON failed: %v", err)
+	}
+	parsed, err := parseYTDLPProbeJSON("https://example.com/watch?v=1", raw)
+	if err != nil || len(parsed.Formats) != 2 || len(parsed.Subtitles) != 2 || parsed.Formats[0].FormatID != "137" {
+		t.Fatalf("unexpected yt-dlp probe parse: err=%v res=%+v", err, parsed)
+	}
+
+	// 自定义纯音频流不强拼 +bestaudio 或 --merge-output-format mp4
+	boolFalse := false
+	boolTrue := true
+	audioOnlyArgs := buildYTDLPDownloadArgs(YTDLPDownloadRequest{
+		Mode:           "custom_format",
+		FormatID:       "140",
+		FormatHasVideo: &boolFalse,
+		FormatHasAudio: &boolTrue,
+		EmbedThumbnail: true,
+	}, "https://example.com/v", tmpDir, "/bin/ffmpeg", true)
+	aj := strings.Join(audioOnlyArgs, " ")
+	if strings.Contains(aj, "+bestaudio") || strings.Contains(aj, "--merge-output-format") || !strings.Contains(aj, "-f 140") || !strings.Contains(aj, "-- https://example.com/v") {
+		t.Fatalf("audio-only custom format should not force merge: %s", aj)
+	}
+
+	// 自定义纯视频流自动 +bestaudio 合流
+	videoOnlyArgs := buildYTDLPDownloadArgs(YTDLPDownloadRequest{
+		Mode:           "custom_format",
+		FormatID:       "137",
+		FormatHasVideo: &boolTrue,
+		FormatHasAudio: &boolFalse,
+	}, "https://example.com/v", tmpDir, "/bin/ffmpeg", true)
+	vj := strings.Join(videoOnlyArgs, " ")
+	if !strings.Contains(vj, "-f 137+bestaudio/137") || !strings.Contains(vj, "--merge-output-format mp4") {
+		t.Fatalf("video-only custom format should merge audio: %s", vj)
+	}
+
+	// 进度正则只匹配 [download] 行，忽略标题里的百分比
+	if ytdlpPctRe.MatchString("[info] Downloading video: 100% Real Tutorial") {
+		t.Fatalf("progress regex should not match non-download lines")
+	}
+	if m := ytdlpPctRe.FindStringSubmatch("[download]  67.4% of 120.5MiB at 8.2MiB/s"); len(m) < 2 || m[1] != "67.4" {
+		t.Fatalf("progress regex failed to match download line: %v", m)
+	}
+}
+
+func TestSherpaSilenceParsingModelCheckAndVTT(t *testing.T) {
+	// 静音段输出 {"text": ""} 加上性能日志 -> 必须返回空字符串，绝不把 RTF/Wave duration 塞进 SRT
+	silentOut := `
+----
+/tmp/seg_0001.wav
+{"text": "", "timestamps": [], "tokens": []}
+Elapsed seconds: 0.42 s
+Wave duration: 25.00 s
+RTF = 0.017
+`
+	if got := extractSherpaRecognizedText(silentOut); got != "" {
+		t.Fatalf("silent JSON must return empty string, got %q", got)
+	}
+
+	// 正常识别 JSON
+	normalOut := "Elapsed seconds: 0.5 s\n{\"text\": \"测试语音转写\"}\nRTF = 0.02"
+	if got := extractSherpaRecognizedText(normalOut); got != "测试语音转写" {
+		t.Fatalf("expected recognized text, got %q", got)
+	}
+
+	// 模型目录校验：缺 tokens.txt 必须报错；支持 model.onnx 回退
+	modelDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(modelDir, "model.onnx"), []byte("dummy"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := resolveSenseVoiceModelFiles(modelDir); err == nil {
+		t.Fatalf("expected error when tokens.txt is missing")
+	}
+	if err := os.WriteFile(filepath.Join(modelDir, "tokens.txt"), []byte("a 0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mf, tf, err := resolveSenseVoiceModelFiles(modelDir)
+	if err != nil || !strings.HasSuffix(mf, "model.onnx") || !strings.HasSuffix(tf, "tokens.txt") {
+		t.Fatalf("resolveSenseVoiceModelFiles failed: %v (%s, %s)", err, mf, tf)
+	}
+
+	// WAV 真实字节时长计算（16kHz * 2B = 32000 B/s + 44B 头）
+	wavFile := filepath.Join(t.TempDir(), "seg.wav")
+	if err := os.WriteFile(wavFile, make([]byte, 44+32000*3+16000), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if dur := pcm16kMonoWavDurationSec(wavFile, 25); dur != 3.5 {
+		t.Fatalf("expected 3.5s wav duration, got %v", dur)
+	}
+
+	// 带 UTF-8 BOM 与 VTT MM:SS.mmm 两段时间戳解析
+	vtt := "\uFEFFWEBVTT\n\n00:01.250 --> 00:04.500\n第一行字幕\n\n\n00:05.000 --> 00:08.100\n第二行字幕\n"
+	segs := ParseSRT(vtt)
+	if len(segs) != 2 || segs[0].StartSec != 1.25 || segs[1].EndSec != 8.1 || segs[1].Text != "第二行字幕" {
+		t.Fatalf("ParseSRT failed on BOM+VTT: %+v", segs)
+	}
+}
+
+func TestSubmitValidationsAndSamePathGuard(t *testing.T) {
+	tmp := t.TempDir()
+	src := filepath.Join(tmp, "demo.mp4")
+	sub := filepath.Join(tmp, "demo.srt")
+	_ = os.WriteFile(src, []byte("fake"), 0o600)
+	_ = os.WriteFile(sub, []byte("1\n00:00:00,000 --> 00:00:01,000\nhi\n"), 0o600)
+
+	jm := jobs.NewManager(nil, 1, nil)
+	rt := NewRuntime(
+		func(id string) (string, bool) {
+			if id == "ffmpeg" || id == "yt-dlp" {
+				return filepath.Join(tmp, id), true
+			}
+			return "", false
+		},
+		nil,
+		jm,
+		nil,
+		tmp,
+	)
+
+	// 拦截覆盖源文件
+	if _, err := rt.SubmitTrimLossless(TrimRequest{InputPath: src, OutputPath: src, StartSec: 0, EndSec: 5}); err == nil {
+		t.Fatalf("expected same-path guard error for trim")
+	}
+	if _, err := rt.SubmitMakeGIF(GIFRequest{InputPath: src, OutputPath: src, StartSec: 0, EndSec: 3}); err == nil {
+		t.Fatalf("expected same-path guard error for gif")
+	}
+	if _, err := rt.SubmitMakeGIF(GIFRequest{InputPath: src, StartSec: 5, EndSec: 2}); err == nil {
+		t.Fatalf("expected invalid range error for gif")
+	}
+	if _, err := rt.SubmitConcatVideos(ConcatRequest{InputPaths: []string{src, src}, OutputPath: src}); err == nil {
+		t.Fatalf("expected same-path guard error for concat")
+	}
+	if _, err := rt.SubmitBurnSubtitle(BurnSubtitleRequest{VideoPath: src}); err == nil {
+		t.Fatalf("expected missing subtitle error")
+	}
+	if _, err := rt.SubmitBurnSubtitle(BurnSubtitleRequest{VideoPath: src, SubtitlePath: sub, OutputPath: src}); err == nil {
+		t.Fatalf("expected same-path guard error for burnSubtitle")
+	}
+
+	// 无 FFmpeg 时 yt-dlp 提取 MP3 提前给出友好报错
+	rtNoFFmpeg := NewRuntime(
+		func(id string) (string, bool) {
+			if id == "yt-dlp" {
+				return filepath.Join(tmp, "yt-dlp"), true
+			}
+			return "", false
+		},
+		nil,
+		jm,
+		nil,
+		tmp,
+	)
+	if _, err := rtNoFFmpeg.SubmitYTDLPDownload(YTDLPDownloadRequest{URL: "https://example.com/v", Mode: "audio_mp3"}); err == nil {
+		t.Fatalf("expected ffmpeg required error for audio_mp3 download")
+	}
+}

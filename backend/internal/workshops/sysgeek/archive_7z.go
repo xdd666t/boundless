@@ -1,0 +1,419 @@
+package sysgeek
+
+import (
+	"archive/zip"
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/xdd666t/boundless/backend/internal/core/process"
+)
+
+type ArchiveEntry struct {
+	Path        string `json:"path"`
+	SizeBytes   int64  `json:"sizeBytes"`
+	PackedBytes int64  `json:"packedBytes"`
+	IsDir       bool   `json:"isDir"`
+	Modified    string `json:"modified"`
+	Encrypted   bool   `json:"encrypted"`
+}
+
+type ArchiveListResult struct {
+	ArchivePath string         `json:"archivePath"`
+	EngineUsed  string         `json:"engineUsed"`
+	Entries     []ArchiveEntry `json:"entries"`
+	TotalSize   int64          `json:"totalSize"`
+	ElapsedMs   int64          `json:"elapsedMs"`
+}
+
+type ArchiveExtractRequest struct {
+	ArchivePath string `json:"archivePath"`
+	OutputDir   string `json:"outputDir,omitempty"`
+	Password    string `json:"password,omitempty"`
+}
+
+type ArchiveCreateRequest struct {
+	InputPaths []string `json:"inputPaths"`
+	OutputPath string   `json:"outputPath,omitempty"`
+	Format     string   `json:"format"` // "7z" | "zip" | "tar"
+	Password   string   `json:"password,omitempty"`
+	Level      int      `json:"level"` // 0..9
+}
+
+type ArchiveActionResult struct {
+	OutputPath string `json:"outputPath"`
+	EngineUsed string `json:"engineUsed"`
+	SizeBytes  int64  `json:"sizeBytes"`
+	Detail     string `json:"detail"`
+}
+
+// ListArchive 优先调用 7zz l -slt 浏览任意格式归档（7z/zip/rar/tar/iso/gz）；未装 7zz 时对 .zip 回退标准库。
+func (r *Runtime) ListArchive(ctx context.Context, archivePath, password string) (ArchiveListResult, error) {
+	t0 := time.Now()
+	trimmed := strings.TrimSpace(archivePath)
+	if trimmed == "" {
+		return ArchiveListResult{}, fmt.Errorf("请先选择或输入压缩包路径")
+	}
+	clean := filepath.Clean(trimmed)
+	fi, err := os.Stat(clean)
+	if err != nil {
+		return ArchiveListResult{}, fmt.Errorf("压缩包不存在: %s", clean)
+	}
+	if fi.IsDir() {
+		return ArchiveListResult{}, fmt.Errorf("所选路径是目录而非压缩包文件: %s", clean)
+	}
+
+	if bin, ok := r.lookupBinary("7zz"); ok {
+		args := []string{"l", "-slt", "-ba"}
+		if password != "" {
+			args = append(args, "-p"+password)
+		} else {
+			args = append(args, "-p-")
+		}
+		args = append(args, clean)
+		out, err := process.RunOneShot(ctx, process.StartOptions{
+			Name:       "7zz-list",
+			Executable: bin,
+			Args:       args,
+		})
+		entries, total := parse7zSLT(out)
+		if err != nil && len(entries) == 0 {
+			detail := strings.TrimSpace(out)
+			if detail != "" {
+				return ArchiveListResult{}, fmt.Errorf("7zz 读取压缩包失败（密码错误或文件损坏）: %s", detail)
+			}
+			return ArchiveListResult{}, fmt.Errorf("7zz 读取压缩包失败: %w", err)
+		}
+		return ArchiveListResult{
+			ArchivePath: clean,
+			EngineUsed:  "7zz",
+			Entries:     entries,
+			TotalSize:   total,
+			ElapsedMs:   time.Since(t0).Milliseconds(),
+		}, nil
+	}
+
+	if !strings.HasSuffix(strings.ToLower(clean), ".zip") {
+		return ArchiveListResult{}, fmt.Errorf("浏览 %s 格式需先前往引擎中心一键拉取 7-Zip (7zz)", filepath.Ext(clean))
+	}
+	zr, err := zip.OpenReader(clean)
+	if err != nil {
+		return ArchiveListResult{}, fmt.Errorf("打开 ZIP 失败: %w", err)
+	}
+	defer zr.Close()
+	entries := make([]ArchiveEntry, 0, len(zr.File))
+	var total int64
+	for _, f := range zr.File {
+		entries = append(entries, ArchiveEntry{
+			Path:        f.Name,
+			SizeBytes:   int64(f.UncompressedSize64),
+			PackedBytes: int64(f.CompressedSize64),
+			IsDir:       f.FileInfo().IsDir(),
+			Modified:    f.Modified.Format("2006-01-02 15:04"),
+		})
+		total += int64(f.UncompressedSize64)
+	}
+	return ArchiveListResult{
+		ArchivePath: clean,
+		EngineUsed:  "builtin-zip",
+		Entries:     entries,
+		TotalSize:   total,
+		ElapsedMs:   time.Since(t0).Milliseconds(),
+	}, nil
+}
+
+func parse7zSLT(raw string) ([]ArchiveEntry, int64) {
+	blocks := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n\n")
+	entries := make([]ArchiveEntry, 0, len(blocks))
+	var total int64
+	for _, blk := range blocks {
+		if strings.TrimSpace(blk) == "" {
+			continue
+		}
+		var ent ArchiveEntry
+		for _, line := range strings.Split(blk, "\n") {
+			k, v, ok := strings.Cut(line, " = ")
+			if !ok {
+				continue
+			}
+			switch strings.TrimSpace(k) {
+			case "Path":
+				ent.Path = strings.TrimSpace(v)
+			case "Size":
+				ent.SizeBytes, _ = strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			case "Packed Size":
+				ent.PackedBytes, _ = strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			case "Folder":
+				ent.IsDir = strings.TrimSpace(v) == "+"
+			case "Attributes":
+				if strings.HasPrefix(strings.TrimSpace(v), "D") {
+					ent.IsDir = true
+				}
+			case "Modified":
+				ent.Modified = strings.TrimSpace(v)
+			case "Encrypted":
+				ent.Encrypted = strings.TrimSpace(v) == "+"
+			}
+		}
+		if ent.Path != "" {
+			total += ent.SizeBytes
+			entries = append(entries, ent)
+		}
+	}
+	return entries, total
+}
+
+func (r *Runtime) ExtractArchive(ctx context.Context, req ArchiveExtractRequest) (ArchiveActionResult, error) {
+	trimmed := strings.TrimSpace(req.ArchivePath)
+	if trimmed == "" {
+		return ArchiveActionResult{}, fmt.Errorf("请先选择或输入压缩包路径")
+	}
+	clean := filepath.Clean(trimmed)
+	fi, err := os.Stat(clean)
+	if err != nil {
+		return ArchiveActionResult{}, fmt.Errorf("压缩包不存在: %s", clean)
+	}
+	if fi.IsDir() {
+		return ArchiveActionResult{}, fmt.Errorf("所选路径是目录而非压缩包文件: %s", clean)
+	}
+	outDir := strings.TrimSpace(req.OutputDir)
+	if outDir == "" {
+		stem := strings.TrimSuffix(filepath.Base(clean), filepath.Ext(clean))
+		outDir = filepath.Join(filepath.Dir(clean), stem+"_extracted")
+	} else {
+		outDir = filepath.Clean(outDir)
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return ArchiveActionResult{}, err
+	}
+
+	if bin, ok := r.lookupBinary("7zz"); ok {
+		args := []string{"x", "-y", "-o" + outDir}
+		if req.Password != "" {
+			args = append(args, "-p"+req.Password)
+		} else {
+			args = append(args, "-p-")
+		}
+		args = append(args, clean)
+		out, err := process.RunOneShot(ctx, process.StartOptions{
+			Name:       "7zz-extract",
+			Executable: bin,
+			Args:       args,
+		})
+		if err != nil {
+			return ArchiveActionResult{}, fmt.Errorf("7zz 解压失败: %w (%s)", err, strings.TrimSpace(out))
+		}
+		return ArchiveActionResult{OutputPath: outDir, EngineUsed: "7zz", Detail: "已安全解压至目录"}, nil
+	}
+
+	if !strings.HasSuffix(strings.ToLower(clean), ".zip") {
+		return ArchiveActionResult{}, fmt.Errorf("解压 %s 需先安装 7-Zip (7zz) 引擎", filepath.Ext(clean))
+	}
+	zr, err := zip.OpenReader(clean)
+	if err != nil {
+		return ArchiveActionResult{}, err
+	}
+	defer zr.Close()
+	absOut, err := filepath.Abs(outDir)
+	if err != nil {
+		return ArchiveActionResult{}, err
+	}
+	const maxSingleEntryBytes = 512 * 1024 * 1024
+	for _, f := range zr.File {
+		if strings.HasPrefix(f.Name, "/") || strings.HasPrefix(f.Name, "\\") || filepath.IsAbs(f.Name) {
+			return ArchiveActionResult{}, fmt.Errorf("检测到恶意绝对路径条目: %s", f.Name)
+		}
+		dest := filepath.Join(absOut, filepath.FromSlash(f.Name))
+		rel, relErr := filepath.Rel(absOut, dest)
+		if relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(rel) {
+			return ArchiveActionResult{}, fmt.Errorf("检测到恶意路径穿越条目: %s", f.Name)
+		}
+		if f.FileInfo().IsDir() {
+			if mkErr := os.MkdirAll(dest, 0o755); mkErr != nil {
+				return ArchiveActionResult{}, mkErr
+			}
+			continue
+		}
+		if mkErr := os.MkdirAll(filepath.Dir(dest), 0o755); mkErr != nil {
+			return ArchiveActionResult{}, mkErr
+		}
+		rc, openErr := f.Open()
+		if openErr != nil {
+			return ArchiveActionResult{}, openErr
+		}
+		outFile, createErr := os.Create(dest)
+		if createErr != nil {
+			_ = rc.Close()
+			return ArchiveActionResult{}, createErr
+		}
+		written, copyErr := io.Copy(outFile, io.LimitReader(rc, maxSingleEntryBytes+1))
+		_ = rc.Close()
+		closeErr := outFile.Close()
+		if copyErr != nil {
+			_ = os.Remove(dest)
+			return ArchiveActionResult{}, copyErr
+		}
+		if closeErr != nil {
+			_ = os.Remove(dest)
+			return ArchiveActionResult{}, closeErr
+		}
+		if written > maxSingleEntryBytes {
+			_ = os.Remove(dest)
+			return ArchiveActionResult{}, fmt.Errorf("单文件解压体积超过内置限制 (512 MB)，请安装 7-Zip 引擎处理大文件: %s", f.Name)
+		}
+	}
+	return ArchiveActionResult{OutputPath: outDir, EngineUsed: "builtin-zip", Detail: "已安全解压 ZIP（含路径穿越防护）"}, nil
+}
+
+func (r *Runtime) CreateArchive(ctx context.Context, req ArchiveCreateRequest) (ArchiveActionResult, error) {
+	if len(req.InputPaths) == 0 {
+		return ArchiveActionResult{}, fmt.Errorf("请至少选择一个待打包文件或目录")
+	}
+	cleanInputs := make([]string, 0, len(req.InputPaths))
+	for _, raw := range req.InputPaths {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		clean := filepath.Clean(trimmed)
+		if _, err := os.Stat(clean); err != nil {
+			return ArchiveActionResult{}, fmt.Errorf("待打包路径不存在: %s", clean)
+		}
+		cleanInputs = append(cleanInputs, clean)
+	}
+	if len(cleanInputs) == 0 {
+		return ArchiveActionResult{}, fmt.Errorf("请至少选择一个有效的待打包文件或目录")
+	}
+	fmtExt := strings.ToLower(strings.TrimSpace(req.Format))
+	if fmtExt != "7z" && fmtExt != "zip" && fmtExt != "tar" {
+		fmtExt = "7z"
+	}
+	if fmtExt == "tar" && req.Password != "" {
+		return ArchiveActionResult{}, fmt.Errorf(".tar 归档格式不支持密码加密，请改用 .7z 或 .zip")
+	}
+	first := cleanInputs[0]
+	outPath := strings.TrimSpace(req.OutputPath)
+	if outPath == "" {
+		stem := strings.TrimSuffix(filepath.Base(first), filepath.Ext(first))
+		outPath = filepath.Join(filepath.Dir(first), fmt.Sprintf("%s_mote.%s", stem, fmtExt))
+	} else {
+		outPath = filepath.Clean(outPath)
+	}
+	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+		return ArchiveActionResult{}, fmt.Errorf("创建归档输出目录失败: %w", err)
+	}
+
+	if bin, ok := r.lookupBinary("7zz"); ok {
+		lvl := req.Level
+		if lvl < 0 || lvl > 9 {
+			lvl = 5
+		}
+		// 写入同目录临时路径再原子替换，避免 7zz a 追加到旧归档文件。
+		tmpOut := outPath + fmt.Sprintf(".mote-tmp-%d.%s", time.Now().UnixNano(), fmtExt)
+		defer func() { _ = os.Remove(tmpOut) }()
+		args := []string{"a", "-y", "-t" + fmtExt, fmt.Sprintf("-mx=%d", lvl)}
+		if req.Password != "" {
+			args = append(args, "-p"+req.Password)
+			if fmtExt == "7z" {
+				args = append(args, "-mhe=on")
+			}
+		}
+		args = append(args, tmpOut)
+		args = append(args, cleanInputs...)
+		out, err := process.RunOneShot(ctx, process.StartOptions{
+			Name:       "7zz-create",
+			Executable: bin,
+			Args:       args,
+		})
+		if err != nil {
+			return ArchiveActionResult{}, fmt.Errorf("7zz 压缩打包失败: %w (%s)", err, strings.TrimSpace(out))
+		}
+		if err = os.Rename(tmpOut, outPath); err != nil {
+			return ArchiveActionResult{}, fmt.Errorf("保存归档文件失败: %w", err)
+		}
+		fi, _ := os.Stat(outPath)
+		var sz int64
+		if fi != nil {
+			sz = fi.Size()
+		}
+		detail := fmt.Sprintf("7zz 打包完成 (%s)", strings.ToUpper(fmtExt))
+		if req.Password != "" {
+			detail += " · AES-256 加密"
+		}
+		return ArchiveActionResult{OutputPath: outPath, EngineUsed: "7zz", SizeBytes: sz, Detail: detail}, nil
+	}
+
+	if fmtExt != "zip" || req.Password != "" {
+		return ArchiveActionResult{}, fmt.Errorf("创建 .%s 或加密归档需先前往引擎中心拉取 7-Zip (7zz)", fmtExt)
+	}
+	absOut, _ := filepath.Abs(outPath)
+	tmpFile, err := os.CreateTemp(filepath.Dir(outPath), ".mote-zip-*.tmp")
+	if err != nil {
+		return ArchiveActionResult{}, err
+	}
+	tmpPath := tmpFile.Name()
+	absTmp, _ := filepath.Abs(tmpPath)
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	zw := zip.NewWriter(tmpFile)
+	for _, clean := range cleanInputs {
+		walkErr := filepath.WalkDir(clean, func(curr string, d os.DirEntry, wErr error) error {
+			if wErr != nil {
+				return wErr
+			}
+			if d.IsDir() {
+				return nil
+			}
+			if absCurr, aErr := filepath.Abs(curr); aErr == nil && (absCurr == absOut || absCurr == absTmp) {
+				return nil
+			}
+			rel, rErr := filepath.Rel(filepath.Dir(clean), curr)
+			if rErr != nil {
+				return rErr
+			}
+			w, cErr := zw.Create(filepath.ToSlash(rel))
+			if cErr != nil {
+				return cErr
+			}
+			src, oErr := os.Open(curr)
+			if oErr != nil {
+				return oErr
+			}
+			_, cpErr := io.Copy(w, src)
+			_ = src.Close()
+			return cpErr
+		})
+		if walkErr != nil {
+			_ = zw.Close()
+			_ = tmpFile.Close()
+			return ArchiveActionResult{}, fmt.Errorf("打包 ZIP 失败: %w", walkErr)
+		}
+	}
+	if err = zw.Close(); err != nil {
+		_ = tmpFile.Close()
+		return ArchiveActionResult{}, fmt.Errorf("写入 ZIP 目录尾失败: %w", err)
+	}
+	if err = tmpFile.Close(); err != nil {
+		return ArchiveActionResult{}, err
+	}
+	if err = os.Rename(tmpPath, outPath); err != nil {
+		return ArchiveActionResult{}, err
+	}
+	cleanup = false
+	fi, _ := os.Stat(outPath)
+	var sz int64
+	if fi != nil {
+		sz = fi.Size()
+	}
+	return ArchiveActionResult{OutputPath: outPath, EngineUsed: "builtin-zip", SizeBytes: sz, Detail: "已打包 ZIP"}, nil
+}

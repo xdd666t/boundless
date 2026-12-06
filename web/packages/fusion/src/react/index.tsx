@@ -1,0 +1,146 @@
+import React, { useEffect, useRef, useSyncExternalStore } from "react";
+import type { BoundlessHostClient, BoundlessHostSnapshot } from "../hostClient";
+import { getBoundlessIconDef } from "../icons";
+import {
+  mountBoundlessWorkshop,
+  type BoundlessMountCallbacks,
+  type BoundlessMountedHandle,
+} from "../mount";
+import type {
+  BoundlessHostCapabilities,
+  BoundlessRelayPayload,
+  BoundlessThemeTokens,
+  BoundlessWorkshopManifest,
+} from "../protocol";
+
+export function useBoundlessHost(client: BoundlessHostClient): BoundlessHostSnapshot {
+  return useSyncExternalStore(client.subscribe, client.getSnapshot, client.getSnapshot);
+}
+
+export const BoundlessIcon: React.FC<{
+  readonly iconKey: string;
+  readonly size?: number;
+  readonly strokeWidth?: number;
+  readonly className?: string;
+}> = ({ iconKey, size = 18, strokeWidth = 1.75, className }) => {
+  const def = getBoundlessIconDef(iconKey);
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width={size}
+      height={size}
+      viewBox={def.viewBox}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      {def.paths.map((d, idx) => (
+        <path key={idx} d={d} />
+      ))}
+    </svg>
+  );
+};
+
+export interface BoundlessWorkshopSurfaceProps {
+  readonly endpoint: string;
+  readonly workshop: BoundlessWorkshopManifest;
+  readonly sessionToken?: string;
+  readonly nativeBackend: boolean;
+  readonly theme: BoundlessThemeTokens;
+  readonly active?: boolean;
+  readonly hostCapabilities?: BoundlessHostCapabilities;
+  readonly pendingRelay?: BoundlessRelayPayload | null;
+  readonly highlightEngineId?: string | null;
+  readonly callbacks?: BoundlessMountCallbacks;
+  readonly className?: string;
+}
+
+export const BoundlessWorkshopSurface: React.FC<BoundlessWorkshopSurfaceProps> = ({
+  endpoint,
+  workshop,
+  sessionToken,
+  nativeBackend,
+  theme,
+  active = true,
+  hostCapabilities,
+  pendingRelay,
+  highlightEngineId,
+  callbacks,
+  className,
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const handleRef = useRef<BoundlessMountedHandle | null>(null);
+  const callbacksRef = useRef(callbacks);
+  callbacksRef.current = callbacks;
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const handle = mountBoundlessWorkshop(el, {
+      endpoint,
+      workshop,
+      sessionToken,
+      nativeBackend,
+      theme,
+      active,
+      hostCapabilities,
+      initialRelay: pendingRelay ?? null,
+      highlightEngineId: highlightEngineId ?? null,
+      callbacks: {
+        onReady: (id) => callbacksRef.current?.onReady?.(id),
+        onNavigateWorkshop: (id, opts) => callbacksRef.current?.onNavigateWorkshop?.(id, opts),
+        onRelayFiles: (payload) => callbacksRef.current?.onRelayFiles?.(payload),
+        onAddToFileTray: (files, src) => callbacksRef.current?.onAddToFileTray?.(files, src),
+        onToast: (msg, tone) => callbacksRef.current?.onToast?.(msg, tone),
+        onOpenCommandPalette: () => callbacksRef.current?.onOpenCommandPalette?.(),
+        onOpenSettings: () => callbacksRef.current?.onOpenSettings?.(),
+        onJobStatus: (count) => callbacksRef.current?.onJobStatus?.(count),
+        onHostRequest: (action, params) => {
+          const fn = callbacksRef.current?.onHostRequest;
+          if (!fn) return Promise.reject(new Error("HOST_UNSUPPORTED"));
+          return fn(action, params);
+        },
+      },
+    });
+    handleRef.current = handle;
+    return () => {
+      handle.destroy();
+      handleRef.current = null;
+    };
+    // 仅在端点 / 工坊 ID / 令牌变化时重建 iframe，主题与可见性通过实时 Bridge 同步
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [endpoint, workshop.id, workshop.entryPath, sessionToken, nativeBackend]);
+
+  useEffect(() => {
+    handleRef.current?.updateTheme(theme);
+  }, [theme]);
+
+  useEffect(() => {
+    handleRef.current?.setActive(active);
+  }, [active]);
+
+  useEffect(() => {
+    if (pendingRelay && pendingRelay.targetWorkshopId === workshop.id) {
+      handleRef.current?.relayFiles(pendingRelay);
+    }
+  }, [pendingRelay, workshop.id]);
+
+  useEffect(() => {
+    if (highlightEngineId) {
+      handleRef.current?.navigateSubTab(undefined, highlightEngineId);
+    }
+  }, [highlightEngineId]);
+
+  return (
+    <div
+      ref={containerRef}
+      data-boundless-surface={workshop.id}
+      className={className}
+      style={{ width: "100%", height: "100%", overflow: "hidden" }}
+    />
+  );
+};

@@ -1,0 +1,13 @@
+packages:
+  - "packages/fusion"
+  - "packages/workshop-sdk"
+  - "packages/workshops/*"
+  - "apps/*"
+
+allowBuilds:
+  esbuild: true
+
+nodeLinker: hoisted
+injectWorkspacePackages: true
+dedupeInjectedDeps: false
+hoistWorkspacePackages: false

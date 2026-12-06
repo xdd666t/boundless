@@ -1,0 +1,174 @@
+import React, { useLayoutEffect, useRef } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
+import { X } from "lucide-react";
+
+export type MoteDialogSize = "sm" | "md" | "lg" | "xl" | "auto";
+
+const DIALOG_SIZE_WIDTH: Record<MoteDialogSize, string> = {
+  sm: "440px",
+  md: "580px",
+  lg: "760px",
+  xl: "1040px",
+  auto: "640px",
+};
+
+export interface MoteDialogSurfaceProps {
+  readonly title: string;
+  readonly subtitle?: string;
+  readonly icon?: React.ReactNode;
+  readonly headerExtra?: React.ReactNode;
+  readonly customHeader?: React.ReactNode;
+  readonly size?: MoteDialogSize;
+  readonly maxWidth?: string;
+  readonly fixedHeight?: string;
+  readonly maxHeight?: string;
+  readonly dismissible?: boolean;
+  readonly asRadixTitle?: boolean;
+  readonly nudging?: boolean;
+  readonly scrollable?: boolean;
+  readonly scrollResetKey?: string | number;
+  readonly surfaceClassName?: string;
+  readonly surfaceStyle?: React.CSSProperties;
+  readonly bodyClassName?: string;
+  readonly footer?: React.ReactNode;
+  readonly testId?: string;
+  readonly onClose: () => void;
+  readonly children: React.ReactNode;
+}
+
+/**
+ * 声明式与命令式 100% 同源的弹窗视觉壳（均经由 Radix MoteOverlayPortal 渲染）：
+ * 冷浅灰/冷夜单骨架、统一圆角与阴影、稳定滚动槽、32×32 单线关闭钮与拒关微抖反馈。
+ */
+export const MoteDialogSurface: React.FC<MoteDialogSurfaceProps> = ({
+  title,
+  subtitle,
+  icon,
+  headerExtra,
+  customHeader,
+  size = "md",
+  maxWidth,
+  fixedHeight,
+  maxHeight = "min(720px, 88vh)",
+  dismissible = true,
+  asRadixTitle = false,
+  nudging = false,
+  scrollable = true,
+  scrollResetKey,
+  surfaceClassName = "",
+  surfaceStyle,
+  bodyClassName = "",
+  footer,
+  testId,
+  onClose,
+  children,
+}) => {
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+
+  useLayoutEffect(() => {
+    if (bodyRef.current && scrollResetKey !== undefined) {
+      bodyRef.current.scrollTop = 0;
+    }
+  }, [scrollResetKey]);
+
+  const resolvedMaxW = maxWidth ?? `min(${DIALOG_SIZE_WIDTH[size]}, 94vw)`;
+
+  return (
+    <div
+      data-modal-surface="true"
+      data-nudging={nudging ? "true" : undefined}
+      data-testid={testId}
+      className={`mote-overlay-surface relative z-[1] flex w-full flex-col overflow-hidden rounded-[16px] ${surfaceClassName}`}
+      style={{
+        maxWidth: resolvedMaxW,
+        height: fixedHeight,
+        maxHeight: fixedHeight ? "88vh" : maxHeight,
+        backgroundColor: "var(--mote-surface)",
+        color: "var(--mote-text-primary)",
+        border: "1px solid var(--mote-border)",
+        boxShadow: "var(--mote-shadow-float)",
+        ...surfaceStyle,
+      }}
+    >
+      {customHeader ? (
+        <div className="shrink-0">{customHeader}</div>
+      ) : (
+        <div
+          className="flex shrink-0 items-center justify-between gap-3 px-5 py-3.5"
+          style={{ borderBottom: "1px solid var(--mote-border)" }}
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            {icon && (
+              <span
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px]"
+                style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}
+              >
+                {icon}
+              </span>
+            )}
+            <div className="min-w-0">
+              {asRadixTitle ? (
+                <Dialog.Title asChild>
+                  <h2
+                    className="truncate text-[15px] font-semibold tracking-tight"
+                    style={{ color: "var(--mote-text-primary)" }}
+                  >
+                    {title}
+                  </h2>
+                </Dialog.Title>
+              ) : (
+                <h2
+                  className="truncate text-[15px] font-semibold tracking-tight"
+                  style={{ color: "var(--mote-text-primary)" }}
+                >
+                  {title}
+                </h2>
+              )}
+              {subtitle && (
+                <p className="mt-0.5 truncate text-xs" style={{ color: "var(--mote-text-tertiary)" }}>
+                  {subtitle}
+                </p>
+              )}
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {headerExtra}
+            {dismissible && (
+              <button
+                type="button"
+                aria-label="关闭弹窗"
+                onClick={onClose}
+                className="mote-focus-ring inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[8px] transition-colors hover:bg-[var(--mote-surface-subtle)]"
+                style={{ color: "var(--mote-text-secondary)" }}
+              >
+                <X size={16} />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div
+        ref={bodyRef}
+        data-modal-body="true"
+        className={`min-h-0 flex-1 ${
+          scrollable ? "mote-scroll-stable overflow-y-auto px-5 py-4" : "flex flex-col overflow-hidden"
+        } ${bodyClassName}`}
+      >
+        {children}
+      </div>
+
+      {footer && (
+        <div
+          className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-5 py-3"
+          style={{
+            borderTop: "1px solid var(--mote-border)",
+            backgroundColor: "var(--mote-app-bg)",
+          }}
+        >
+          {footer}
+        </div>
+      )}
+    </div>
+  );
+};

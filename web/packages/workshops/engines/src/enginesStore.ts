@@ -1,0 +1,383 @@
+import type { AppEnvironment } from "@boundless/workshop-sdk";
+import {
+  createScopedStoreContext,
+  createStore,
+  type DisposableStoreApi,
+} from "@boundless/workshop-sdk";
+import { EnginesTraceKeys } from "./generated/traceKeys";
+import type { EngineCategory, EngineHubSnapshot, EngineStatusSnapshot, JobRecord } from "@boundless/workshop-sdk";
+import { showMoteToast } from "@boundless/workshop-sdk";
+
+const VALID_CATEGORIES = new Set<EngineCategory>(["all", "vision", "doc", "media", "system"]);
+const TERMINAL_JOB_STATUSES = new Set<JobRecord["status"]>(["succeeded", "failed", "cancelled"]);
+
+export interface BindModalContext {
+  readonly engineId: string;
+  readonly engineName: string;
+  readonly source: EngineStatusSnapshot["source"];
+  readonly currentPath: string;
+}
+
+export interface UninstallTarget {
+  readonly kind: "engine" | "model";
+  readonly id: string;
+  readonly name: string;
+}
+
+export interface EnginesStoreState {
+  readonly snapshot: EngineHubSnapshot | null;
+  readonly loading: boolean;
+  readonly loadError: string | null;
+  readonly activeCategory: EngineCategory;
+  readonly searchKeyword: string;
+  readonly rescanning: boolean;
+  readonly bindModal: BindModalContext | null;
+  readonly bindPathDraft: string;
+  readonly submittingBind: boolean;
+  readonly uninstallTarget: UninstallTarget | null;
+  readonly uninstalling: boolean;
+  readonly busyEngineIds: ReadonlySet<string>;
+  readonly busyModelIds: ReadonlySet<string>;
+
+  readonly loadSnapshot: () => Promise<void>;
+  readonly selectCategory: (cat: EngineCategory) => void;
+  readonly setSearchKeyword: (kw: string) => void;
+  readonly resetFilters: () => void;
+  readonly ensureEngineVisible: (engineId: string) => void;
+  readonly rescan: () => Promise<void>;
+  readonly installEngine: (engineId: string, onOpenJobs?: () => void) => Promise<void>;
+  readonly installModel: (modelId: string, onOpenJobs?: () => void) => Promise<void>;
+  readonly openBindModal: (item: EngineStatusSnapshot) => void;
+  readonly closeBindModal: () => void;
+  readonly setBindPathDraft: (val: string) => void;
+  readonly pickBinaryAndFill: () => Promise<void>;
+  readonly submitCustomPath: (overridePath?: string) => Promise<void>;
+  readonly setUninstallTarget: (target: UninstallTarget | null) => void;
+  readonly confirmUninstall: () => Promise<void>;
+  readonly openEnginesDir: () => void;
+  readonly openRepo: (url: string) => void;
+}
+
+export type EnginesStoreApi = DisposableStoreApi<EnginesStoreState>;
+
+export const EnginesStoreContext = createScopedStoreContext<EnginesStoreState, EnginesStoreApi>(
+  "EnginesStore",
+);
+
+export function createEnginesStore(env: AppEnvironment): EnginesStoreApi {
+  let disposed = false;
+
+  const readTraceFilters = () => {
+    const saved = env.traceManager.get(EnginesTraceKeys.enginesActiveCategory) as EngineCategory;
+    const activeCategory: EngineCategory = VALID_CATEGORIES.has(saved) ? saved : "all";
+    const searchKeyword = env.traceManager.get(EnginesTraceKeys.enginesSearchKeyword);
+    return { activeCategory, searchKeyword };
+  };
+
+  const initialFilters = readTraceFilters();
+
+  const store = createStore<EnginesStoreState>()((set, get) => {
+    const setEngineBusy = (id: string, busy: boolean) => {
+      set((s) => {
+        const next = new Set(s.busyEngineIds);
+        if (busy) next.add(id);
+        else next.delete(id);
+        return { busyEngineIds: next };
+      });
+    };
+
+    const setModelBusy = (id: string, busy: boolean) => {
+      set((s) => {
+        const next = new Set(s.busyModelIds);
+        if (busy) next.add(id);
+        else next.delete(id);
+        return { busyModelIds: next };
+      });
+    };
+
+    return {
+      snapshot: null,
+      loading: true,
+      loadError: null,
+      activeCategory: initialFilters.activeCategory,
+      searchKeyword: initialFilters.searchKeyword,
+      rescanning: false,
+      bindModal: null,
+      bindPathDraft: "",
+      submittingBind: false,
+      uninstallTarget: null,
+      uninstalling: false,
+      busyEngineIds: new Set<string>(),
+      busyModelIds: new Set<string>(),
+
+      loadSnapshot: async () => {
+        if (!get().snapshot) {
+          set({ loading: true });
+        }
+        try {
+          const snap = (await env.backend.call("engines.snapshot", {})) as unknown as EngineHubSnapshot;
+          if (!disposed && snap) {
+            set({ snapshot: snap, loading: false, loadError: null });
+          }
+        } catch (err) {
+          if (!disposed) {
+            const msg = err instanceof Error ? err.message : "加载引擎中心失败";
+            set({ loading: false, loadError: msg });
+            showMoteToast(msg, { tone: "error" });
+          }
+        }
+      },
+
+      selectCategory: (cat) => {
+        if (get().activeCategory !== cat) {
+          set({ activeCategory: cat });
+        }
+        env.traceManager.set(EnginesTraceKeys.enginesActiveCategory, cat);
+      },
+
+      setSearchKeyword: (kw) => {
+        if (get().searchKeyword !== kw) {
+          set({ searchKeyword: kw });
+        }
+        env.traceManager.set(EnginesTraceKeys.enginesSearchKeyword, kw);
+      },
+
+      resetFilters: () => {
+        get().selectCategory("all");
+        get().setSearchKeyword("");
+      },
+
+      ensureEngineVisible: (engineId) => {
+        const s = get();
+        const target = s.snapshot?.engines.find((e) => e.spec.id === engineId);
+        if (!target) return;
+
+        if (s.activeCategory !== "all" && target.spec.category !== s.activeCategory) {
+          s.selectCategory("all");
+        }
+        const kw = get().searchKeyword.trim().toLowerCase();
+        if (kw) {
+          const matched =
+            target.spec.name.toLowerCase().includes(kw) ||
+            target.spec.summary.toLowerCase().includes(kw) ||
+            target.spec.id.toLowerCase().includes(kw);
+          if (!matched) {
+            get().setSearchKeyword("");
+          }
+        }
+      },
+
+      rescan: async () => {
+        if (get().rescanning) return;
+        set({ rescanning: true });
+        try {
+          const snap = (await env.backend.call("engines.rescan", {})) as unknown as EngineHubSnapshot;
+          if (!disposed && snap) {
+            set({ snapshot: snap, loading: false, loadError: null });
+          }
+          showMoteToast("已完成本机开源引擎重新扫描", { tone: "success" });
+        } catch (err) {
+          showMoteToast(err instanceof Error ? err.message : "扫描引擎失败", { tone: "error" });
+        } finally {
+          if (!disposed) set({ rescanning: false });
+        }
+      },
+
+      installEngine: async (engineId, onOpenJobs) => {
+        if (get().busyEngineIds.has(engineId)) return;
+        setEngineBusy(engineId, true);
+        try {
+          await env.backend.call("engines.install", { engineId });
+          void get().loadSnapshot();
+          showMoteToast("已提交后台下载与 SHA-256 校验任务", { tone: "info" });
+          onOpenJobs?.();
+        } catch (err) {
+          showMoteToast(err instanceof Error ? err.message : "启动下载失败", { tone: "error" });
+        } finally {
+          if (!disposed) setEngineBusy(engineId, false);
+        }
+      },
+
+      installModel: async (modelId, onOpenJobs) => {
+        if (get().busyModelIds.has(modelId)) return;
+        setModelBusy(modelId, true);
+        try {
+          await env.backend.call("engines.installModel", { modelId });
+          void get().loadSnapshot();
+          showMoteToast("已提交离线 AI 模型后台下载与校验任务", { tone: "info" });
+          onOpenJobs?.();
+        } catch (err) {
+          showMoteToast(err instanceof Error ? err.message : "下载模型失败", { tone: "error" });
+        } finally {
+          if (!disposed) setModelBusy(modelId, false);
+        }
+      },
+
+      openBindModal: (item) => {
+        set({
+          bindModal: {
+            engineId: item.spec.id,
+            engineName: item.spec.name,
+            source: item.source,
+            currentPath: item.binaryPath,
+          },
+          bindPathDraft: item.source === "custom_path" ? item.binaryPath : "",
+          submittingBind: false,
+        });
+      },
+
+      closeBindModal: () => {
+        if (get().submittingBind) return;
+        set({ bindModal: null, bindPathDraft: "" });
+      },
+
+      setBindPathDraft: (val) => set({ bindPathDraft: val }),
+
+      pickBinaryAndFill: async () => {
+        try {
+          const res = await env.backend.call("host.pickFile", {
+            title: "选择本机已安装的引擎可执行文件",
+          });
+          if (!disposed && res?.path) {
+            set({ bindPathDraft: res.path });
+          }
+        } catch {
+          // 浏览器调试环境允许手填路径
+        }
+      },
+
+      submitCustomPath: async (overridePath) => {
+        const s = get();
+        const modal = s.bindModal;
+        if (!modal || s.submittingBind) return;
+        const targetPath = (overridePath !== undefined ? overridePath : s.bindPathDraft).trim();
+        set({ submittingBind: true });
+        try {
+          const snap = (await env.backend.call("engines.bindCustomPath", {
+            engineId: modal.engineId,
+            binaryPath: targetPath,
+          })) as unknown as EngineHubSnapshot;
+          if (!disposed) {
+            set({
+              ...(snap ? { snapshot: snap, loading: false, loadError: null } : {}),
+              submittingBind: false,
+              bindModal: null,
+              bindPathDraft: "",
+            });
+          }
+          showMoteToast(targetPath ? "已更新引擎可执行路径" : "已清除自定义路径绑定", {
+            tone: "success",
+          });
+        } catch (err) {
+          if (!disposed) set({ submittingBind: false });
+          showMoteToast(err instanceof Error ? err.message : "绑定路径失败", { tone: "error" });
+        }
+      },
+
+      setUninstallTarget: (target) => {
+        if (get().uninstalling && target === null) return;
+        set({ uninstallTarget: target });
+      },
+
+      confirmUninstall: async () => {
+        const s = get();
+        const target = s.uninstallTarget;
+        if (!target || s.uninstalling) return;
+        set({ uninstalling: true });
+        try {
+          const snap =
+            target.kind === "model"
+              ? ((await env.backend.call("engines.uninstallModel", {
+                  modelId: target.id,
+                })) as unknown as EngineHubSnapshot)
+              : ((await env.backend.call("engines.uninstall", {
+                  engineId: target.id,
+                })) as unknown as EngineHubSnapshot);
+          if (!disposed && snap) {
+            set({ snapshot: snap, loading: false, loadError: null });
+          }
+          showMoteToast(
+            target.kind === "model" ? "已卸载离线模型并释放磁盘空间" : "已安全清理 Boundless 托管引擎文件",
+            { tone: "success" },
+          );
+        } catch (err) {
+          showMoteToast(err instanceof Error ? err.message : "卸载失败", { tone: "error" });
+        } finally {
+          if (!disposed) {
+            set({ uninstalling: false, uninstallTarget: null });
+          }
+        }
+      },
+
+      openEnginesDir: () => {
+        const dir = get().snapshot?.enginesDir;
+        if (dir) {
+          void env.backend.call("host.openPath", { path: dir }).catch(() => {});
+        }
+      },
+
+      openRepo: (url) => {
+        void env.backend.call("host.openExternal", { url }).catch(() => {
+          window.open(url, "_blank", "noopener,noreferrer");
+        });
+      },
+    };
+  });
+
+  const rescanSilent = async () => {
+    try {
+      const snap = (await env.backend.call("engines.rescan", {})) as unknown as EngineHubSnapshot;
+      if (!disposed && snap) {
+        store.setState({ snapshot: snap, loading: false, loadError: null });
+      }
+    } catch {
+      // 静默兜底刷新失败时不打扰用户
+    }
+  };
+
+  const unsubTrace =
+    typeof env.traceManager.subscribe === "function"
+      ? env.traceManager.subscribe(() => {
+          const next = readTraceFilters();
+          const cur = store.getState();
+          if (cur.activeCategory !== next.activeCategory || cur.searchKeyword !== next.searchKeyword) {
+            store.setState(next);
+          }
+        })
+      : () => {};
+
+  const unsubEngines = env.backend.subscribe("engines.updated", (payload) => {
+    if (!disposed && payload && typeof payload === "object") {
+      store.setState({
+        snapshot: payload as unknown as EngineHubSnapshot,
+        loading: false,
+        loadError: null,
+      });
+    }
+  });
+
+  const unsubJobs = env.backend.subscribe("jobs.updated", (payload) => {
+    if (disposed || !payload || typeof payload !== "object") return;
+    const job = (payload as { job?: Partial<JobRecord> }).job;
+    if (!job?.id || !job.status || !TERMINAL_JOB_STATUSES.has(job.status)) return;
+    if (job.kind !== "engine.install" && job.kind !== "engine.installModel") return;
+    const snap = store.getState().snapshot;
+    const stillInstalling =
+      snap?.engines.some((e) => e.status === "installing" && e.installJobId === job.id) ||
+      snap?.models?.some((m) => m.status === "installing" && m.installJobId === job.id);
+    if (stillInstalling) {
+      void rescanSilent();
+    }
+  });
+
+  void store.getState().loadSnapshot();
+
+  return Object.assign(store, {
+    dispose: () => {
+      disposed = true;
+      unsubTrace();
+      unsubJobs();
+      unsubEngines();
+    },
+  });
+}
