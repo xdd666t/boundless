@@ -57,6 +57,11 @@ func main() {
 			fmt.Fprintf(os.Stderr, "[boundless-cli] 构建无界扩展包失败: %v\n", err)
 			os.Exit(1)
 		}
+	case "publish-release":
+		if err := publishGitHubRelease(repoRoot); err != nil {
+			fmt.Fprintf(os.Stderr, "[boundless-cli] 发布无界 GitHub Release 失败: %v\n", err)
+			os.Exit(1)
+		}
 	default:
 		printUsage()
 		os.Exit(2)
@@ -68,6 +73,7 @@ func printUsage() {
 	fmt.Println("  boundless-cli arch gen-contracts  从 Go 工坊契约生成前端强类型 RPC / Trace 映射")
 	fmt.Println("  boundless-cli arch check          检查 Go 单向 DAG、文件行数与契约对齐")
 	fmt.Println("  boundless-cli build-pack          构建 boundlessd + workshop-runtime 扩展包与 .zip")
+	fmt.Println("  boundless-cli publish-release     构建扩展包并发布到 GitHub Releases")
 }
 
 func findRepoRoot() string {
