@@ -8,12 +8,23 @@
   --demo-rail: #f7f8fc;
   --demo-surface: #ffffff;
   --demo-surface-subtle: #f1f4f9;
+  --demo-hover: rgba(15, 23, 42, 0.055);
   --demo-border: #e5e9f0;
+  --demo-divider: #edf0f5;
+  --demo-input-bg: #f8fafc;
   --demo-text: #111827;
   --demo-muted: #526075;
+  --demo-tertiary: #7b879a;
   --demo-accent: #2563eb;
-  --demo-success-bg: rgba(22, 163, 74, 0.14);
+  --demo-success-bg: rgba(22, 163, 74, 0.13);
   --demo-success-fg: #15803d;
+  --demo-warning-bg: rgba(217, 119, 6, 0.14);
+  --demo-warning-fg: #b45309;
+  --demo-danger-bg: rgba(225, 29, 72, 0.11);
+  --demo-danger-fg: #dc2626;
+  --demo-info-bg: rgba(37, 99, 235, 0.08);
+  --demo-info-border: rgba(37, 99, 235, 0.22);
+  --demo-shadow: 0 12px 32px rgba(15, 23, 42, 0.14), 0 2px 8px rgba(15, 23, 42, 0.06);
 }
 
 :root[data-theme="dark"] {
@@ -22,12 +33,23 @@
   --demo-rail: #131822;
   --demo-surface: #181e2b;
   --demo-surface-subtle: #202838;
+  --demo-hover: rgba(255, 255, 255, 0.07);
   --demo-border: #253044;
+  --demo-divider: #202a3c;
+  --demo-input-bg: #121722;
   --demo-text: #f8fafc;
   --demo-muted: #b8c7dc;
+  --demo-tertiary: #8899b3;
   --demo-accent: #3b82f6;
-  --demo-success-bg: rgba(34, 197, 94, 0.18);
+  --demo-success-bg: rgba(34, 197, 94, 0.17);
   --demo-success-fg: #4ade80;
+  --demo-warning-bg: rgba(245, 158, 11, 0.18);
+  --demo-warning-fg: #fbbf24;
+  --demo-danger-bg: rgba(244, 63, 94, 0.18);
+  --demo-danger-fg: #fb7185;
+  --demo-info-bg: rgba(59, 130, 246, 0.12);
+  --demo-info-border: rgba(59, 130, 246, 0.28);
+  --demo-shadow: 0 16px 40px rgba(0, 0, 0, 0.48), 0 2px 10px rgba(0, 0, 0, 0.3);
 }
 
 html,
@@ -41,4 +63,56 @@ body,
   background-color: var(--demo-bg);
   color: var(--demo-text);
   font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+@keyframes demoFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes demoPopIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes demoToastIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.demo-fade-in {
+  animation: demoFadeIn 140ms ease-out;
+}
+
+.demo-pop-in {
+  animation: demoPopIn 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.demo-toast-in {
+  animation: demoToastIn 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.demo-hover-btn {
+  transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease, border-color 120ms ease;
+}
+
+.demo-hover-btn:hover:not(:disabled) {
+  background-color: var(--demo-hover);
 }

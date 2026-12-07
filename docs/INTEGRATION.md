@@ -120,3 +120,14 @@ function uninstallBoundless() {
 2. 启动子进程时通过环境变量传入随机 256-bit `BOUNDLESS_SESSION_TOKEN`，参数附带 `--addr 127.0.0.1:0 --parent-pid <hostPid>`。
 3. 读取 stdout 首行 `BOUNDLESS_READY {"baseUrl":"http://127.0.0.1:xxxxx",...}`，传给前端 `@boundless/fusion` 即可完成安全握手与全功能挂载。
 4. 卸载时优雅终止 `boundlessd` 进程树并删除私有模块目录即可。
+
+---
+
+## 第三步：直接复用官方参考 UI 套件
+
+如果你希望宿主里的无界入口直接拥有生产级交互体验（单行精简「无界扩展」控制条、更多安装/管理下拉菜单、按需勾选节点、GitHub Release 检查更新与版本对比弹窗、跳过版本、运行中任务保护提示、暂停/恢复/重连与卸载二次确认弹窗），可以直接拷贝 [`web/apps/demo-shell/src/`](../web/apps/demo-shell/src/) 下的零额外重型依赖组件：
+
+- [`DemoBoundlessBar.tsx`](../web/apps/demo-shell/src/DemoBoundlessBar.tsx)：单行扩展控制条、更多挂载方式下拉菜单、已挂载管理菜单与可展开自定义端点栏
+- [`DemoDialogs.tsx`](../web/apps/demo-shell/src/DemoDialogs.tsx)：版本升级弹窗（含版本对比、更新说明、跳过版本）与危险操作确认弹窗
+- [`DemoPopoverMenu.tsx`](../web/apps/demo-shell/src/DemoPopoverMenu.tsx) / [`DemoToastStack.tsx`](../web/apps/demo-shell/src/DemoToastStack.tsx)：轻量零依赖下拉菜单与多色调 Toast 通知栈
+- [`DemoShellApp.tsx`](../web/apps/demo-shell/src/DemoShellApp.tsx)：完整的侧边栏固定排序、Keep-Alive 多工坊实例、主题/强调色实时同步、文件拖拽投递与 Bridge `onHostRequest` / `onJobStatus` 接线范例

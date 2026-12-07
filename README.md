@@ -46,7 +46,7 @@ pnpm --dir web dev:demo      # 启动 Demo 壳 http://localhost:5195，点击「
 
 - **5 分钟接入指南（React / Vue 3 / 原生 HTML / 桌面壳）**：阅读 [`docs/INTEGRATION.md`](./docs/INTEGRATION.md)
 - **Manifest v1 与 Bridge v1 通信协议规范**：阅读 [`docs/PROTOCOL.md`](./docs/PROTOCOL.md)
-- **参考壳源码**：直接参考 [`web/apps/demo-shell/src/DemoShellApp.tsx`](./web/apps/demo-shell/src/DemoShellApp.tsx)
+- **参考壳源码**：直接参考 [`web/apps/demo-shell/src/DemoShellApp.tsx`](./web/apps/demo-shell/src/DemoShellApp.tsx) 与生产级单行控制条 [`DemoBoundlessBar.tsx`](./web/apps/demo-shell/src/DemoBoundlessBar.tsx) / 弹窗套件 [`DemoDialogs.tsx`](./web/apps/demo-shell/src/DemoDialogs.tsx)（零额外重型 UI 依赖，完整示范挂载/更多方式菜单/按需勾选节点/检查更新弹窗/跳过版本/暂停与恢复/二次确认卸载/主题同步）
 
 ## 常用开发与验证命令
 

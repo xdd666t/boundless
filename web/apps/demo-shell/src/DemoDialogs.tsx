@@ -1,0 +1,339 @@
+import React, { useEffect } from "react";
+import { ArrowDownToLine, ArrowRight, ExternalLink, ShieldCheck } from "lucide-react";
+import {
+  formatBytes,
+  formatDateLabel,
+  type DemoConnectionMode,
+  type DemoUpdateStatus,
+} from "./demoTypes";
+
+interface ModalFrameProps {
+  readonly width: number;
+  readonly testId?: string;
+  readonly ariaLabel: string;
+  readonly clickMaskDismiss?: boolean;
+  readonly onClose: () => void;
+  readonly header: React.ReactNode;
+  readonly footer: React.ReactNode;
+  readonly children: React.ReactNode;
+}
+
+const DemoModalFrame: React.FC<ModalFrameProps> = ({
+  width,
+  testId,
+  ariaLabel,
+  clickMaskDismiss = true,
+  onClose,
+  header,
+  footer,
+  children,
+}) => {
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
+  return (
+    <div
+      className="demo-fade-in fixed inset-0 z-[1500] flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
+      onClick={() => {
+        if (clickMaskDismiss) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={ariaLabel}
+        data-testid={testId}
+        onClick={(e) => e.stopPropagation()}
+        className="demo-pop-in flex max-h-[85vh] w-full flex-col overflow-hidden rounded-[14px] border"
+        style={{
+          maxWidth: width,
+          backgroundColor: "var(--demo-surface)",
+          borderColor: "var(--demo-border)",
+          boxShadow: "var(--demo-shadow)",
+        }}
+      >
+        <div
+          className="border-b px-5 py-4"
+          style={{ borderColor: "var(--demo-divider)" }}
+        >
+          {header}
+        </div>
+        <div className="overflow-y-auto px-5 py-4">{children}</div>
+        <div
+          className="border-t px-5 py-3"
+          style={{
+            borderColor: "var(--demo-divider)",
+            backgroundColor: "var(--demo-surface-subtle)",
+          }}
+        >
+          {footer}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export interface DemoConfirmDialogProps {
+  readonly open: boolean;
+  readonly testId?: string;
+  readonly title: string;
+  readonly description: string;
+  readonly confirmLabel: string;
+  readonly cancelLabel?: string;
+  readonly danger?: boolean;
+  readonly clickMaskDismiss?: boolean;
+  readonly onCancel: () => void;
+  readonly onConfirm: () => void;
+}
+
+export const DemoConfirmDialog: React.FC<DemoConfirmDialogProps> = ({
+  open,
+  testId,
+  title,
+  description,
+  confirmLabel,
+  cancelLabel = "取消",
+  danger = false,
+  clickMaskDismiss = true,
+  onCancel,
+  onConfirm,
+}) => {
+  if (!open) return null;
+  return (
+    <DemoModalFrame
+      width={420}
+      testId={testId}
+      ariaLabel={title}
+      clickMaskDismiss={clickMaskDismiss}
+      onClose={onCancel}
+      header={<div className="text-[15px] font-bold">{title}</div>}
+      footer={
+        <div className="flex items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="demo-hover-btn rounded-[8px] border px-3.5 py-1.5 text-[12px] font-medium"
+            style={{
+              borderColor: "var(--demo-border)",
+              backgroundColor: "var(--demo-surface)",
+              color: "var(--demo-text)",
+            }}
+          >
+            {cancelLabel}
+          </button>
+          <button
+            type="button"
+            data-testid={testId ? `${testId}-confirm` : undefined}
+            onClick={onConfirm}
+            className="rounded-[8px] px-3.5 py-1.5 text-[12px] font-semibold text-white transition-opacity hover:opacity-90"
+            style={{
+              backgroundColor: danger ? "var(--demo-danger-fg)" : "var(--demo-accent)",
+            }}
+          >
+            {confirmLabel}
+          </button>
+        </div>
+      }
+    >
+      <div className="text-[13px] leading-[1.6]" style={{ color: "var(--demo-muted)" }}>
+        {description}
+      </div>
+    </DemoModalFrame>
+  );
+};
+
+export interface DemoUpgradeDialogProps {
+  readonly open: boolean;
+  readonly mode: DemoConnectionMode;
+  readonly currentVersion: string;
+  readonly update: DemoUpdateStatus | null;
+  readonly onClose: () => void;
+  readonly onConfirmUpgrade: () => void;
+  readonly onSkipVersion: (version: string) => void;
+}
+
+export const DemoUpgradeDialog: React.FC<DemoUpgradeDialogProps> = ({
+  open,
+  mode,
+  currentVersion,
+  update,
+  onClose,
+  onConfirmUpgrade,
+  onSkipVersion,
+}) => {
+  if (!open || !update) return null;
+
+  const fromVer = currentVersion || update.currentVersion || "0.1.0";
+  const toVer = update.latestVersion || "";
+  const isLocalRebuild = mode === "local-daemon" && update.updateSource === "local-rebuild";
+  const sizeText = formatBytes(update.assetSizeBytes);
+  const dateText = formatDateLabel(update.publishedAt);
+  const primaryLabel = isLocalRebuild ? "立即重载新版本" : "立即升级";
+
+  return (
+    <DemoModalFrame
+      width={460}
+      testId="demo-upgrade-dialog"
+      ariaLabel="无界扩展有新版本可用"
+      onClose={onClose}
+      header={
+        <div className="flex items-center gap-2.5">
+          <span
+            className="inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[8px]"
+            style={{
+              backgroundColor: "color-mix(in srgb, var(--demo-accent) 13%, transparent)",
+              color: "var(--demo-accent)",
+            }}
+          >
+            <ArrowDownToLine size={16} />
+          </span>
+          <div className="min-w-0">
+            <div className="text-[15px] font-bold">无界扩展有新版本可用</div>
+            <div className="mt-0.5 text-[11px]" style={{ color: "var(--demo-tertiary)" }}>
+              {isLocalRebuild
+                ? "本地构建目录已产出更新版本"
+                : "安全校验 · 失败自动回滚 · 保留侧栏固定与本地引擎"}
+            </div>
+          </div>
+        </div>
+      }
+      footer={
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            {toVer && !isLocalRebuild ? (
+              <button
+                type="button"
+                data-testid="demo-skip-update-btn"
+                onClick={() => onSkipVersion(toVer)}
+                className="demo-hover-btn rounded px-2 py-1 text-[12px] font-medium"
+                style={{ color: "var(--demo-tertiary)" }}
+              >
+                跳过 v{toVer}
+              </button>
+            ) : null}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="demo-hover-btn rounded-[8px] border px-3.5 py-1.5 text-[12px] font-medium"
+              style={{
+                borderColor: "var(--demo-border)",
+                backgroundColor: "var(--demo-surface)",
+                color: "var(--demo-text)",
+              }}
+            >
+              稍后
+            </button>
+            <button
+              type="button"
+              data-testid="demo-confirm-upgrade-btn"
+              onClick={onConfirmUpgrade}
+              className="inline-flex items-center gap-1.5 rounded-[8px] px-3.5 py-1.5 text-[12px] font-semibold text-white transition-opacity hover:opacity-90"
+              style={{ backgroundColor: "var(--demo-accent)" }}
+            >
+              <ArrowDownToLine size={13} />
+              <span>{primaryLabel}</span>
+            </button>
+          </div>
+        </div>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 rounded-[9px] border px-3 py-2"
+          style={{
+            backgroundColor: "var(--demo-surface-subtle)",
+            borderColor: "var(--demo-border)",
+          }}
+        >
+          <div className="flex items-center gap-2">
+            <span
+              className="rounded-full px-2 py-0.5 text-[11px] font-semibold"
+              style={{
+                backgroundColor: "var(--demo-border)",
+                color: "var(--demo-muted)",
+              }}
+            >
+              v{fromVer}
+            </span>
+            <ArrowRight size={13} style={{ color: "var(--demo-tertiary)" }} />
+            <span
+              className="rounded-full px-2 py-0.5 text-[11px] font-semibold"
+              style={{
+                backgroundColor: "color-mix(in srgb, var(--demo-accent) 14%, transparent)",
+                color: "var(--demo-accent)",
+              }}
+            >
+              v{toVer || "最新"}
+            </span>
+          </div>
+
+          <div
+            className="flex items-center gap-2 text-[11px]"
+            style={{ color: "var(--demo-tertiary)" }}
+          >
+            {sizeText ? <span>{sizeText}</span> : null}
+            {dateText ? <span>{dateText}</span> : null}
+            {update.releaseUrl ? (
+              <a
+                href={update.releaseUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-0.5 font-semibold hover:underline"
+                style={{ color: "var(--demo-accent)" }}
+              >
+                <span>发行页</span>
+                <ExternalLink size={11} />
+              </a>
+            ) : null}
+          </div>
+        </div>
+
+        <div
+          className="flex items-start gap-2 rounded-[9px] border px-3 py-2.5 text-[12px] leading-relaxed"
+          style={{
+            backgroundColor: "var(--demo-info-bg)",
+            borderColor: "var(--demo-info-border)",
+            color: "var(--demo-muted)",
+          }}
+        >
+          <ShieldCheck
+            size={15}
+            className="mt-0.5 shrink-0"
+            style={{ color: "var(--demo-accent)" }}
+          />
+          <span>
+            {isLocalRebuild
+              ? "将重新连接无界服务以加载本地最新构建产物，已固定的侧栏入口与当前会话配置保持不变。"
+              : "升级校验期间旧版本保持可用；若新版本启动失败将自动回滚至原版本，侧栏固定与本地引擎不受影响。"}
+          </span>
+        </div>
+
+        {update.releaseNotes ? (
+          <div className="flex flex-col gap-1">
+            <div className="text-[12px] font-semibold" style={{ color: "var(--demo-muted)" }}>
+              更新说明
+            </div>
+            <pre
+              className="m-0 max-h-[176px] overflow-auto whitespace-pre-wrap break-words rounded-[9px] border px-3 py-2.5 text-[12px] leading-[1.55]"
+              style={{
+                fontFamily: "inherit",
+                backgroundColor: "var(--demo-surface-subtle)",
+                borderColor: "var(--demo-border)",
+                color: "var(--demo-muted)",
+              }}
+            >
+              {update.releaseNotes}
+            </pre>
+          </div>
+        ) : null}
+      </div>
+    </DemoModalFrame>
+  );
+};
