@@ -8,7 +8,7 @@ import (
 	"sync"
 )
 
-const defaultVersion = "0.1.0"
+const defaultVersion = "0.1.1"
 
 // BuildVersion 可在编译期通过 -ldflags 注入。
 var BuildVersion = ""
