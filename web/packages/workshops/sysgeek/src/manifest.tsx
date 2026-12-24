@@ -177,9 +177,9 @@ export const sysgeekFeatureManifest: FeatureManifest = {
   defaultPinned: true,
   route: {
     id: SYSGEEK_ROUTE_ID,
-    label: "极客开发台",
+    label: "极客开发",
     shortLabel: "极客开发",
-    description: "7-Zip 归档、Ripgrep 极速搜索、磁盘清理、age 加密、扫码快传与 CodeMirror 6 开发台",
+    description: "归档加密、全文搜索、磁盘清理与开发工具",
     phaseStatus: "live",
     engineCategory: "system",
     keywords: ["archive", "ripgrep", "age", "rename", "dedup", "lan", "json", "jwt", "cron", "极客", "开发", "加密"],

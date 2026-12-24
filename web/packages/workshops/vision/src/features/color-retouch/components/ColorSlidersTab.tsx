@@ -148,7 +148,7 @@ export const ColorSlidersTab: React.FC<ColorSlidersTabProps> = ({
         onClick={onAutoEnhance}
         data-testid="color-auto-enhance-btn"
         title="分析画面直方图与色偏，一键生成克制自然的光影建议（双击滑块标题可单重置）"
-        className="flex w-full items-center justify-between gap-2 rounded-xl border border-accent/35 bg-accent-soft/75 px-3 py-2 text-left transition hover:border-accent/65 hover:bg-accent-soft disabled:opacity-45"
+        className="flex w-full items-center justify-between gap-2 rounded-xl border border-accent/35 bg-accent-soft/75 px-3 py-2 text-left transition hover:border-accent/65 hover:bg-accent-soft disabled:cursor-not-allowed disabled:border-line disabled:bg-[var(--mote-disabled-bg)] disabled:text-[var(--mote-disabled-fg)]"
       >
         <span className="flex items-center gap-1.5 text-2xs font-semibold text-accent-ink">
           <Sparkles className="h-3.5 w-3.5 shrink-0 text-accent-ink" />

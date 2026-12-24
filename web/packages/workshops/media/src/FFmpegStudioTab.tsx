@@ -206,17 +206,18 @@ export const FFmpegStudioTab: React.FC<{
 
   return (
     <SplitWorkbenchLayout
-      sidebarWidthClass="w-[300px] xl:w-[330px]"
+      sidebarWidthClass="w-[260px] lg:w-[300px] xl:w-[330px]"
       sidebar={
-        <div className="flex h-full flex-col justify-between gap-4 p-3.5 text-xs">
+        <div className="flex h-full flex-col justify-between gap-4 p-2.5 lg:p-3.5 text-xs">
           <div className="flex flex-col gap-3.5">
             <MoteFilterPills
+              className="w-full flex-nowrap justify-between"
               value={mode}
               onChange={setMode}
               items={[
-                { id: "trim", label: "时间轴快剪", icon: <Scissors size={12} /> },
+                { id: "trim", label: "快剪", icon: <Scissors size={12} /> },
                 { id: "transcode", label: "GPU 压制", icon: <SlidersHorizontal size={12} /> },
-                { id: "subtitle", label: "压制字幕", icon: <Subtitles size={12} /> },
+                { id: "subtitle", label: "字幕", icon: <Subtitles size={12} /> },
               ]}
             />
 
@@ -234,10 +235,10 @@ export const FFmpegStudioTab: React.FC<{
                 <button
                   type="button"
                   onClick={onAddFiles}
-                  className="rounded-[10px] py-5 text-center text-[11px] cursor-pointer"
+                  className="rounded-[10px] px-3 py-5 text-center text-[11px] leading-relaxed cursor-pointer"
                   style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px dashed var(--mote-border-strong)", color: "var(--mote-text-tertiary)" }}
                 >
-                  点击选择或拖入 MP4 / MKV / MOV / MP3 / WAV
+                  点击选择或拖入音视频文件
                 </button>
               ) : (
                 <div className="flex max-h-[124px] flex-col gap-1 overflow-y-auto">
@@ -248,7 +249,7 @@ export const FFmpegStudioTab: React.FC<{
                       className="flex items-center justify-between gap-1.5 rounded-[8px] px-2.5 py-1.5 cursor-pointer"
                       style={{
                         backgroundColor: idx === activeIndex ? "var(--mote-accent-soft)" : "var(--mote-surface-subtle)",
-                        color: idx === activeIndex ? "var(--mote-accent)" : "var(--mote-text-primary)",
+                        color: idx === activeIndex ? "var(--mote-accent-text)" : "var(--mote-text-primary)",
                       }}
                     >
                       <span className="truncate font-mono text-[11px]" title={f.path}>{f.name}</span>
@@ -290,7 +291,7 @@ export const FFmpegStudioTab: React.FC<{
                   <div>
                     <div className="font-medium">帧精准重编码模式</div>
                     <div className="text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
-                      关=毫秒流拷贝无损 · 开=精准到帧不漂移
+                      关=快速无损裁剪 · 开=精准到帧不漂移
                     </div>
                   </div>
                   <MoteSwitch checked={accurateTrim} onChange={setAccurateTrim} ariaLabel="帧精准裁剪" />
@@ -393,14 +394,14 @@ export const FFmpegStudioTab: React.FC<{
                     </div>
 
                     {estimatedBitrateKbps > 0 ? (
-                      <div className="rounded-[8px] px-2.5 py-1.5 font-mono text-[11px]" style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}>
+                      <div className="rounded-[8px] px-2.5 py-1.5 font-mono text-[11px]" style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent-text)" }}>
                         自动反推目标视频码率：~{estimatedBitrateKbps} kbps
                       </div>
                     ) : (
                       <label className="flex flex-col gap-1">
                         <div className="flex justify-between">
                           <span style={{ color: "var(--mote-text-secondary)" }}>画质 CRF（越小越清晰）</span>
-                          <span className="font-mono font-semibold" style={{ color: "var(--mote-accent)" }}>{crf}</span>
+                          <span className="font-mono font-semibold" style={{ color: "var(--mote-accent-text)" }}>{crf}</span>
                         </div>
                         <input type="range" min={16} max={34} value={crf} onChange={(e) => setCrf(Number(e.target.value))} className="w-full cursor-pointer" />
                       </label>
@@ -587,12 +588,12 @@ export const FFmpegStudioTab: React.FC<{
             className="flex h-[420px] flex-col items-center justify-center gap-3 rounded-[14px] text-center"
             style={{ backgroundColor: "var(--mote-surface)", border: "1px dashed var(--mote-border-strong)" }}
           >
-            <div className="flex h-12 w-12 items-center justify-center rounded-[14px]" style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}>
+            <div className="flex h-12 w-12 items-center justify-center rounded-[14px]" style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent-text)" }}>
               <Film size={22} />
             </div>
             <div className="text-sm font-semibold">拖入或选择本地视频 / 音频开始剪辑</div>
             <p className="max-w-[380px] text-xs leading-5" style={{ color: "var(--mote-text-tertiary)" }}>
-              支持本地 Range 零卡顿预览、缩略图胶片与波形双柄裁剪、GPU 硬件加速批量压制、目标体积反推码率与字幕烧录。
+              支持本地流畅预览、缩略图胶片与波形双柄裁剪、硬件加速批量压制、目标体积反推码率与字幕烧录。
             </p>
             <MoteButton variant="primary" icon={<Plus size={14} />} onClick={onAddFiles}>
               选择本地音视频文件

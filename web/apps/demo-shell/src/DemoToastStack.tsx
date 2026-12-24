@@ -8,7 +8,7 @@ const TONE_STYLE: Record<
 > = {
   info: {
     icon: Info,
-    color: "var(--demo-accent)",
+    color: "var(--demo-accent-text)",
     bg: "var(--demo-info-bg)",
   },
   success: {
@@ -38,7 +38,7 @@ export const DemoToastStack: React.FC<DemoToastStackProps> = ({ items, onDismiss
   return (
     <div
       data-testid="demo-toast-stack"
-      className="pointer-events-none fixed bottom-4 right-4 z-[1600] flex max-w-[360px] flex-col gap-2"
+      className="pointer-events-none fixed bottom-4 right-4 z-[1600] flex w-fit max-w-[min(420px,calc(100vw-32px))] flex-col items-end gap-2"
     >
       {items.map((item) => {
         const meta = TONE_STYLE[item.tone];

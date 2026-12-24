@@ -33,7 +33,7 @@ export async function buildPdfFromAssets(
 ): Promise<Uint8Array> {
   if (assets.length === 0) throw new Error('队列为空，无法生成 PDF');
   const pdfDoc = await PDFDocument.create();
-  pdfDoc.setCreator('Mote 视觉 AI 工坊');
+  pdfDoc.setCreator('无界视觉工坊');
   const margin = Math.max(0, Math.min(96, Math.round(options.marginPt)));
 
   for (const asset of assets) {

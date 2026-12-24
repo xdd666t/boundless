@@ -107,10 +107,10 @@ describe("DocPage immersive 15-workshop host with twin sidebar", () => {
     expect(screen.getByTestId("doc-catalog-card-doc-ocr")).toBeTruthy();
     expect(screen.getByTestId("doc-catalog-card-doc-engine-convert")).toBeTruthy();
 
-    // 切至第 2 个工坊：PaddleOCR 离线识字
+    // 切至第 2 个工坊：离线 OCR 识别
     fireEvent.click(screen.getByTestId("doc-catalog-card-doc-ocr"));
     await waitFor(() => {
-      expect(screen.getByTestId("doc-active-tool-title").textContent).toBe("PaddleOCR 离线识字");
+      expect(screen.getByTestId("doc-active-tool-title").textContent).toBe("离线 OCR 识别");
     });
 
     // 切回「全部」并通过侧栏依次切至 Word 工坊 -> 差异比对（验证 LRU 3 槽自动淘汰最早的 pdf-pages）

@@ -53,6 +53,7 @@ const EnginesPageView: React.FC = () => {
   const snapshot = useStore(store, (s) => s.snapshot);
   const loading = useStore(store, (s) => s.loading);
   const loadError = useStore(store, (s) => s.loadError);
+  const nativeUnavailable = useStore(store, (s) => s.nativeUnavailable);
   const activeCategory = useStore(store, (s) => s.activeCategory);
   const searchKeyword = useStore(store, (s) => s.searchKeyword);
   const rescanning = useStore(store, (s) => s.rescanning);
@@ -147,6 +148,36 @@ const EnginesPageView: React.FC = () => {
         return { label: "未安装", tone: "neutral" as const };
     }
   };
+
+  if (nativeUnavailable) {
+    return (
+      <div
+        className="flex h-full w-full items-center justify-center p-6"
+        data-testid="engines-page"
+      >
+        <MoteCard
+          data-testid="engines-native-unavailable"
+          className="flex max-w-md flex-col items-center gap-2.5 px-6 py-8 text-center"
+        >
+          <span
+            className="inline-flex h-10 w-10 items-center justify-center rounded-[12px]"
+            style={{
+              backgroundColor: "var(--mote-warning-soft)",
+              color: "var(--mote-warning)",
+            }}
+          >
+            <AlertCircle size={20} />
+          </span>
+          <div className="text-[14px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+            引擎中心需连接本地引擎后使用
+          </div>
+          <p className="text-xs leading-5" style={{ color: "var(--mote-text-secondary)" }}>
+            当前为纯 Web 模式，无法读取或管理本机工具。请启动本地引擎后重新连接，即可浏览、下载和绑定开源组件。
+          </p>
+        </MoteCard>
+      </div>
+    );
+  }
 
   return (
     <div className="flex w-full flex-col gap-3.5 p-4" data-testid="engines-page">
@@ -281,9 +312,9 @@ const EnginesPageView: React.FC = () => {
                   <div className="flex flex-col gap-2">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                           <span
-                            className="truncate text-[14px] font-semibold"
+                            className="break-words text-[14px] font-semibold leading-snug"
                             style={{ color: "var(--mote-text-primary)" }}
                           >
                             {item.spec.name}

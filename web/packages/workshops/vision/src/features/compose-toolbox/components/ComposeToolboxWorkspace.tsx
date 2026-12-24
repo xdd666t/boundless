@@ -34,7 +34,7 @@ const TOOLBOX_TABS: ReadonlyArray<AdaptiveTabItem<ToolboxTabId>> = [
   { id: 'slice', label: '切图', title: 'M×N 网格切图并打包 ZIP', icon: <Grid3x3 className="h-3 w-3 shrink-0" /> },
   { id: 'gif', label: 'GIF', title: 'GIF 拆帧优化与多图合成', icon: <Film className="h-3 w-3 shrink-0" /> },
   { id: 'exif', label: 'EXIF', title: 'EXIF 透视与一键隐私洗图', icon: <Camera className="h-3 w-3 shrink-0" /> },
-  { id: 'palette-qr', label: '色板QR', title: '主色调提取与二维码识别生成', icon: <Palette className="h-3 w-3 shrink-0" /> },
+  { id: 'palette-qr', label: '色板 / QR', title: '主色调提取与二维码识别生成', icon: <Palette className="h-3 w-3 shrink-0" /> },
   { id: 'diff-placeholder', label: 'Diff', title: '像素级 Diff 走查与占位图生成', icon: <Diff className="h-3 w-3 shrink-0" /> },
 ];
 

@@ -47,7 +47,7 @@ export const SearchStatusFooter: React.FC<SearchStatusFooterProps> = ({
               : reverseState?.status === 'error'
                 ? '以图搜图失败 · 可点击重试或按 Esc 退出'
                 : reverseState?.webPreviewLimited
-                  ? '以图搜图 · 纯静态预览受限（请在 Mote 桌面端中使用）'
+                  ? '以图搜图 · 纯静态预览受限（请在桌面宿主中使用）'
                   : `以图搜图命中 ${totalCount} 张（由 Bing 视觉搜索提供）`}
           </span>
         ) : hasQuery ? (

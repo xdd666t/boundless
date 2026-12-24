@@ -98,6 +98,9 @@ export const moteEditorTheme = EditorView.theme({
     color: "var(--mote-text-primary)",
     borderColor: "var(--mote-border)",
   },
+  ".cm-placeholder": {
+    color: "var(--mote-text-tertiary)",
+  },
   ".cm-changedLine": {
     backgroundColor: "var(--mote-accent-soft)",
   },
@@ -105,13 +108,16 @@ export const moteEditorTheme = EditorView.theme({
     backgroundColor: "var(--mote-accent-soft-strong)",
   },
   ".cm-deletedChunk": {
-    backgroundColor: "var(--mote-danger-soft)",
+    backgroundColor: "color-mix(in srgb, var(--mote-danger) 20%, transparent)",
+    boxShadow: "inset 3px 0 0 var(--mote-danger)",
   },
   ".cm-merge-b .cm-changedLine": {
-    backgroundColor: "var(--mote-success-soft)",
+    backgroundColor: "color-mix(in srgb, var(--mote-success) 20%, transparent)",
+    boxShadow: "inset 3px 0 0 var(--mote-success)",
   },
   ".cm-merge-a .cm-changedLine": {
-    backgroundColor: "var(--mote-danger-soft)",
+    backgroundColor: "color-mix(in srgb, var(--mote-danger) 20%, transparent)",
+    boxShadow: "inset 3px 0 0 var(--mote-danger)",
   },
 });
 

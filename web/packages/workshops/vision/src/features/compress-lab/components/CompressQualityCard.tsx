@@ -115,7 +115,7 @@ export const CompressQualityCard: React.FC<CompressQualityCardProps> = ({
               onChange={(e) => onChangeParams({ losslessLevel: Number(e.target.value) })}
               className="h-1.5 w-full cursor-pointer accent-accent"
             />
-            <div className="flex justify-between text-3xs text-ink-subtle/85">
+            <div className="flex justify-between text-3xs text-ink-subtle">
               <span>Lv.1 极速</span>
               <span>Lv.6 极限</span>
             </div>

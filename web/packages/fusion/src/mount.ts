@@ -63,6 +63,19 @@ function collectTransferables(files: readonly BoundlessRelayedFile[]): Transfera
   return out;
 }
 
+function ensureSpinnerStyle(): void {
+  if (typeof document === "undefined") return;
+  const styleId = "boundless-fusion-spin-style";
+  if (document.getElementById(styleId)) return;
+  const style = document.createElement("style");
+  style.id = styleId;
+  style.textContent =
+    "@keyframes boundlessSpin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}" +
+    ".boundless-fusion-spinner{width:16px;height:16px;border-radius:9999px;border:2px solid currentColor;border-top-color:transparent;opacity:0.8;animation:boundlessSpin 0.8s linear infinite;flex-shrink:0}" +
+    "@media(prefers-reduced-motion:reduce){.boundless-fusion-spinner{animation:none;opacity:0.65}}";
+  document.head.appendChild(style);
+}
+
 /**
  * 框架无关的命令式无界工坊挂载器：React / Vue / Svelte / 原生 HTML 均可一行挂载与销毁。
  */
@@ -88,6 +101,8 @@ export function mountBoundlessWorkshop(
   wrapper.style.overflow = "hidden";
   wrapper.style.backgroundColor = currentTheme.resolvedDark ? "#0f131b" : "#f6f7f9";
 
+  ensureSpinnerStyle();
+
   const skeleton = document.createElement("div");
   skeleton.setAttribute("data-boundless-skeleton", opts.workshop.id);
   skeleton.style.position = "absolute";
@@ -95,11 +110,19 @@ export function mountBoundlessWorkshop(
   skeleton.style.display = "flex";
   skeleton.style.alignItems = "center";
   skeleton.style.justifyContent = "center";
+  skeleton.style.gap = "8px";
   skeleton.style.fontSize = "12px";
   skeleton.style.color = currentTheme.resolvedDark ? "#9fb0c8" : "#4b5563";
   skeleton.style.backgroundColor = currentTheme.resolvedDark ? "#0f131b" : "#f6f7f9";
   skeleton.style.transition = "opacity 160ms ease";
-  skeleton.textContent = `正在融合加载 ${opts.workshop.label}...`;
+
+  const spinner = document.createElement("span");
+  spinner.className = "boundless-fusion-spinner";
+  spinner.setAttribute("aria-hidden", "true");
+  const label = document.createElement("span");
+  label.textContent = `正在打开 ${opts.workshop.label}...`;
+  skeleton.appendChild(spinner);
+  skeleton.appendChild(label);
 
   const iframe = document.createElement("iframe");
   iframe.src = entryUrl;

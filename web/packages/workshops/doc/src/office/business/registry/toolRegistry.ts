@@ -224,7 +224,7 @@ export const OFFICE_TOOLS: readonly ToolDefinition[] = [
   },
   {
     id: 'doc-ocr',
-    name: 'PaddleOCR 离线识字',
+    name: '离线 OCR 识别',
     shortName: '离线 OCR',
     description: '100% 离线高精度中英日韩 OCR，支持 Ctrl+V 贴图、批量多图及扫描件 PDF 逐页渲染直通识字',
     defaultSpaceId: 'space-native',

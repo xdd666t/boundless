@@ -90,7 +90,7 @@ const DEFAULT_SPACES_SEED: readonly ToolSpace[] = [
   {
     id: "space-native",
     name: "本地引擎",
-    description: "Mote 独家高权限引擎：PaddleOCR 离线识字、LibreOffice / Pandoc 批转与 Typst 实时排版",
+    description: "本地引擎：离线 OCR、LibreOffice / Pandoc 批转与 Typst 实时排版",
     icon: "cpu",
     order: 5,
     isSystem: true,

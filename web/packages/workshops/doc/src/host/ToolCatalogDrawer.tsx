@@ -41,8 +41,8 @@ export const ToolCatalogDrawer: React.FC<ToolCatalogDrawerProps> = ({
     <MoteDrawer
       open={open}
       onClose={onClose}
-      title="全部 15 大文档与 Office 工坊"
-      subtitle="纯本地离线执行 · 绿点表示已保留工作现场"
+      title="全部文档工坊"
+      subtitle="本地离线执行 · 绿点表示已保留工作现场"
       icon={
         <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent-soft text-accent-ink">
           <LayoutGrid className="h-4 w-4" />
@@ -56,7 +56,7 @@ export const ToolCatalogDrawer: React.FC<ToolCatalogDrawerProps> = ({
           <div className="flex items-center justify-between text-2xs">
             <span className="inline-flex items-center gap-1.5 font-semibold text-ink-muted">
               <Cpu className="h-3.5 w-3.5 text-accent-ink" />
-              Mote 外置原生引擎状态
+              本地引擎状态
             </span>
             <button
               type="button"

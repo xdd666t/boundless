@@ -19,18 +19,21 @@
   --mote-border-strong: #d0d7e2;
   --mote-text-primary: #111827;
   --mote-text-secondary: #4b5563;
-  --mote-text-tertiary: #8792a2;
+  --mote-text-tertiary: #5f6b7d;
+  --mote-disabled-bg: #e8ecf2;
+  --mote-disabled-fg: #4b5563;
   --mote-accent: #2563eb;
-  --mote-accent-hover: #1d4ed8;
-  --mote-accent-soft: rgba(37, 99, 235, 0.1);
-  --mote-accent-soft-strong: rgba(37, 99, 235, 0.16);
-  --mote-accent-ring: rgba(37, 99, 235, 0.28);
+  --mote-accent-text: var(--mote-accent-text-light, color-mix(in srgb, var(--mote-accent) 72%, #0f172a));
+  --mote-accent-hover: var(--mote-accent-hover-light, #1d4ed8);
+  --mote-accent-soft: var(--mote-accent-soft-light, rgba(37, 99, 235, 0.1));
+  --mote-accent-soft-strong: var(--mote-accent-soft-strong-light, rgba(37, 99, 235, 0.16));
+  --mote-accent-ring: var(--mote-accent-ring-light, rgba(37, 99, 235, 0.28));
   --mote-on-accent: #ffffff;
-  --mote-success: #16a34a;
+  --mote-success: #166534;
   --mote-success-soft: rgba(22, 163, 74, 0.11);
-  --mote-warning: #d97706;
+  --mote-warning: #92400e;
   --mote-warning-soft: rgba(217, 119, 6, 0.12);
-  --mote-danger: #e11d48;
+  --mote-danger: #b91c1c;
   --mote-danger-soft: rgba(225, 29, 72, 0.09);
   --mote-purple: #7c3aed;
   --mote-purple-soft: rgba(124, 58, 237, 0.1);
@@ -57,13 +60,13 @@
   --color-surface-hover: 234 237 243;
   --color-ink: 17 24 39;
   --color-ink-muted: 75 85 99;
-  --color-ink-subtle: 135 146 162;
+  --color-ink-subtle: 82 96 117;
   --color-border: 230 234 240;
   --color-border-strong: 208 215 226;
   --color-accent: 37 99 235;
-  --color-accent-hover: 29 78 216;
-  --color-accent-soft: 229 238 255;
-  --color-accent-ink: 30 64 175;
+  --color-accent-hover: var(--color-accent-hover-light, 29 78 216);
+  --color-accent-soft: var(--color-accent-soft-light, 229 238 255);
+  --color-accent-ink: var(--color-accent-ink-light, 30 64 175);
   --color-accent-contrast: 255 255 255;
   --color-success: 22 163 74;
   --color-warning: 217 119 6;
@@ -71,7 +74,8 @@
   accent-color: var(--mote-accent);
 }
 
-:root[data-theme="dark"] {
+:root[data-theme="dark"],
+:root.dark {
   color-scheme: dark;
   --mote-app-bg: #0f131b;
   --mote-rail-bg: #131822;
@@ -88,13 +92,17 @@
   --mote-border-strong: #374661;
   --mote-text-primary: #f1f5f9;
   --mote-text-secondary: #9fb0c8;
-  --mote-text-tertiary: #6a7c96;
-  --mote-accent-soft: rgba(59, 130, 246, 0.18);
-  --mote-accent-soft-strong: rgba(59, 130, 246, 0.28);
-  --mote-accent-ring: rgba(59, 130, 246, 0.42);
-  --mote-success: #22c55e;
+  --mote-text-tertiary: #8e9fb8;
+  --mote-disabled-bg: #253044;
+  --mote-disabled-fg: #a8b6cb;
+  --mote-accent-text: var(--mote-accent-text-dark, color-mix(in srgb, var(--mote-accent) 42%, #ffffff));
+  --mote-accent-hover: var(--mote-accent-hover-dark, #60a5fa);
+  --mote-accent-soft: var(--mote-accent-soft-dark, rgba(59, 130, 246, 0.18));
+  --mote-accent-soft-strong: var(--mote-accent-soft-strong-dark, rgba(59, 130, 246, 0.28));
+  --mote-accent-ring: var(--mote-accent-ring-dark, rgba(59, 130, 246, 0.42));
+  --mote-success: #4ade80;
   --mote-success-soft: rgba(34, 197, 94, 0.16);
-  --mote-warning: #f59e0b;
+  --mote-warning: #fbbf24;
   --mote-warning-soft: rgba(245, 158, 11, 0.18);
   --mote-danger: #fb7185;
   --mote-danger-soft: rgba(251, 113, 133, 0.16);
@@ -120,13 +128,13 @@
   --color-surface-hover: 39 49 69;
   --color-ink: 241 245 249;
   --color-ink-muted: 159 176 200;
-  --color-ink-subtle: 106 124 150;
+  --color-ink-subtle: 142 159 184;
   --color-border: 37 48 68;
   --color-border-strong: 55 70 97;
   --color-accent: 59 130 246;
-  --color-accent-hover: 96 165 250;
-  --color-accent-soft: 34 48 80;
-  --color-accent-ink: 147 197 253;
+  --color-accent-hover: var(--color-accent-hover-dark, 96 165 250);
+  --color-accent-soft: var(--color-accent-soft-dark, 34 48 80);
+  --color-accent-ink: var(--color-accent-ink-dark, 147 197 253);
   --color-accent-contrast: 15 23 42;
   --color-success: 34 197 94;
   --color-warning: 245 158 11;

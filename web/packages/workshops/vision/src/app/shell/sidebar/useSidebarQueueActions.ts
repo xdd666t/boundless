@@ -102,7 +102,7 @@ export function useSidebarQueueActions() {
             void extras
               .pinToFileTray([buildRelayItem(asset)])
               .then((count) => {
-                if (count > 0) pushToast(`已将「${asset.name}」存入 Mote 全局暂存箱`, 'success');
+                if (count > 0) pushToast(`已将「${asset.name}」存入全局暂存箱`, 'success');
               })
               .catch((err) => {
                 pushToast(err instanceof Error ? err.message : '存入暂存箱失败', 'error');

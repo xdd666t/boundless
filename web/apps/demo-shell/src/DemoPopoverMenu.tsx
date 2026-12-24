@@ -98,7 +98,7 @@ export const DemoPopoverMenuItem: React.FC<{
     disabled={disabled}
     title={title}
     onClick={onClick}
-    className="demo-hover-btn flex w-full items-center justify-between gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-[12px] font-normal outline-none disabled:cursor-not-allowed disabled:opacity-45"
+    className="demo-hover-btn flex w-full items-center justify-between gap-2 whitespace-nowrap rounded-[7px] px-2.5 py-1.5 text-left text-[12px] font-normal outline-none disabled:cursor-not-allowed disabled:opacity-45"
     style={{ color: danger ? "var(--demo-danger-fg)" : "var(--demo-text)" }}
   >
     {children}

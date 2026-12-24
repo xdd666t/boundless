@@ -52,8 +52,8 @@ export const mediaFeatureManifest: FeatureManifest = {
   route: {
     id: MEDIA_ROUTE_ID,
     label: "音视频转写",
-    shortLabel: "音视频",
-    description: "FFmpeg 无损快剪与调色板 GIF、yt-dlp 本地下载与离线语音转写",
+    shortLabel: "音视频转写",
+    description: "音视频快剪、GIF 导出、下载与离线转写",
     phaseStatus: "live",
     engineCategory: "media",
     keywords: ["video", "audio", "ffmpeg", "yt-dlp", "whisper", "asr", "视频", "字幕", "转写"],

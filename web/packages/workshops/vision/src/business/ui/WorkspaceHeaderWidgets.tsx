@@ -74,7 +74,7 @@ export const WorkspaceTitle: React.FC<WorkspaceTitleProps> = ({
             onClick={() => setOpen((v) => !v)}
             aria-label="切换工坊"
             aria-expanded={open}
-            title="点击快速切换全网搜图或 8 大工坊"
+            title="点击快速切换搜图或视觉工具"
             className={cn(
               'ml-0 inline-flex shrink-0 items-center gap-1 rounded-lg px-1.5 py-1 transition-colors hover:bg-surface-hover',
               open && 'bg-surface-hover'

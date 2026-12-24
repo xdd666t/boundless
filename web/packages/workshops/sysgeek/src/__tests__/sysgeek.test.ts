@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { generateGoStruct, generateTypeScript, sortJsonDeep } from "../dev/JsonStudioPro";
+import { evaluateJsonPath, generateGoStruct, generateTypeScript, sortJsonDeep } from "../dev/JsonStudioPro";
 import { parseData, stringifyData } from "../dev/FormatConvertStudio";
 import { runPipeOp } from "../dev/DiffPipelineStudio";
 import { sysgeekFeatureManifest } from "../manifest";
@@ -40,6 +40,18 @@ describe("sysgeek-ui JsonStudioPro helpers", () => {
     const sorted = sortJsonDeep({ z: 1, a: { d: 2, b: 3 } });
     expect(JSON.stringify(sorted)).toBe('{"a":{"b":3,"d":2},"z":1}');
   });
+
+  it("evaluates JSONPath queries to plain value arrays instead of Iterator {}", () => {
+    const sample = {
+      engines: [
+        { id: "ffmpeg", ready: true },
+        { id: "ripgrep", ready: true },
+      ],
+    };
+    const res = evaluateJsonPath(sample, "$.engines[*].id");
+    expect(res).toEqual(["ffmpeg", "ripgrep"]);
+    expect(JSON.stringify(res)).toBe('["ffmpeg","ripgrep"]');
+  });
 });
 
 describe("sysgeek-ui FormatConvertStudio helpers", () => {
@@ -47,13 +59,13 @@ describe("sysgeek-ui FormatConvertStudio helpers", () => {
     expect(() => parseData("<a><b></a>", "xml")).toThrow(/XML 语法错误/);
     expect(() => parseData("   ", "json")).toThrow(/输入内容为空/);
 
-    const data = { app: "mote", nullable: null, nested: { ok: true } };
+    const data = { app: "boundless", nullable: null, nested: { ok: true } };
     const toml = stringifyData(data, "toml");
-    expect(toml).toContain('app = "mote"');
+    expect(toml).toContain('app = "boundless"');
     expect(toml).not.toContain("null");
 
     const csv = stringifyData([data], "csv");
-    expect(csv).toContain("mote");
+    expect(csv).toContain("boundless");
     expect(csv).not.toContain("[object Object]");
 
     const xml = stringifyData([{ a: 1 }, { a: 2 }], "xml");
@@ -72,8 +84,8 @@ describe("sysgeek-ui DiffPipelineStudio runPipeOp", () => {
     const urlSafe = b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
     expect(runPipeOp(urlSafe, "base64_dec")).toBe(text);
 
-    const hex = runPipeOp("mote中文", "hex_enc");
-    expect(runPipeOp(hex, "hex_dec")).toBe("mote中文");
+    const hex = runPipeOp("boundless中文", "hex_enc");
+    expect(runPipeOp(hex, "hex_dec")).toBe("boundless中文");
     expect(() => runPipeOp("zzzz", "hex_dec")).toThrow(/无效的十六进制/);
     expect(() => runPipeOp("abc", "hex_dec")).toThrow(/无效的十六进制/);
   });
@@ -85,7 +97,7 @@ describe("sysgeek-ui manifest smart sniff rules", () => {
     const colorRule = rules.find((r) => r.id === "sniff-color");
     const b64Rule = rules.find((r) => r.id === "sniff-base64");
     expect(colorRule?.match("#2563eb")?.targetSubTab).toBe("devtools:crypto");
-    const sampleB64 = btoa("hello mote pipeline!");
+    const sampleB64 = btoa("hello boundless pipeline!");
     expect(b64Rule?.match(sampleB64)?.targetSubTab).toBe("devtools:pipeline");
   });
 });

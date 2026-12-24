@@ -76,8 +76,8 @@ export function runPipeOp(val: string, op: PipeOp): string {
   }
 }
 
-const DEFAULT_DIFF_A = `server {\n  listen 8080;\n  server_name mote.local;\n  gzip off;\n}\n`;
-const DEFAULT_DIFF_B = `server {\n  listen 19090;\n  server_name mote.local;\n  gzip on;\n  client_max_body_size 512M;\n}\n`;
+const DEFAULT_DIFF_A = `server {\n  listen 8080;\n  server_name demo.local;\n  gzip off;\n}\n`;
+const DEFAULT_DIFF_B = `server {\n  listen 19090;\n  server_name demo.local;\n  gzip on;\n  client_max_body_size 512M;\n}\n`;
 
 const normalizeDiffSub = (raw: string): "diff" | "pipeline" => (raw === "pipeline" ? "pipeline" : "diff");
 
@@ -96,7 +96,7 @@ export const DiffPipelineStudio: React.FC<{
   const diffBRef = useRef(DEFAULT_DIFF_B);
   const [diffRenderKey, setDiffRenderKey] = useState(0);
 
-  const [pipeInput, setPipeInput] = useState('{"token":"mote_2026","lang":"中文"}');
+  const [pipeInput, setPipeInput] = useState('{"token":"demo_2026","lang":"中文"}');
   const [pipeSteps, setPipeSteps] = useState<PipeOp[]>(["base64_enc", "url_enc"]);
   const [nextOp, setNextOp] = useState<PipeOp>("base64_dec");
 
@@ -161,8 +161,8 @@ export const DiffPipelineStudio: React.FC<{
           value={sub}
           onChange={setSub}
           items={[
-            { id: "diff", label: "CodeMirror 6 双栏代码对比 (@codemirror/merge)", icon: <GitCompare size={12} /> },
-            { id: "pipeline", label: "链式编解码管道 (Chain Pipeline)", icon: <Workflow size={12} /> },
+            { id: "diff", label: "双栏代码对比", icon: <GitCompare size={12} /> },
+            { id: "pipeline", label: "链式编解码管道", icon: <Workflow size={12} /> },
           ]}
         />
         {sub === "diff" && (

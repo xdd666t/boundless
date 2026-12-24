@@ -63,7 +63,10 @@
   transform: scale(0.975);
 }
 .om-btn-primary:disabled {
-  opacity: 0.48;
+  background-color: var(--mote-disabled-bg);
+  color: var(--mote-disabled-fg);
+  border-color: var(--mote-border);
+  box-shadow: none;
   cursor: not-allowed;
 }
 .om-btn-secondary {
@@ -89,7 +92,9 @@
   transform: scale(0.98);
 }
 .om-btn-secondary:disabled {
-  opacity: 0.48;
+  background-color: var(--mote-disabled-bg);
+  color: var(--mote-disabled-fg);
+  border-color: var(--mote-border);
   cursor: not-allowed;
 }
 .om-btn-danger {
@@ -111,7 +116,9 @@
   opacity: 0.9;
 }
 .om-btn-danger:disabled {
-  opacity: 0.48;
+  background-color: var(--mote-disabled-bg);
+  color: var(--mote-disabled-fg);
+  border-color: var(--mote-border);
   cursor: not-allowed;
 }
 .om-range {

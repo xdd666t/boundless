@@ -10,7 +10,7 @@ export const enginesFeatureManifest: FeatureManifest = {
     id: MainRouteIds.engines,
     label: "引擎中心",
     shortLabel: "引擎中心",
-    description: "SHA-256 校验按需拉取顶级开源原生引擎，自动复用本机已装工具",
+    description: "按需下载开源本地引擎，自动复用本机工具",
     phaseStatus: "live",
     keywords: ["engine", "sidecar", "ffmpeg", "ocr", "pandoc", "yt-dlp", "sherpa", "model", "download", "引擎", "模型", "下载"],
     pinEligible: true,

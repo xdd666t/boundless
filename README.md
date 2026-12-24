@@ -38,9 +38,11 @@ pnpm --dir web dev:demo
 纯 Web 无后端体验（无需启动 Go 进程）：
 
 ```powershell
-pnpm --dir web dev:runtime   # 启动工坊运行态 http://localhost:5190
-pnpm --dir web dev:demo      # 启动 Demo 壳 http://localhost:5195，点击「纯 Web 开发态 (:5190)」
+pnpm --dir web dev:runtime   # 启动工坊运行态 http://127.0.0.1:5190
+pnpm --dir web dev:demo      # 启动 Demo 壳 http://127.0.0.1:5195，点击「纯 Web 开发态 (:5190)」
 ```
+
+> 提示：本地开发与嵌入调试请统一使用同站点主机名（推荐 `127.0.0.1`），避免 Windows 高 DPI 下 `localhost` ↔ `127.0.0.1` 跨站 iframe 出现视口缩放异常。
 
 ## 其他项目如何接入？
 

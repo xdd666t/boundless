@@ -126,8 +126,13 @@ export function generateGoStruct(obj: unknown, rootName = "RootObject"): string 
   return ordered.join("\n\n");
 }
 
+export function evaluateJsonPath(data: unknown, expr: string): unknown[] {
+  const list = jsonpath.query(expr || "$", data as never);
+  return Array.from(list.values(), (node) => node.value);
+}
+
 const DEFAULT_JSON_SAMPLE = `{
-  "service": "mote-desktop",
+  "service": "boundless",
   "version": "2.0.0",
   "engines": [
     { "id": "ffmpeg", "ready": true, "sizeMb": 42.5 },
@@ -181,7 +186,7 @@ export const JsonStudioPro: React.FC<{ readonly initialText?: string; readonly r
       if (queryMode === "ts") return generateTypeScript(parsed.value);
       if (queryMode === "go") return generateGoStruct(parsed.value);
       if (queryMode === "jsonpath") {
-        const res = jsonpath.query(queryExpr || "$", parsed.value as never).values();
+        const res = evaluateJsonPath(parsed.value, queryExpr);
         return JSON.stringify(res, null, 2);
       }
       const res = jmespath.search(parsed.value as never, queryExpr || "@");
@@ -229,8 +234,13 @@ export const JsonStudioPro: React.FC<{ readonly initialText?: string; readonly r
           </MoteBadge>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          <MoteSelect value={queryMode} onChange={(e) => handleModeChange(e.target.value as typeof queryMode)}>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <MoteSelect
+            compact
+            className="w-[152px] shrink-0"
+            value={queryMode}
+            onChange={(e) => handleModeChange(e.target.value as typeof queryMode)}
+          >
             <option value="jsonpath">JSONPath 查询</option>
             <option value="jmespath">JMESPath 查询</option>
             <option value="ts">生成 TypeScript Interface</option>
@@ -241,7 +251,7 @@ export const JsonStudioPro: React.FC<{ readonly initialText?: string; readonly r
               value={queryExpr}
               onChange={(e) => setQueryExpr(e.target.value)}
               placeholder={queryMode === "jsonpath" ? DEFAULT_JSONPATH_EXPR : DEFAULT_JMESPATH_EXPR}
-              className="h-8 w-52 font-mono text-xs"
+              className="h-8 w-44 font-mono text-xs"
             />
           )}
           <MoteButton
@@ -263,7 +273,7 @@ export const JsonStudioPro: React.FC<{ readonly initialText?: string; readonly r
       <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-2">
         <div className="flex min-h-0 flex-col gap-1">
           <span className="flex items-center gap-1.5 text-[11px] font-medium" style={{ color: "var(--mote-text-tertiary)" }}>
-            <Braces size={12} /> CodeMirror 6 JSON 源码编辑器（支持 Ctrl+F 查找与代码折叠）
+            <Braces size={12} /> JSON 源码编辑器（支持 Ctrl+F 查找与代码折叠）
           </span>
           <CodeMirrorEditor value={source} onChange={setSource} language="json" className="min-h-0 flex-1" />
         </div>

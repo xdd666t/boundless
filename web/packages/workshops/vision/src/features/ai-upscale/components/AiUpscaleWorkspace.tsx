@@ -289,7 +289,7 @@ export const AiUpscaleWorkspace: React.FC<AiUpscaleWorkspaceProps> = ({ port }) 
                   type="button"
                   onClick={() => void ctrl.pinOutputToTray()}
                   className="upm-btn-secondary hidden h-7 px-2 text-2xs sm:inline-flex"
-                  title="存入 Mote 全局暂存箱"
+                  title="存入全局暂存箱"
                 >
                   <Inbox className="h-3 w-3 text-accent-ink" />
                   暂存箱

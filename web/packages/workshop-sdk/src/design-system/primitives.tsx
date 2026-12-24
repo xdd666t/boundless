@@ -78,7 +78,7 @@ export function MoteSegmentedTabs<T extends string>({
                   ? "var(--mote-accent-soft)"
                   : "var(--mote-surface)"
                 : "transparent",
-              color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
+              color: active ? "var(--mote-accent-text)" : "var(--mote-text-secondary)",
               boxShadow:
                 active && variant === "subtle" ? "var(--mote-shadow-pill)" : "none",
             }}
@@ -90,7 +90,7 @@ export function MoteSegmentedTabs<T extends string>({
                 className="ml-0.5 inline-flex h-4 min-w-[18px] items-center justify-center rounded-full px-1 font-mono text-[10px] font-semibold tabular-nums"
                 style={{
                   backgroundColor: active ? "var(--mote-accent-soft-strong)" : "var(--mote-surface-subtle)",
-                  color: active ? "var(--mote-accent)" : "var(--mote-text-tertiary)",
+                  color: active ? "var(--mote-accent-text)" : "var(--mote-text-tertiary)",
                 }}
               >
                 {item.count}
@@ -139,7 +139,7 @@ export function MoteFilterPills<T extends string>({
             className="mote-focus-ring inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-xs font-medium cursor-pointer transition-all duration-150 whitespace-nowrap shrink-0"
             style={{
               backgroundColor: active ? "var(--mote-surface)" : "transparent",
-              color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
+              color: active ? "var(--mote-accent-text)" : "var(--mote-text-secondary)",
               border: active ? "1px solid var(--mote-accent-ring)" : "1px solid transparent",
               boxShadow: active ? "var(--mote-shadow-pill)" : "none",
             }}
@@ -151,7 +151,7 @@ export function MoteFilterPills<T extends string>({
                 className="inline-flex h-4 min-w-[18px] items-center justify-center rounded-full px-1 font-mono text-[10px] font-semibold tabular-nums"
                 style={{
                   backgroundColor: active ? "var(--mote-accent-soft)" : "var(--mote-border)",
-                  color: active ? "var(--mote-accent)" : "var(--mote-text-tertiary)",
+                  color: active ? "var(--mote-accent-text)" : "var(--mote-text-secondary)",
                 }}
               >
                 {item.count}
@@ -186,8 +186,13 @@ export const MoteIconButton: React.FC<
   ...rest
 }) => {
   const sizeCls = size === "sm" ? "h-7 w-7 rounded-[8px]" : "h-8 w-8 rounded-[9px]";
-  const colorStyle: React.CSSProperties =
-    variant === "primary"
+  const colorStyle: React.CSSProperties = disabled
+    ? {
+        backgroundColor: "var(--mote-disabled-bg)",
+        color: "var(--mote-disabled-fg)",
+        border: "1px solid var(--mote-border)",
+      }
+    : variant === "primary"
       ? {
           backgroundColor: "var(--mote-accent)",
           color: "var(--mote-on-accent)",
@@ -202,12 +207,12 @@ export const MoteIconButton: React.FC<
         : variant === "ghost"
           ? {
               backgroundColor: active ? "var(--mote-accent-soft)" : "transparent",
-              color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
+              color: active ? "var(--mote-accent-text)" : "var(--mote-text-secondary)",
               border: "1px solid transparent",
             }
           : {
               backgroundColor: active ? "var(--mote-accent-soft)" : "var(--mote-surface-subtle)",
-              color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
+              color: active ? "var(--mote-accent-text)" : "var(--mote-text-secondary)",
               border: active ? "1px solid var(--mote-accent-ring)" : "1px solid transparent",
             };
 
@@ -219,7 +224,7 @@ export const MoteIconButton: React.FC<
         "mote-focus-ring relative inline-flex shrink-0 items-center justify-center transition-all duration-150",
         sizeCls,
         disabled
-          ? "opacity-40 cursor-not-allowed"
+          ? "cursor-not-allowed"
           : variant === "danger"
             ? "cursor-pointer hover:bg-[var(--mote-danger-soft)] hover:text-[var(--mote-danger)] active:scale-95"
             : variant === "primary"

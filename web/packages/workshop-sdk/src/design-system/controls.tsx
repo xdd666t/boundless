@@ -46,8 +46,14 @@ export const MoteButton: React.FC<MoteButtonProps> = ({
   disabled,
   ...rest
 }) => {
-  const variantStyle: React.CSSProperties =
-    variant === "primary"
+  const variantStyle: React.CSSProperties = disabled
+    ? {
+        backgroundColor: "var(--mote-disabled-bg)",
+        color: "var(--mote-disabled-fg)",
+        border: "1px solid var(--mote-border)",
+        boxShadow: "none",
+      }
+    : variant === "primary"
       ? {
           backgroundColor: "var(--mote-accent)",
           color: "var(--mote-on-accent)",
@@ -57,7 +63,7 @@ export const MoteButton: React.FC<MoteButtonProps> = ({
       : variant === "soft"
         ? {
             backgroundColor: "var(--mote-accent-soft)",
-            color: "var(--mote-accent)",
+            color: "var(--mote-accent-text)",
             border: "1px solid transparent",
           }
         : variant === "danger"
@@ -86,7 +92,7 @@ export const MoteButton: React.FC<MoteButtonProps> = ({
       className={cn(
         moteButtonVariants({ size, variant }),
         disabled
-          ? "cursor-not-allowed opacity-45"
+          ? "cursor-not-allowed"
           : variant === "ghost"
             ? "cursor-pointer hover:bg-[var(--mote-surface-subtle)] hover:text-[var(--mote-text-primary)] active:scale-[0.985]"
             : "cursor-pointer hover:brightness-[0.97] active:scale-[0.985]",
@@ -117,7 +123,7 @@ export const MoteBadge: React.FC<{
     },
     accent: {
       bg: "var(--mote-accent-soft)",
-      fg: "var(--mote-accent)",
+      fg: "var(--mote-accent-text)",
       dotColor: "var(--mote-accent)",
     },
     success: {

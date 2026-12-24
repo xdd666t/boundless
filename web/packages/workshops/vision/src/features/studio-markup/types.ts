@@ -124,7 +124,7 @@ export interface MarkupScene {
 export const DEFAULT_MARKUP_SCENE: MarkupScene = {
   tiled: {
     enabled: false,
-    text: '图片处理大师 · 仅供内部审阅',
+    text: '无界工坊 · 仅供内部审阅',
     angle: -28,
     spacing: 160,
     fontSize: 22,

@@ -111,7 +111,7 @@ export const SherpaStudioTab: React.FC<{
   const handleInstallSenseVoice = async () => {
     try {
       await env.backend.call("engines.installModel", { modelId: "sherpa-sensevoice-zh-en" });
-      showMoteToast("已提交 SenseVoice-Small (中英日韩粤 INT8, ~228MB) 下载任务");
+      showMoteToast("已提交 SenseVoice (~158 MB) 下载任务");
       nav.openJobDrawer();
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : "下载模型失败");
@@ -193,7 +193,7 @@ export const SherpaStudioTab: React.FC<{
 
   return (
     <SplitWorkbenchLayout
-      sidebarWidthClass="w-[300px] xl:w-[320px]"
+      sidebarWidthClass="w-[252px] lg:w-[300px] xl:w-[320px]"
       sidebar={
         <div className="flex h-full flex-col justify-between gap-4 p-3.5 text-xs">
           <div className="flex flex-col gap-3">
@@ -217,8 +217,14 @@ export const SherpaStudioTab: React.FC<{
                 </MoteButton>
               )}
               {!avail.senseVoiceReady && (
-                <MoteButton size="sm" variant="primary" icon={<Download size={12} />} onClick={() => void handleInstallSenseVoice()}>
-                  一键下载 SenseVoice 模型 (~228MB)
+                <MoteButton
+                  size="sm"
+                  variant="primary"
+                  className="w-full max-w-full whitespace-normal text-center leading-tight"
+                  icon={<Download size={12} />}
+                  onClick={() => void handleInstallSenseVoice()}
+                >
+                  <span className="truncate">下载 SenseVoice (~158 MB)</span>
                 </MoteButton>
               )}
             </div>
@@ -274,7 +280,7 @@ export const SherpaStudioTab: React.FC<{
             <label className="flex flex-col gap-1">
               <span style={{ color: "var(--mote-text-tertiary)" }}>自定义模型目录（留空用托管模型）</span>
               <div className="flex gap-1.5">
-                <MoteInput value={customModelDir} onChange={(e) => setCustomModelDir(e.target.value)} placeholder="留空自动使用 SenseVoice-Small" className="h-8 text-xs" />
+                <MoteInput value={customModelDir} onChange={(e) => setCustomModelDir(e.target.value)} placeholder="留空自动托管" className="h-8 text-xs" />
                 <MoteButton
                   size="sm"
                   variant="secondary"

@@ -12,6 +12,8 @@ export interface SidebarToggleButtonProps {
   onToggle: () => void;
   className?: string;
   testId?: string;
+  /** 嵌入顶栏正常 Flex 流渲染，彻底避免窄窗绝对定位重叠 */
+  inline?: boolean;
 }
 
 export const SidebarToggleButton: React.FC<SidebarToggleButtonProps> = ({
@@ -19,9 +21,35 @@ export const SidebarToggleButton: React.FC<SidebarToggleButtonProps> = ({
   onToggle,
   className,
   testId = 'doc-sidebar-toggle',
+  inline = false,
 }) => {
-  const label = collapsed ? '展开侧边栏' : '收起侧边栏';
+  const label = collapsed ? '展开侧栏' : '收起侧栏';
   const tooltip = `${label} (Ctrl+B)`;
+
+  const button = (
+    <button
+      type="button"
+      data-testid={testId}
+      onClick={onToggle}
+      className={cn(
+        'om-icon-btn pointer-events-auto h-7 w-7 shrink-0',
+        inline && className
+      )}
+      title={tooltip}
+      aria-label={label}
+      aria-expanded={!collapsed}
+    >
+      {collapsed ? (
+        <PanelLeftOpen className="h-4 w-4" strokeWidth={1.85} />
+      ) : (
+        <PanelLeftClose className="h-4 w-4" strokeWidth={1.85} />
+      )}
+    </button>
+  );
+
+  if (inline) {
+    return button;
+  }
 
   return (
     <div
@@ -32,21 +60,7 @@ export const SidebarToggleButton: React.FC<SidebarToggleButtonProps> = ({
         className
       )}
     >
-      <button
-        type="button"
-        data-testid={testId}
-        onClick={onToggle}
-        className="om-icon-btn pointer-events-auto h-7 w-7 shrink-0"
-        title={tooltip}
-        aria-label={label}
-        aria-expanded={!collapsed}
-      >
-        {collapsed ? (
-          <PanelLeftOpen className="h-4 w-4" strokeWidth={1.85} />
-        ) : (
-          <PanelLeftClose className="h-4 w-4" strokeWidth={1.85} />
-        )}
-      </button>
+      {button}
     </div>
   );
 };

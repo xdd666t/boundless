@@ -199,7 +199,7 @@ async function buildPptxFromImages(req: {
     cover.background = { color: bgHex };
     cover.addShape(pptx.ShapeType.rect, { x: 0.9, y: slideH * 0.34, w: 0.75, h: 0.08, fill: { color: '2563EB' }, line: { color: '2563EB' } });
     cover.addText(cleanTitle || '图文汇报演示', { x: 0.9, y: slideH * 0.38, w: slideW - 1.8, h: 1.1, fontSize: 32, bold: true, color: light ? '0F172A' : 'F8FAFC', valign: 'middle' });
-    cover.addText(`共 ${req.files.length} 页图文内容 · 由 Mote Office 工坊本地生成`, { x: 0.9, y: slideH * 0.58, w: slideW - 1.8, h: 0.45, fontSize: 13, color: light ? '64748B' : '94A3B8' });
+    cover.addText(`共 ${req.files.length} 页图文内容 · 由无界文档工坊本地生成`, { x: 0.9, y: slideH * 0.58, w: slideW - 1.8, h: 0.45, fontSize: 13, color: light ? '64748B' : '94A3B8' });
   }
   req.files.forEach((file, idx) => {
     const pageNum = idx + 1 + (req.generateCover ? 1 : 0);

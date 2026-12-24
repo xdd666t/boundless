@@ -130,14 +130,22 @@ const WorkshopStage: React.FC<{
   const [activeRelay, setActiveRelay] = useState<FileRelayPayload | null>(null);
   const [standaloneNative, setStandaloneNative] = useState(false);
 
-  const isEmbedded = Boolean(bridge?.embedded);
+  // 仅当确实位于 iframe 中且 URL 带 embedded=1 时才走宿主握手；顶层直访时（即便 URL 带 embedded=1）照常同源探测本地引擎
+  const isActuallyInIframe =
+    typeof window !== "undefined" && window.parent !== window;
+  const isEmbedded = Boolean(bridge?.embedded) && isActuallyInIframe;
+  const [standaloneProbing, setStandaloneProbing] = useState<boolean>(() => !isEmbedded);
   const nativeBackend = isEmbedded ? Boolean(bridge?.nativeBackend) : standaloneNative;
   const isActive = isEmbedded ? Boolean(bridge?.active) : true;
 
   // 独立打开（非嵌入态）时自动探测同源 boundlessd 健康端点
   useEffect(() => {
-    if (isEmbedded || typeof window === "undefined") return;
+    if (isEmbedded || typeof window === "undefined") {
+      setStandaloneProbing(false);
+      return;
+    }
     let cancelled = false;
+    setStandaloneProbing(true);
     void fetch("/api/health", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((body) => {
@@ -149,7 +157,10 @@ const WorkshopStage: React.FC<{
           void traceManager.hydrateFromBackend();
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setStandaloneProbing(false);
+      });
     return () => {
       cancelled = true;
     };
@@ -310,7 +321,13 @@ const WorkshopStage: React.FC<{
     }
   };
 
-  const showNativeOnlyBanner = !nativeBackend && NATIVE_REQUIRED_WORKSHOPS.has(workshopId);
+  const showNativeOnlyBanner =
+    !standaloneProbing &&
+    !nativeBackend &&
+    NATIVE_REQUIRED_WORKSHOPS.has(workshopId) &&
+    workshopId !== "engines";
+
+  const waitNativeProbe = standaloneProbing && NATIVE_REQUIRED_WORKSHOPS.has(workshopId);
 
   return (
     <NavigationProvider value={navCtx}>
@@ -330,21 +347,28 @@ const WorkshopStage: React.FC<{
           >
             <span className="inline-flex items-center gap-2 font-medium">
               <PlugZap size={14} />
-              当前运行于纯 Web 模式，该工坊依赖本地原生引擎。请在桌面宿主启动并连接 boundlessd 守护进程以解锁全部能力。
+              当前为纯 Web 模式，该工坊需要连接本地引擎才能使用。
             </span>
           </div>
         )}
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <Suspense
-            fallback={
-              <div className="flex h-full w-full items-center justify-center gap-2 text-xs text-ink-muted">
-                <Loader2 className="h-4 w-4 animate-spin text-accent-ink" />
-                <span>正在按需加载无界工坊模块...</span>
-              </div>
-            }
-          >
-            {renderWorkshop()}
-          </Suspense>
+          {waitNativeProbe ? (
+            <div className="flex h-full w-full items-center justify-center gap-2 text-xs text-ink-muted">
+              <Loader2 className="h-4 w-4 animate-spin text-accent-ink" />
+              <span>正在检测本地引擎...</span>
+            </div>
+          ) : (
+            <Suspense
+              fallback={
+                <div className="flex h-full w-full items-center justify-center gap-2 text-xs text-ink-muted">
+                  <Loader2 className="h-4 w-4 animate-spin text-accent-ink" />
+                  <span>正在按需加载无界工坊模块...</span>
+                </div>
+              }
+            >
+              {renderWorkshop()}
+            </Suspense>
+          )}
         </div>
       </div>
     </NavigationProvider>

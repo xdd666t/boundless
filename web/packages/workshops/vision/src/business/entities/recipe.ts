@@ -134,7 +134,7 @@ export const DEFAULT_PIPELINE_RECIPES: readonly PipelineRecipe[] = [
     updatedAt: 1700000000000,
     steps: [
       { id: 'xh-1', toolId: 'crop', stepType: 'resize', label: '限宽 1440px（仅缩小）', enabled: true, params: { mode: 'max-width', width: 1440, height: 1440, onlyShrink: true } },
-      { id: 'xh-2', toolId: 'markup', stepType: 'watermark', label: '叠加右下角防盗水印', enabled: true, params: { mode: 'corner', position: 'bottom-right', text: '© 图片处理大师', opacity: 0.65, fontSize: 28, angle: -24, color: '#ffffff' } },
+      { id: 'xh-2', toolId: 'markup', stepType: 'watermark', label: '叠加右下角防盗水印', enabled: true, params: { mode: 'corner', position: 'bottom-right', text: '© 无界工坊', opacity: 0.65, fontSize: 28, angle: -24, color: '#ffffff' } },
       { id: 'xh-3', toolId: 'toolbox', stepType: 'strip-exif', label: '剥离 EXIF 隐私', enabled: true, params: {} },
       { id: 'xh-4', toolId: 'compress', stepType: 'compress-convert', label: 'JPEG · 质量 86', enabled: true, params: { format: 'jpg', quality: 86 } },
     ],

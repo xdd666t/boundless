@@ -424,7 +424,7 @@ export function useAiUpscaleController(port: AiUpscaleHostPort) {
   const runUpscale = useCallback(
     async (targets: ImageAsset[], mode: 'single' | 'batch') => {
       if (!extras) {
-        portRef.current.onPushToast('当前环境未连接 Mote 本地后端', 'error');
+        portRef.current.onPushToast('当前环境未连接本地后端', 'error');
         return;
       }
       if (!availability.upscaylReady) {
@@ -566,7 +566,7 @@ export function useAiUpscaleController(port: AiUpscaleHostPort) {
             }
           : { name: asset.name, mimeType: asset.mimeType, bytes: asset.originalBytes, sourcePath: asset.sourcePath },
       ]);
-      if (count > 0) portRef.current.onPushToast('已将超分成果存入 Mote 全局暂存箱', 'success');
+      if (count > 0) portRef.current.onPushToast('已将超分成果存入全局暂存箱', 'success');
     } catch (err) {
       portRef.current.onPushToast(extractErrorMessage(err, '存入暂存箱失败'), 'error');
     }

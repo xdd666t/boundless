@@ -232,7 +232,7 @@ function sanitizeStepParams(
     return {
       mode,
       position: typeof merged.position === 'string' ? merged.position : 'bottom-right',
-      text: typeof merged.text === 'string' ? merged.text.slice(0, 120) : '© 图片处理大师',
+      text: typeof merged.text === 'string' ? merged.text.slice(0, 120) : '© 无界工坊',
       opacity: Number(clampPipelineNumber(merged.opacity, 0.05, 1, 0.65).toFixed(2)),
       fontSize: Math.round(clampPipelineNumber(merged.fontSize, 12, 64, 28)),
       angle: Math.round(clampPipelineNumber(merged.angle, -90, 90, -24)),

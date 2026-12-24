@@ -99,10 +99,11 @@ export const CompressControlPanel: React.FC<CompressControlPanelProps> = React.m
                 onClick={() => p.onChangeParams({ engine: opt.value })}
                 className={cn(
                   'truncate whitespace-nowrap rounded-lg border px-1 py-1 text-2xs font-medium transition',
-                  params.engine === opt.value
-                    ? 'border-accent bg-accent-soft font-semibold text-accent-ink'
-                    : 'border-line bg-surface/80 text-ink-muted hover:border-accent/40 hover:text-ink',
-                  isDisabled && 'cursor-not-allowed opacity-40 hover:border-line hover:text-ink-muted'
+                  isDisabled
+                    ? 'cursor-not-allowed border-line bg-[var(--mote-disabled-bg)] text-[var(--mote-disabled-fg)]'
+                    : params.engine === opt.value
+                      ? 'border-accent bg-accent-soft font-semibold text-accent-ink'
+                      : 'border-line bg-surface/80 text-ink-muted hover:border-accent/40 hover:text-ink'
                 )}
               >
                 {opt.label}
@@ -169,7 +170,7 @@ export const CompressControlPanel: React.FC<CompressControlPanelProps> = React.m
             {targetValidation.error}
           </p>
         )}
-        <div className="flex flex-wrap gap-1">
+        <div className="grid grid-cols-4 gap-1">
           {[50, 100, 200, 500].map((kb) => (
             <button
               key={kb}
@@ -179,7 +180,7 @@ export const CompressControlPanel: React.FC<CompressControlPanelProps> = React.m
                 p.onChangeTargetKb(String(kb));
                 p.onRunTargetSize(kb);
               }}
-              className="rounded-md border border-line bg-sidebar/60 px-2 py-0.5 font-mono text-3xs text-ink-muted transition hover:border-accent/45 hover:text-ink disabled:cursor-not-allowed disabled:opacity-45"
+              className="whitespace-nowrap rounded-md border border-line bg-sidebar/60 px-1 py-0.5 text-center font-mono text-3xs text-ink-muted transition hover:border-accent/45 hover:text-ink disabled:cursor-not-allowed disabled:bg-[var(--mote-disabled-bg)] disabled:text-[var(--mote-disabled-fg)]"
             >
               {kb} KB
             </button>

@@ -131,24 +131,7 @@ export const ColdStartInspiration: React.FC<ColdStartInspirationProps> = ({
           </div>
         )}
 
-        <div className="mt-7 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-3xs text-ink-subtle">
-          {[
-            { key: '/', label: '聚焦搜索' },
-            { key: '↑↓←→', label: '网格选图' },
-            { key: 'Space', label: '原图体检' },
-            { key: 'Enter', label: '一键入队' },
-            { key: '1–8', label: '直送工坊' },
-          ].map((hint) => (
-            <span key={hint.key} className="inline-flex items-center gap-1">
-              <kbd className="rounded border border-line-strong/80 bg-surface px-1.5 py-0.5 font-mono text-[10px] font-medium text-ink shadow-soft">
-                {hint.key}
-              </kbd>
-              <span>{hint.label}</span>
-            </span>
-          ))}
-        </div>
-
-        <p className="mt-4 text-3xs text-ink-subtle/85">
+        <p className="mt-6 text-3xs text-ink-subtle">
           检索图片版权归原站点或原作者所有，商用请优先筛选 CC 源并核实授权协议
         </p>
       </div>

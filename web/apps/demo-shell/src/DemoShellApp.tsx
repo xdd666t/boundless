@@ -8,13 +8,14 @@ import {
   type BoundlessThemeTokens,
 } from "@boundless/fusion";
 import { BoundlessWorkshopSurface, useBoundlessHost } from "@boundless/fusion/react";
-import { DemoConfirmDialog, DemoUpgradeDialog } from "./DemoDialogs";
+import { DemoConfirmDialog, DemoRemoteEndpointDialog, DemoUpgradeDialog } from "./DemoDialogs";
 import { DemoSidebar } from "./DemoSidebar";
 import { DemoToastStack } from "./DemoToastStack";
 import { DemoToolbox } from "./DemoToolbox";
 import {
   DEFAULT_LOCAL_ENDPOINT,
   fetchLatestBoundlessRelease,
+  formatConnectionError,
   inferConnectionMode,
   readStoredJson,
   writeStoredJson,
@@ -24,6 +25,11 @@ import {
 } from "./demoTypes";
 
 const ACCENT_PRESETS = ["#2563EB", "#4F46E5", "#0D9488", "#7C3AED", "#E11D48", "#D97706"];
+const NARROW_VIEWPORT_PX = 880;
+
+function checkIsNarrowViewport(): boolean {
+  return typeof window !== "undefined" && window.innerWidth > 0 && window.innerWidth < NARROW_VIEWPORT_PX;
+}
 
 const STORAGE_KEYS = {
   pinnedIds: "boundless.demo.pinnedIds",
@@ -58,12 +64,15 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
   const [endpointDraft, setEndpointDraft] = useState<string>(() => readDefaultEndpoint());
   const [tokenDraft, setTokenDraft] = useState<string>("");
   const [showRemoteForm, setShowRemoteForm] = useState(false);
+  const [remoteError, setRemoteError] = useState<string | null>(null);
   const [paused, setPaused] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() =>
     readStoredJson(STORAGE_KEYS.collapsed, false),
   );
+  const [isNarrow, setIsNarrow] = useState<boolean>(checkIsNarrowViewport);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState<boolean>(false);
   const [activeRoute, setActiveRoute] = useState<string>("toolbox");
   const [visitedIds, setVisitedIds] = useState<string[]>([]);
   const [pinnedIds, setPinnedIds] = useState<string[]>(() =>
@@ -84,6 +93,8 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
   const [uninstallDialogOpen, setUninstallDialogOpen] = useState(false);
   const [toasts, setToasts] = useState<DemoToastItem[]>([]);
   const toastTimersRef = useRef<Map<string, number>>(new Map());
+  const toastSlotIdsRef = useRef<Map<string, string>>(new Map());
+  const autoConnectedClientRef = useRef<BoundlessHostClient | null>(null);
 
   const [theme, setTheme] = useState<BoundlessThemeTokens>(() =>
     readStoredJson<BoundlessThemeTokens>(STORAGE_KEYS.theme, {
@@ -101,16 +112,33 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
       window.clearTimeout(timer);
       toastTimersRef.current.delete(id);
     }
+    toastSlotIdsRef.current.forEach((mappedId, slotKey) => {
+      if (mappedId === id) toastSlotIdsRef.current.delete(slotKey);
+    });
     setToasts((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
   const showToast = useCallback(
-    (message: string, tone: DemoToastTone = "info") => {
+    (message: string, tone: DemoToastTone = "info", durationMs = 3000, slot?: string) => {
+      const prevSlotId = slot ? toastSlotIdsRef.current.get(slot) : undefined;
+      if (prevSlotId) {
+        const oldTimer = toastTimersRef.current.get(prevSlotId);
+        if (oldTimer !== undefined) {
+          window.clearTimeout(oldTimer);
+          toastTimersRef.current.delete(prevSlotId);
+        }
+      }
       const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      setToasts((prev) => [...prev.slice(-3), { id, message, tone }]);
+      if (slot) {
+        toastSlotIdsRef.current.set(slot, id);
+      }
+      setToasts((prev) => {
+        const base = prevSlotId ? prev.filter((item) => item.id !== prevSlotId) : prev;
+        return [...base.slice(-3), { id, message, tone }];
+      });
       const timer = window.setTimeout(() => {
         dismissToast(id);
-      }, 3000);
+      }, durationMs);
       toastTimersRef.current.set(id, timer);
     },
     [dismissToast],
@@ -124,12 +152,34 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
     };
   }, []);
 
-  // 自动尝试连接默认端点
+  // 自动尝试连接默认端点（防护 React StrictMode 双挂载重复请求 manifest.json）
   useEffect(() => {
     if (!autoConnect) return;
+    if (autoConnectedClientRef.current === hostClient) return;
+    autoConnectedClientRef.current = hostClient;
     void hostClient.connect({ endpoint: endpointDraft });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hostClient, autoConnect]);
+
+  // 窄窗 (<880px) 自动收起常驻侧栏降级为浮层抽屉
+  useEffect(() => {
+    const onResize = () => {
+      const narrow = checkIsNarrowViewport();
+      setIsNarrow(narrow);
+      if (!narrow) setMobileDrawerOpen(false);
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  useEffect(() => {
+    if (!isNarrow || !mobileDrawerOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMobileDrawerOpen(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [isNarrow, mobileDrawerOpen]);
 
   // 持久化宿主外观与固定配置
   useEffect(() => {
@@ -137,6 +187,7 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
     root.dataset.theme = theme.resolvedDark ? "dark" : "light";
     root.classList.toggle("dark", theme.resolvedDark);
     root.style.setProperty("--demo-accent", theme.accentColor);
+    root.style.accentColor = theme.accentColor;
     writeStoredJson(STORAGE_KEYS.theme, theme);
   }, [theme]);
 
@@ -186,6 +237,7 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
       const target = endpoint.trim();
       if (!target) return;
       setBusyAction("connect");
+      setRemoteError(null);
       try {
         const res = await hostClient.connect({
           endpoint: target,
@@ -194,10 +246,13 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
         if (res.status === "mounted") {
           setPaused(false);
           setShowRemoteForm(false);
+          setRemoteError(null);
           setUpdateStatus(null);
-          showToast(successMessage ?? "无界扩展已挂载至百宝箱", "success");
+          showToast(successMessage ?? "无界扩展已挂载至百宝箱", "success", 3000, "mount-state");
         } else if (res.error) {
-          showToast(`连接失败：${res.error}`, "error");
+          const friendly = formatConnectionError(res.error, target);
+          setRemoteError(friendly);
+          showToast(friendly, "error", 4000, "mount-state");
         }
       } finally {
         setBusyAction(null);
@@ -219,11 +274,11 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
       if (next.hasUpdate) {
         setUpgradeDialogOpen(true);
       } else {
-        showToast(next.message || `无界扩展已是最新版本 (v${currentVersion})`, "info");
+        showToast(next.message || `无界扩展已是最新版本 (v${currentVersion})`, "info", 5000, "update-check");
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      showToast(`检查更新失败：${msg}`, "error");
+      showToast(`检查更新失败：${msg}`, "error", 4000, "update-check");
     } finally {
       setBusyAction(null);
     }
@@ -273,10 +328,10 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
           hasUpdate: false,
           currentVersion: targetVersion,
         });
-        showToast(`无界扩展已热刷新校验完成 (v${targetVersion})`, "success");
+        showToast(`无界扩展已热刷新校验完成 (v${targetVersion})`, "success", 3000, "update-check");
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        showToast(`升级失败：${msg}`, "error");
+        showToast(`升级失败：${msg}`, "error", 4000, "update-check");
       } finally {
         setBusyAction(null);
       }
@@ -300,34 +355,48 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
       setUpdateStatus((prev) =>
         prev ? { ...prev, hasUpdate: false, phase: "idle" } : null,
       );
-      showToast(`已跳过无界 v${ver} 更新`, "info");
+      showToast(`已跳过无界 v${ver} 更新`, "info", 3000, "update-check");
     },
     [showToast],
   );
 
   const handlePause = useCallback(() => {
     setPaused(true);
+    setShowRemoteForm(false);
     setVisitedIds([]);
     setActiveJobsByWorkshop({});
     setActiveRoute("toolbox");
-    showToast("无界扩展已暂停", "info");
+    showToast("无界扩展已暂停", "info", 3000, "mount-state");
   }, [showToast]);
 
   const handleResume = useCallback(() => {
     setPaused(false);
-    showToast("无界扩展已启动", "success");
+    setShowRemoteForm(false);
+    showToast("无界扩展已恢复", "success", 3000, "mount-state");
   }, [showToast]);
 
   const handleConfirmUninstall = useCallback(() => {
     setUninstallDialogOpen(false);
+    setShowRemoteForm(false);
     hostClient.uninstall();
     setPaused(false);
     setVisitedIds([]);
     setActiveJobsByWorkshop({});
     setUpdateStatus(null);
     setActiveRoute("toolbox");
-    showToast("已卸载无界扩展，全部工坊节点已从侧边栏与百宝箱移除", "success");
+    showToast("已卸载无界扩展", "success", 3000, "mount-state");
   }, [hostClient, showToast]);
+
+  const handleToggleWorkshopEnabled = useCallback(
+    (id: string) => {
+      const target = snapshot.manifest?.workshops.find((w) => w.id === id);
+      const wasEnabled = snapshot.enabledWorkshopIds.includes(id);
+      hostClient.toggleWorkshop(id);
+      const name = target?.shortLabel || target?.label || id;
+      showToast(wasEnabled ? `已停用「${name}」` : `已启用「${name}」`, "info", 3000, "toggle-ws");
+    },
+    [hostClient, showToast, snapshot.enabledWorkshopIds, snapshot.manifest],
+  );
 
   const openWorkshop = useCallback(
     (id: string, opts?: { subTab?: string; highlightEngineId?: string }) => {
@@ -427,11 +496,18 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
     >
       <DemoSidebar
         collapsed={sidebarCollapsed}
+        isNarrow={isNarrow}
+        drawerOpen={mobileDrawerOpen}
         activeRoute={activeRoute}
         pinnedWorkshops={pinnedWorkshops}
         transientWorkshop={transientWorkshop}
         activeJobsByWorkshop={activeJobsByWorkshop}
-        onSelectRoute={(id) => (id === "toolbox" ? setActiveRoute("toolbox") : openWorkshop(id))}
+        onSelectRoute={(id) => {
+          if (id === "toolbox") setActiveRoute("toolbox");
+          else openWorkshop(id);
+          if (isNarrow) setMobileDrawerOpen(false);
+        }}
+        onCloseDrawer={() => setMobileDrawerOpen(false)}
         onUnpin={(id) => {
           setPinnedIds((prev) => prev.filter((x) => x !== id));
           if (activeRoute === id) setActiveRoute("toolbox");
@@ -450,17 +526,26 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <header
-          className="flex h-10 shrink-0 items-center justify-between border-b px-3"
+          className="flex h-12 shrink-0 items-center justify-between border-b px-3"
           style={{ backgroundColor: "var(--demo-surface)", borderColor: "var(--demo-border)" }}
         >
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setSidebarCollapsed((v) => !v)}
+              onClick={() =>
+                isNarrow ? setMobileDrawerOpen((v) => !v) : setSidebarCollapsed((v) => !v)
+              }
               className="demo-hover-btn rounded-lg p-1.5"
-              title="折叠/展开侧边栏"
+              title="折叠/展开侧栏"
+              aria-label={
+                (isNarrow ? !mobileDrawerOpen : sidebarCollapsed) ? "展开侧栏" : "折叠侧栏"
+              }
             >
-              {sidebarCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
+              {(isNarrow ? !mobileDrawerOpen : sidebarCollapsed) ? (
+                <PanelLeftOpen size={15} />
+              ) : (
+                <PanelLeftClose size={15} />
+              )}
             </button>
             <span className="text-[12px] font-semibold">
               {activeRoute === "toolbox" ? "百宝箱" : (workshopMap.get(activeRoute)?.label ?? "百宝箱")}
@@ -471,7 +556,7 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
                 className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold"
                 style={{
                   backgroundColor: "var(--demo-info-bg)",
-                  color: "var(--demo-accent)",
+                  color: "var(--demo-accent-text)",
                 }}
               >
                 <Activity size={11} />
@@ -480,22 +565,30 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
             ) : null}
           </div>
 
-          <div className="flex items-center gap-2.5">
-            <div className="flex items-center gap-1.5">
-              {ACCENT_PRESETS.map((hex) => (
-                <button
-                  key={hex}
-                  type="button"
-                  aria-label={`切换主题色 ${hex}`}
-                  onClick={() => setTheme((t) => ({ ...t, accentColor: hex }))}
-                  className="h-3.5 w-3.5 rounded-full transition-transform hover:scale-110"
-                  style={{
-                    backgroundColor: hex,
-                    outline: theme.accentColor === hex ? "2px solid var(--demo-text)" : "none",
-                    outlineOffset: 1.5,
-                  }}
-                />
-              ))}
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-0.5 px-1">
+              {ACCENT_PRESETS.map((hex) => {
+                const selected = theme.accentColor.toLowerCase() === hex.toLowerCase();
+                return (
+                  <button
+                    key={hex}
+                    type="button"
+                    aria-label={`切换主题色 ${hex}`}
+                    onClick={() => setTheme((t) => ({ ...t, accentColor: hex }))}
+                    className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full bg-transparent transition-transform hover:scale-110"
+                  >
+                    <span
+                      className="h-3.5 w-3.5 rounded-full"
+                      style={{
+                        backgroundColor: hex,
+                        boxShadow: selected
+                          ? `0 0 0 2px var(--demo-surface), 0 0 0 3.5px ${hex}`
+                          : "inset 0 0 0 1px rgba(15, 23, 42, 0.14)",
+                      }}
+                    />
+                  </button>
+                );
+              })}
             </div>
             <button
               type="button"
@@ -509,6 +602,7 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
               }
               className="demo-hover-btn rounded-lg p-1.5"
               title="切换明暗主题"
+              aria-label="切换明暗主题"
             >
               {theme.resolvedDark ? <Sun size={15} /> : <Moon size={15} />}
             </button>
@@ -525,21 +619,17 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
               paused={paused}
               busyAction={busyAction}
               update={updateStatus}
-              showRemoteForm={showRemoteForm}
               endpointDraft={endpointDraft}
-              tokenDraft={tokenDraft}
               pinnedIds={pinnedIds}
-              onToggleRemoteForm={setShowRemoteForm}
-              onEndpointDraftChange={setEndpointDraft}
-              onTokenDraftChange={setTokenDraft}
+              onOpenRemoteDialog={() => {
+                setRemoteError(null);
+                setShowRemoteForm(true);
+              }}
               onPrimaryConnect={() => void connectToEndpoint(endpointDraft, tokenDraft)}
               onConnectPreset={(ep) => {
                 setEndpointDraft(ep);
                 void connectToEndpoint(ep, tokenDraft);
               }}
-              onConnectCustom={() =>
-                void connectToEndpoint(endpointDraft, tokenDraft, "已连接无界融合服务")
-              }
               onCheckUpdate={() => void handleCheckUpdate()}
               onOpenUpgradeDialog={() => setUpgradeDialogOpen(true)}
               onPause={handlePause}
@@ -552,7 +642,7 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
                 )
               }
               onRequestUninstall={() => setUninstallDialogOpen(true)}
-              onToggleWorkshopEnabled={(id) => hostClient.toggleWorkshop(id)}
+              onToggleWorkshopEnabled={handleToggleWorkshopEnabled}
               onTogglePin={(id) =>
                 setPinnedIds((prev) =>
                   prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
@@ -644,6 +734,29 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
         </div>
       )}
 
+      <DemoRemoteEndpointDialog
+        open={showRemoteForm}
+        endpointDraft={endpointDraft}
+        tokenDraft={tokenDraft}
+        error={remoteError}
+        busy={snapshot.status === "connecting" || busyAction === "connect"}
+        onEndpointDraftChange={(v) => {
+          setEndpointDraft(v);
+          setRemoteError(null);
+        }}
+        onTokenDraftChange={(v) => {
+          setTokenDraft(v);
+          setRemoteError(null);
+        }}
+        onClose={() => {
+          setRemoteError(null);
+          setShowRemoteForm(false);
+        }}
+        onConnect={() =>
+          void connectToEndpoint(endpointDraft, tokenDraft, "已连接无界扩展服务")
+        }
+      />
+
       <DemoUpgradeDialog
         open={upgradeDialogOpen}
         mode={connectionMode}
@@ -671,7 +784,7 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
         open={uninstallDialogOpen}
         testId="demo-uninstall-dialog"
         title="卸载无界扩展"
-        description="将断开当前无界融合连接并从侧边栏与百宝箱移除全部工坊节点。用户本地数据目录与已下载引擎不会被删除，可随时重新挂载。"
+        description="将断开当前无界连接并从侧栏与百宝箱移除全部工坊节点。用户本地数据与已下载引擎不会被删除，可随时重新启用。"
         confirmLabel="确认卸载"
         cancelLabel="取消"
         danger

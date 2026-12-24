@@ -89,7 +89,7 @@ export const RipgrepSearchStudio: React.FC<{ readonly ripgrepReady: boolean }> =
         </div>
         {!ripgrepReady && (
           <MoteButton size="sm" variant="soft" icon={<Cpu size={12} />} onClick={() => nav.navigate(MainRouteIds.engines, { highlightEngineId: "ripgrep" })}>
-            拉取 ripgrep (rg) 极速引擎
+            下载全文搜索引擎
           </MoteButton>
         )}
       </div>
@@ -111,7 +111,7 @@ export const RipgrepSearchStudio: React.FC<{ readonly ripgrepReady: boolean }> =
             选择目录
           </MoteButton>
           <MoteInput value={rootDir} onChange={(e) => setRootDir(e.target.value)} placeholder="本地代码仓 / 文档目录绝对路径..." className="min-w-[200px] flex-1 text-xs" />
-          <MoteInput value={globFilter} onChange={(e) => setGlobFilter(e.target.value)} placeholder="过滤 (如 *.{ts,go}, !*.min.js)" className="w-48 text-xs font-mono" />
+          <MoteInput value={globFilter} onChange={(e) => setGlobFilter(e.target.value)} placeholder="*.{ts,go}, !*.min.js" className="w-48 text-xs font-mono" />
         </div>
         <div className="flex flex-wrap items-center gap-3 text-xs">
           <MoteInput

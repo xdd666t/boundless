@@ -229,7 +229,7 @@ export const ExportCenterModal: React.FC = () => {
     if (!extras || exportPlan.length === 0) return;
     const count = await extras.pinToFileTray(buildRelayBatch());
     if (count > 0) {
-      pushToast(`已将 ${count} 张图片存入 Mote 全局暂存箱`, 'success');
+      pushToast(`已将 ${count} 张图片存入全局暂存箱`, 'success');
       setOpen(false);
     }
   }, '存入暂存箱失败');
@@ -336,7 +336,7 @@ export const ExportCenterModal: React.FC = () => {
 
           {extras && exportPlan.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-sidebar/45 px-3 py-2">
-              <span className="text-2xs font-medium text-ink-muted">Mote 跨工坊无缝接力</span>
+              <span className="text-2xs font-medium text-ink-muted">跨工坊无缝接力</span>
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"

@@ -38,7 +38,8 @@
 }
 
 .upm-icon-btn:disabled {
-  opacity: 0.4;
+  background-color: var(--mote-disabled-bg);
+  color: var(--mote-disabled-fg);
   cursor: not-allowed;
 }
 
@@ -84,7 +85,10 @@
 }
 
 .upm-btn-primary:disabled {
-  opacity: 0.5;
+  background-color: var(--mote-disabled-bg);
+  color: var(--mote-disabled-fg);
+  border-color: var(--mote-border);
+  box-shadow: none;
   cursor: not-allowed;
 }
 
@@ -110,7 +114,9 @@
 }
 
 .upm-btn-secondary:disabled {
-  opacity: 0.5;
+  background-color: var(--mote-disabled-bg);
+  color: var(--mote-disabled-fg);
+  border-color: var(--mote-border);
   cursor: not-allowed;
 }
 
@@ -134,7 +140,9 @@
 }
 
 .upm-btn-danger:disabled {
-  opacity: 0.5;
+  background-color: var(--mote-disabled-bg);
+  color: var(--mote-disabled-fg);
+  border: 1px solid var(--mote-border);
   cursor: not-allowed;
 }
 

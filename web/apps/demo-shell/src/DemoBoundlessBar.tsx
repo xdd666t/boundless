@@ -11,7 +11,6 @@ import {
   RefreshCw,
   Square,
   Trash2,
-  X,
 } from "lucide-react";
 import type { BoundlessHostSnapshot } from "@boundless/fusion";
 import {
@@ -24,6 +23,7 @@ import {
   buildLiveUpgradeLabel,
   DEFAULT_LOCAL_ENDPOINT,
   DEFAULT_WEB_DEV_ENDPOINT,
+  formatConnectionError,
   inferConnectionMode,
   modeShortLabel,
   type DemoUpdateStatus,
@@ -50,15 +50,10 @@ export interface DemoBoundlessBarProps {
   readonly paused: boolean;
   readonly busyAction: string | null;
   readonly update: DemoUpdateStatus | null;
-  readonly showRemoteForm: boolean;
   readonly endpointDraft: string;
-  readonly tokenDraft: string;
-  readonly onToggleRemoteForm: (show: boolean) => void;
-  readonly onEndpointDraftChange: (value: string) => void;
-  readonly onTokenDraftChange: (value: string) => void;
+  readonly onOpenRemoteDialog: () => void;
   readonly onPrimaryConnect: () => void;
   readonly onConnectPreset: (endpoint: string) => void;
-  readonly onConnectCustom: () => void;
   readonly onToggleWorkshopEnabled: (workshopId: string) => void;
   readonly onCheckUpdate: () => void;
   readonly onOpenUpgradeDialog: () => void;
@@ -68,25 +63,24 @@ export interface DemoBoundlessBarProps {
   readonly onRequestUninstall: () => void;
 }
 
+const MenuIconSlot: React.FC<{ readonly children?: React.ReactNode }> = ({ children }) => (
+  <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center">{children}</span>
+);
+
 /**
- * 生产级「无界扩展」单行精简控制条（参考 Easy Kit / 桌面壳真实落地方案）：
- * - 未挂载态：主按钮一键挂载 + `⋯` 更多方式（本地守护进程 / 纯 Web 开发态 / 自定义远程地址）
- * - 已挂载态：版本徽章 + 启用功能计数 + 升级入口 + `⋯` 管理菜单（按需勾选节点/检查更新/切端点/暂停/重连）+ 卸载按钮
+ * 生产级「无界扩展」单行精简控制条：
+ * - 未挂载态：主按钮一键挂载 + `⋯` 更多方式（本地引擎 / 纯 Web 开发态 / 自定义远程地址）
+ * - 已挂载态：版本徽章 + 启用功能计数 + 升级/恢复入口 + `⋯` 管理菜单 + 卸载按钮
  */
 export const DemoBoundlessBar: React.FC<DemoBoundlessBarProps> = ({
   snapshot,
   paused,
   busyAction,
   update,
-  showRemoteForm,
   endpointDraft,
-  tokenDraft,
-  onToggleRemoteForm,
-  onEndpointDraftChange,
-  onTokenDraftChange,
+  onOpenRemoteDialog,
   onPrimaryConnect,
   onConnectPreset,
-  onConnectCustom,
   onToggleWorkshopEnabled,
   onCheckUpdate,
   onOpenUpgradeDialog,
@@ -121,7 +115,7 @@ export const DemoBoundlessBar: React.FC<DemoBoundlessBarProps> = ({
       : "var(--demo-warning-bg)";
   const badgeColor = !isMounted
     ? isConnecting
-      ? "var(--demo-accent)"
+      ? "var(--demo-accent-text)"
       : "var(--demo-muted)"
     : running
       ? "var(--demo-success-fg)"
@@ -133,16 +127,6 @@ export const DemoBoundlessBar: React.FC<DemoBoundlessBarProps> = ({
     : running
       ? `v${snapshot.manifest!.version || "0.1.0"}`
       : "已暂停";
-
-  const handleFormKeyDown = (event: React.KeyboardEvent) => {
-    if (event.key === "Enter" && endpointDraft.trim() && !isBusy) {
-      event.preventDefault();
-      onConnectCustom();
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      onToggleRemoteForm(false);
-    }
-  };
 
   return (
     <section
@@ -159,7 +143,7 @@ export const DemoBoundlessBar: React.FC<DemoBoundlessBarProps> = ({
             className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px]"
             style={{
               backgroundColor: "color-mix(in srgb, var(--demo-accent) 12%, transparent)",
-              color: "var(--demo-accent)",
+              color: "var(--demo-accent-text)",
             }}
           >
             <BoundlessInfinityIcon size={15} />
@@ -177,14 +161,14 @@ export const DemoBoundlessBar: React.FC<DemoBoundlessBarProps> = ({
           <span
             className="min-w-0 truncate text-[11px]"
             style={{
-              color: isUpgrading ? "var(--demo-accent)" : "var(--demo-tertiary)",
+              color: isUpgrading ? "var(--demo-accent-text)" : "var(--demo-tertiary)",
             }}
           >
             {liveProgressText
               ? liveProgressText
               : isMounted
                 ? `${snapshot.activeWorkshops.length}/${workshops.length} 个功能 · ${modeShortLabel(mode, nativeBackend)}`
-                : "视觉 · Office · 音视频 · 极客 · 引擎中心，按需挂载与卸载"}
+                : "视觉工坊 · 文档工坊 · 音视频转写 · 极客开发 · 引擎中心"}
           </span>
         </div>
 
@@ -217,7 +201,7 @@ export const DemoBoundlessBar: React.FC<DemoBoundlessBarProps> = ({
                 triggerTitle="更多挂载方式"
                 triggerTestId="demo-install-options-btn"
                 disabled={isBusy}
-                minWidth={196}
+                minWidth={232}
               >
                 {(close) => (
                   <>
@@ -229,8 +213,10 @@ export const DemoBoundlessBar: React.FC<DemoBoundlessBarProps> = ({
                       }}
                     >
                       <span className="inline-flex items-center gap-2">
-                        <HardDrive size={12} style={{ color: "var(--demo-muted)" }} />
-                        <span>连接本地 boundlessd (:18280)</span>
+                        <MenuIconSlot>
+                          <HardDrive size={12} style={{ color: "var(--demo-muted)" }} />
+                        </MenuIconSlot>
+                        <span>本地引擎 (:18280)</span>
                       </span>
                     </DemoPopoverMenuItem>
                     <DemoPopoverMenuItem
@@ -241,7 +227,9 @@ export const DemoBoundlessBar: React.FC<DemoBoundlessBarProps> = ({
                       }}
                     >
                       <span className="inline-flex items-center gap-2">
-                        <Globe size={12} style={{ color: "var(--demo-muted)" }} />
+                        <MenuIconSlot>
+                          <Globe size={12} style={{ color: "var(--demo-muted)" }} />
+                        </MenuIconSlot>
                         <span>纯 Web 开发态 (:5190)</span>
                       </span>
                     </DemoPopoverMenuItem>
@@ -250,11 +238,13 @@ export const DemoBoundlessBar: React.FC<DemoBoundlessBarProps> = ({
                       testId="demo-toggle-remote-form"
                       onClick={() => {
                         close();
-                        onToggleRemoteForm(!showRemoteForm);
+                        onOpenRemoteDialog();
                       }}
                     >
                       <span className="inline-flex items-center gap-2">
-                        <Globe size={12} style={{ color: "var(--demo-accent)" }} />
+                        <MenuIconSlot>
+                          <Globe size={12} style={{ color: "var(--demo-accent-text)" }} />
+                        </MenuIconSlot>
                         <span>自定义远程地址 / 令牌</span>
                       </span>
                     </DemoPopoverMenuItem>
@@ -288,14 +278,14 @@ export const DemoBoundlessBar: React.FC<DemoBoundlessBarProps> = ({
                   style={{ backgroundColor: "var(--demo-accent)" }}
                 >
                   <Play size={11} />
-                  <span>启动</span>
+                  <span>恢复</span>
                 </button>
               ) : null}
 
               <DemoPopoverMenu
                 trigger={
                   busyAction === "check-update" || isUpgrading ? (
-                    <Loader2 size={13} className="animate-spin" style={{ color: "var(--demo-accent)" }} />
+                    <Loader2 size={13} className="animate-spin" style={{ color: "var(--demo-accent-text)" }} />
                   ) : (
                     <MoreHorizontal size={14} />
                   )
@@ -304,33 +294,51 @@ export const DemoBoundlessBar: React.FC<DemoBoundlessBarProps> = ({
                 triggerTitle="管理启用的无界扩展功能、检查更新与服务"
                 triggerTestId="demo-manage-menu-btn"
                 disabled={isBusy}
-                minWidth={186}
+                minWidth={208}
               >
                 {(close) => (
                   <>
-                    {workshops.map((ws) => {
-                      const blockedInWeb = ws.requiresNativeBackend && !nativeBackend;
-                      const checked = enabledSet.has(ws.id) && !blockedInWeb;
-                      return (
-                        <DemoPopoverMenuItem
-                          key={ws.id}
-                          testId={`demo-toggle-ws-${ws.id}`}
-                          disabled={blockedInWeb}
-                          title={blockedInWeb ? "该工坊需要连接本地 boundlessd 引擎" : ws.label}
-                          onClick={() => onToggleWorkshopEnabled(ws.id)}
+                    {workshops.length > 0 ? (
+                      <>
+                        <div
+                          className="px-2.5 pb-1 pt-1.5 text-[10px] font-semibold"
+                          style={{ color: "var(--demo-tertiary)" }}
                         >
-                          <span className="truncate">{ws.shortLabel || ws.label}</span>
-                          {checked ? (
-                            <Check size={12} style={{ color: "var(--demo-accent)" }} />
-                          ) : blockedInWeb ? (
-                            <span className="text-[10px]" style={{ color: "var(--demo-tertiary)" }}>
-                              需本地引擎
-                            </span>
-                          ) : null}
-                        </DemoPopoverMenuItem>
-                      );
-                    })}
-                    {workshops.length > 0 ? <DemoPopoverMenuSeparator /> : null}
+                          启用功能
+                        </div>
+                        {workshops.map((ws) => {
+                          const blockedInWeb = ws.requiresNativeBackend && !nativeBackend;
+                          const checked = enabledSet.has(ws.id) && !blockedInWeb;
+                          return (
+                            <DemoPopoverMenuItem
+                              key={ws.id}
+                              testId={`demo-toggle-ws-${ws.id}`}
+                              disabled={blockedInWeb}
+                              title={blockedInWeb ? "该工坊需要连接本地引擎" : ws.label}
+                              onClick={() => onToggleWorkshopEnabled(ws.id)}
+                            >
+                              <span className="inline-flex min-w-0 items-center gap-2">
+                                <MenuIconSlot>
+                                  {checked ? (
+                                    <Check size={12} style={{ color: "var(--demo-accent-text)" }} />
+                                  ) : null}
+                                </MenuIconSlot>
+                                <span className="truncate">{ws.shortLabel || ws.label}</span>
+                              </span>
+                              {blockedInWeb ? (
+                                <span
+                                  className="shrink-0 text-[10px]"
+                                  style={{ color: "var(--demo-tertiary)" }}
+                                >
+                                  需本地引擎
+                                </span>
+                              ) : null}
+                            </DemoPopoverMenuItem>
+                          );
+                        })}
+                        <DemoPopoverMenuSeparator />
+                      </>
+                    ) : null}
                     <DemoPopoverMenuItem
                       testId="demo-check-update-item"
                       onClick={() => {
@@ -339,7 +347,9 @@ export const DemoBoundlessBar: React.FC<DemoBoundlessBarProps> = ({
                       }}
                     >
                       <span className="inline-flex items-center gap-2">
-                        <ArrowDownToLine size={12} style={{ color: "var(--demo-muted)" }} />
+                        <MenuIconSlot>
+                          <ArrowDownToLine size={12} style={{ color: "var(--demo-muted)" }} />
+                        </MenuIconSlot>
                         <span>检查更新</span>
                       </span>
                     </DemoPopoverMenuItem>
@@ -347,11 +357,13 @@ export const DemoBoundlessBar: React.FC<DemoBoundlessBarProps> = ({
                       testId="demo-switch-endpoint-item"
                       onClick={() => {
                         close();
-                        onToggleRemoteForm(!showRemoteForm);
+                        onOpenRemoteDialog();
                       }}
                     >
                       <span className="inline-flex items-center gap-2">
-                        <Globe size={12} style={{ color: "var(--demo-muted)" }} />
+                        <MenuIconSlot>
+                          <Globe size={12} style={{ color: "var(--demo-muted)" }} />
+                        </MenuIconSlot>
                         <span>切换端点 / 令牌</span>
                       </span>
                     </DemoPopoverMenuItem>
@@ -365,11 +377,28 @@ export const DemoBoundlessBar: React.FC<DemoBoundlessBarProps> = ({
                         }}
                       >
                         <span className="inline-flex items-center gap-2">
-                          <Square size={11} style={{ color: "var(--demo-muted)" }} />
+                          <MenuIconSlot>
+                            <Square size={11} style={{ color: "var(--demo-muted)" }} />
+                          </MenuIconSlot>
                           <span>暂停服务</span>
                         </span>
                       </DemoPopoverMenuItem>
-                    ) : null}
+                    ) : (
+                      <DemoPopoverMenuItem
+                        testId="demo-resume-item"
+                        onClick={() => {
+                          close();
+                          onResume();
+                        }}
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <MenuIconSlot>
+                            <Play size={11} style={{ color: "var(--demo-muted)" }} />
+                          </MenuIconSlot>
+                          <span>恢复服务</span>
+                        </span>
+                      </DemoPopoverMenuItem>
+                    )}
                     <DemoPopoverMenuItem
                       testId="demo-reconnect-item"
                       onClick={() => {
@@ -378,7 +407,9 @@ export const DemoBoundlessBar: React.FC<DemoBoundlessBarProps> = ({
                       }}
                     >
                       <span className="inline-flex items-center gap-2">
-                        <RefreshCw size={12} style={{ color: "var(--demo-muted)" }} />
+                        <MenuIconSlot>
+                          <RefreshCw size={12} style={{ color: "var(--demo-muted)" }} />
+                        </MenuIconSlot>
                         <span>重连刷新</span>
                       </span>
                     </DemoPopoverMenuItem>
@@ -405,61 +436,6 @@ export const DemoBoundlessBar: React.FC<DemoBoundlessBarProps> = ({
         </div>
       </div>
 
-      {showRemoteForm ? (
-        <div
-          data-testid="demo-remote-form"
-          className="mt-2 flex flex-wrap items-center gap-1.5 border-t pt-2"
-          style={{ borderColor: "var(--demo-divider)" }}
-          onKeyDown={handleFormKeyDown}
-        >
-          <input
-            type="text"
-            data-testid="demo-remote-url-input"
-            value={endpointDraft}
-            onChange={(e) => onEndpointDraftChange(e.target.value)}
-            placeholder="http://127.0.0.1:18280"
-            className="h-7 min-w-[200px] flex-1 rounded-[7px] border px-2 font-mono text-[11px] outline-none"
-            style={{
-              backgroundColor: "var(--demo-input-bg)",
-              borderColor: "var(--demo-border)",
-              color: "var(--demo-text)",
-            }}
-          />
-          <input
-            type="password"
-            data-testid="demo-remote-token-input"
-            value={tokenDraft}
-            onChange={(e) => onTokenDraftChange(e.target.value)}
-            placeholder="可选会话 Token"
-            className="h-7 w-[156px] rounded-[7px] border px-2 font-mono text-[11px] outline-none"
-            style={{
-              backgroundColor: "var(--demo-input-bg)",
-              borderColor: "var(--demo-border)",
-              color: "var(--demo-text)",
-            }}
-          />
-          <button
-            type="button"
-            data-testid="demo-remote-connect-btn"
-            disabled={!endpointDraft.trim() || isBusy}
-            onClick={onConnectCustom}
-            className="h-7 rounded-[7px] px-2.5 text-[11px] font-semibold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-            style={{ backgroundColor: "var(--demo-accent)" }}
-          >
-            连接
-          </button>
-          <button
-            type="button"
-            aria-label="关闭地址栏"
-            onClick={() => onToggleRemoteForm(false)}
-            className="demo-hover-btn inline-flex h-7 w-7 items-center justify-center rounded-[7px]"
-            style={{ color: "var(--demo-tertiary)" }}
-          >
-            <X size={12} />
-          </button>
-        </div>
-      ) : null}
-
       {snapshot.error && !isMounted ? (
         <div
           data-testid="demo-connection-error"
@@ -470,9 +446,7 @@ export const DemoBoundlessBar: React.FC<DemoBoundlessBarProps> = ({
           }}
         >
           <span className="min-w-0 flex-1 truncate">
-            {/failed to fetch/i.test(snapshot.error)
-              ? `无法连接 ${snapshot.endpoint || endpointDraft}（请先启动 boundlessd 或切换至纯 Web 开发态）`
-              : snapshot.error}
+            {formatConnectionError(snapshot.error, snapshot.endpoint || endpointDraft)}
           </span>
           <div className="flex shrink-0 items-center gap-2">
             <button

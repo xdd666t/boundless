@@ -29,9 +29,9 @@ export const visionFeatureManifest: FeatureManifest = {
   defaultPinned: false,
   route: {
     id: VISION_ROUTE_ID,
-    label: "视觉 AI 工坊",
-    shortLabel: "视觉 AI",
-    description: "9 大专业视觉工坊：WASM 压缩竞技、全能格式工厂、WebGL2 调色、Konva 标注套壳、GPU 超分与全网搜图",
+    label: "视觉工坊",
+    shortLabel: "视觉工坊",
+    description: "本地图片压缩、格式转换、调色标注、超分与搜图",
     phaseStatus: "live",
     engineCategory: "vision",
     keywords: ["image", "picture", "upscale", "exif", "search", "图片", "超分", "压缩", "调色", "搜图", "水印", "拼图"],

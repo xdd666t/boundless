@@ -238,7 +238,7 @@ export const ConcatGifTab: React.FC<{
 
   return (
     <SplitWorkbenchLayout
-      sidebarWidthClass="w-[290px]"
+      sidebarWidthClass="w-[252px] lg:w-[290px]"
       sidebar={
         <div className="flex h-full flex-col justify-between gap-4 p-3.5 text-xs">
           <div className="flex flex-col gap-3.5">
@@ -335,7 +335,7 @@ export const ConcatGifTab: React.FC<{
                   </label>
                 </div>
                 <p className="rounded-[9px] p-2.5 text-[11px] leading-5" style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-secondary)" }}>
-                  采用 FFmpeg 双通道动态调色板与 Bayer 抖动算法，显著减少色带与噪点。
+                  优化调色板与画质细节，生成更清晰紧凑的 GIF。
                 </p>
               </div>
             ) : (

@@ -1,5 +1,5 @@
 import React from 'react';
-import { ClipboardPaste, FolderOpen, Globe, ImagePlus, Sparkles } from 'lucide-react';
+import { ClipboardPaste, FolderOpen, ImagePlus, Sparkles } from 'lucide-react';
 import { cn } from '../utils/cn';
 
 export interface EmptyDropStateProps {
@@ -19,10 +19,10 @@ function isMacPlatform(): boolean {
 
 export const EmptyDropState: React.FC<EmptyDropStateProps> = ({
   title = '拖入图片、粘贴剪贴板或选择本地文件',
-  description = '支持主流及专业图片格式 · 本地 8 大工坊全程离线处理，原图绝不上传云端',
+  description = '支持常见及专业图片格式，全程本地离线处理',
   onImportFiles,
   onPasteClipboard,
-  onOpenOnlineSearch,
+  onOpenOnlineSearch: _onOpenOnlineSearch,
   onLoadDemoSample,
   className,
 }) => {
@@ -54,16 +54,6 @@ export const EmptyDropState: React.FC<EmptyDropStateProps> = ({
               粘贴剪贴板 (Ctrl+V)
             </button>
           )}
-          {onOpenOnlineSearch && (
-            <button
-              type="button"
-              onClick={onOpenOnlineSearch}
-              className="upm-btn-secondary border-accent/30 text-accent-ink hover:border-accent/60"
-            >
-              <Globe className="h-3.5 w-3.5 text-accent-ink" />
-              全网搜图找素材
-            </button>
-          )}
         </div>
         {onLoadDemoSample && (
           <button
@@ -78,7 +68,7 @@ export const EmptyDropState: React.FC<EmptyDropStateProps> = ({
         )}
         <div
           data-testid="empty-shortcut-hints"
-          className="mt-3.5 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[11px] text-ink-subtle/75"
+          className="mt-3.5 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[11px] text-ink-subtle"
         >
           <span>
             <kbd className={kbdCls}>{isMac ? '⌘V' : 'Ctrl+V'}</kbd> 粘贴

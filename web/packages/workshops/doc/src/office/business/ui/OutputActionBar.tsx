@@ -394,7 +394,7 @@ export const OutputActionBar: React.FC<OutputActionBarProps> = ({
           <button
             type="button"
             onClick={() => runtime.onRelayToExternalAge?.([...outputs])}
-            title="将产物接力送往 Mote 零信任 age 加密归档"
+            title="将产物接力送往本地 age 加密归档"
             className="om-btn-secondary px-2.5 py-1.5 text-xs"
           >
             <Shield className="h-3.5 w-3.5 text-accent-ink" />

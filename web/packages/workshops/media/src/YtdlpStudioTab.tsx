@@ -144,7 +144,7 @@ export const YtdlpStudioTab: React.FC<{
 
   return (
     <SplitWorkbenchLayout
-      sidebarWidthClass="w-[300px] xl:w-[320px]"
+      sidebarWidthClass="w-[252px] lg:w-[300px] xl:w-[320px]"
       sidebar={
         <div className="flex h-full flex-col justify-between gap-4 p-3.5 text-xs">
           <div className="flex flex-col gap-3">
@@ -170,7 +170,7 @@ export const YtdlpStudioTab: React.FC<{
 
             <label className="flex flex-col gap-1">
               <span className="font-medium" style={{ color: "var(--mote-text-secondary)" }}>
-                浏览器 Cookie（解锁 B站 1080P+ / 会员流）
+                浏览器 Cookie（解锁高码率）
               </span>
               <MoteSelect value={cookiesBrowser} onChange={(e) => setCookiesBrowser(e.target.value)} className="w-full">
                 <option value="">不使用 Cookie（匿名直连）</option>
@@ -448,7 +448,7 @@ export const YtdlpStudioTab: React.FC<{
             <Globe size={24} style={{ color: "var(--mote-text-tertiary)" }} />
             <div className="text-xs font-semibold">输入链接并点击「探测格式列表」</div>
             <p className="max-w-[380px] text-[11px] leading-5" style={{ color: "var(--mote-text-tertiary)" }}>
-              支持读取浏览器 Cookie 解锁 Bilibili 1080P+/大会员流与 YouTube 高码率流，精确挑选视频流 ID 自动混流与播放列表多选下载。
+              支持读取浏览器 Cookie 解锁高码率流，精确挑选视频流 ID 并自动合成音视频与播放列表多选下载。
             </p>
           </MoteCard>
         )}

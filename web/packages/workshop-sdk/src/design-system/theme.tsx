@@ -126,27 +126,49 @@ export const MoteThemeProvider: React.FC<{
     const root = document.documentElement;
     root.dataset.theme = resolvedDark ? "dark" : "light";
     root.classList.toggle("dark", resolvedDark);
-    const hoverHex = adjustHexBrightness(accentColor, resolvedDark ? 1.12 : 0.88);
+    const hoverLightHex = adjustHexBrightness(accentColor, 0.88);
+    const hoverDarkHex = adjustHexBrightness(accentColor, 1.12);
     const onAccentHex = computeOnAccentColor(accentColor);
     root.style.setProperty("--mote-accent", accentColor);
-    root.style.setProperty("--mote-accent-hover", hoverHex);
-    root.style.setProperty("--mote-accent-soft", hexWithAlpha(accentColor, resolvedDark ? 0.2 : 0.1));
-    root.style.setProperty("--mote-accent-soft-strong", hexWithAlpha(accentColor, resolvedDark ? 0.3 : 0.16));
-    root.style.setProperty("--mote-accent-ring", hexWithAlpha(accentColor, resolvedDark ? 0.44 : 0.28));
+    root.style.setProperty("--mote-accent-hover-light", hoverLightHex);
+    root.style.setProperty("--mote-accent-hover-dark", hoverDarkHex);
+    root.style.setProperty("--mote-accent-soft-light", hexWithAlpha(accentColor, 0.1));
+    root.style.setProperty("--mote-accent-soft-dark", hexWithAlpha(accentColor, 0.2));
+    root.style.setProperty("--mote-accent-soft-strong-light", hexWithAlpha(accentColor, 0.16));
+    root.style.setProperty("--mote-accent-soft-strong-dark", hexWithAlpha(accentColor, 0.3));
+    root.style.setProperty("--mote-accent-ring-light", hexWithAlpha(accentColor, 0.28));
+    root.style.setProperty("--mote-accent-ring-dark", hexWithAlpha(accentColor, 0.44));
     root.style.setProperty("--mote-on-accent", onAccentHex);
     root.style.setProperty("--mote-font-size-base", `${fontSize}px`);
-    // 同步 RGB 通道语义变量，使文档与 Office 深度工坊 100% 跟随 Mote 单骨架与 360° 色轮
+    // 同步亮/暗两套 RGB 通道衍生变量，由 tokens.css 按 [data-theme="dark"] / .dark 切换，杜绝内联浅色值覆盖深色规则
     root.style.setProperty("--color-accent", rgbTriplet(accentColor));
-    root.style.setProperty("--color-accent-hover", rgbTriplet(hoverHex));
+    root.style.setProperty("--color-accent-hover-light", rgbTriplet(hoverLightHex));
+    root.style.setProperty("--color-accent-hover-dark", rgbTriplet(hoverDarkHex));
     root.style.setProperty("--color-accent-contrast", rgbTriplet(onAccentHex));
     root.style.setProperty(
-      "--color-accent-soft",
-      mixRgbTriplet(accentColor, resolvedDark ? "#181e2b" : "#ffffff", resolvedDark ? 0.24 : 0.13),
+      "--color-accent-soft-light",
+      mixRgbTriplet(accentColor, "#ffffff", 0.13),
     );
     root.style.setProperty(
-      "--color-accent-ink",
-      resolvedDark ? mixRgbTriplet(accentColor, "#ffffff", 0.56) : mixRgbTriplet(accentColor, "#0f172a", 0.82),
+      "--color-accent-soft-dark",
+      mixRgbTriplet(accentColor, "#181e2b", 0.24),
     );
+    root.style.setProperty(
+      "--color-accent-ink-light",
+      mixRgbTriplet(accentColor, "#0f172a", 0.72),
+    );
+    root.style.setProperty(
+      "--color-accent-ink-dark",
+      mixRgbTriplet(accentColor, "#ffffff", 0.42),
+    );
+    // 清理可能遗留的直写内联变量，确保 CSS 选择器始终掌控深浅切换
+    root.style.removeProperty("--mote-accent-hover");
+    root.style.removeProperty("--mote-accent-soft");
+    root.style.removeProperty("--mote-accent-soft-strong");
+    root.style.removeProperty("--mote-accent-ring");
+    root.style.removeProperty("--color-accent-hover");
+    root.style.removeProperty("--color-accent-soft");
+    root.style.removeProperty("--color-accent-ink");
     // 严格通过根字号 rem 缩放界面，严禁 :root { zoom }
     const scaledRem = (16 * Math.max(85, Math.min(130, uiScale))) / 100;
     root.style.fontSize = `${scaledRem}px`;

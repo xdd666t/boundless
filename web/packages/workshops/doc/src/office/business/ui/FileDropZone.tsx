@@ -272,7 +272,7 @@ const FullDropCard: React.FC<{
         )}
       </div>
       <p className="mt-3 text-3xs text-ink-subtle">
-        拖错格式自动识别路由 · 空白处 Ctrl+V 贴图 · Ctrl+K 速切工坊
+        拖入文件自动匹配工具 · 空白处 Ctrl+V 贴图 · Ctrl+K 速切工坊
       </p>
     </div>
   </div>

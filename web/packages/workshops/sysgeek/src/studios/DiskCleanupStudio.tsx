@@ -145,7 +145,7 @@ export const DiskCleanupStudio: React.FC<{ readonly czkawkaReady: boolean }> = (
         </div>
         {!czkawkaReady && (
           <MoteButton size="sm" variant="soft" icon={<Cpu size={12} />} onClick={() => nav.navigate(MainRouteIds.engines, { highlightEngineId: "czkawka-cli" })}>
-            拉取 czkawka-cli（解锁相似图视觉去重）
+            下载相似图查重引擎
           </MoteButton>
         )}
       </div>
@@ -277,7 +277,7 @@ export const DiskCleanupStudio: React.FC<{ readonly czkawkaReady: boolean }> = (
         open={confirmTrash}
         danger
         title={`将选中的 ${selected.size} 项移入系统回收站？`}
-        description="Mote 严禁执行不可逆永久删除，所选文件将进入 Windows 回收站，随时可从回收站恢复。"
+        description="严禁执行不可逆永久删除，所选文件将进入 Windows 回收站，随时可从回收站恢复。"
         confirmLabel="确认移入回收站"
         onCancel={() => setConfirmTrash(false)}
         onConfirm={() => void executeMoveToTrash()}

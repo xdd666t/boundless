@@ -18,10 +18,10 @@ import { CodeMirrorEditor, type CodeLang } from "./CodeMirrorEditor";
 export type DataFmt = "json" | "yaml" | "toml" | "xml" | "csv";
 
 const SAMPLE_BY_FMT: Record<DataFmt, string> = {
-  json: `{\n  "app": "mote",\n  "port": 19090,\n  "features": ["vision", "pdf", "media", "sysgeek"]\n}`,
-  yaml: `app: mote\nport: 19090\nfeatures:\n  - vision\n  - pdf\n  - media\n  - sysgeek\n`,
-  toml: `app = "mote"\nport = 19090\nfeatures = ["vision", "pdf", "media", "sysgeek"]\n`,
-  xml: `<config>\n  <app>mote</app>\n  <port>19090</port>\n</config>\n`,
+  json: `{\n  "app": "boundless",\n  "port": 19090,\n  "features": ["vision", "pdf", "media", "sysgeek"]\n}`,
+  yaml: `app: boundless\nport: 19090\nfeatures:\n  - vision\n  - pdf\n  - media\n  - sysgeek\n`,
+  toml: `app = "boundless"\nport = 19090\nfeatures = ["vision", "pdf", "media", "sysgeek"]\n`,
+  xml: `<config>\n  <app>boundless</app>\n  <port>19090</port>\n</config>\n`,
   csv: `id,name,ready\n1,ffmpeg,true\n2,ripgrep,true\n`,
 };
 
@@ -192,6 +192,8 @@ export const FormatConvertStudio: React.FC = () => {
         <>
           <div className="flex flex-wrap items-center gap-2">
             <MoteSelect
+              compact
+              className="w-[144px] shrink-0"
               value={srcFmt}
               onChange={(e) => {
                 const next = e.target.value as DataFmt;
@@ -210,7 +212,12 @@ export const FormatConvertStudio: React.FC = () => {
             <MoteButton size="sm" variant="ghost" icon={<Repeat size={12} />} onClick={handleSwapFormats}>
               互换
             </MoteButton>
-            <MoteSelect value={dstFmt} onChange={(e) => setDstFmt(e.target.value as DataFmt)}>
+            <MoteSelect
+              compact
+              className="w-[132px] shrink-0"
+              value={dstFmt}
+              onChange={(e) => setDstFmt(e.target.value as DataFmt)}
+            >
               <option value="yaml">目标：YAML</option>
               <option value="toml">目标：TOML</option>
               <option value="json">目标：JSON</option>
@@ -244,7 +251,12 @@ export const FormatConvertStudio: React.FC = () => {
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-2">
-            <MoteSelect value={sqlDialect} onChange={(e) => setSqlDialect(e.target.value as typeof sqlDialect)}>
+            <MoteSelect
+              compact
+              className="w-[144px] shrink-0"
+              value={sqlDialect}
+              onChange={(e) => setSqlDialect(e.target.value as typeof sqlDialect)}
+            >
               <option value="postgresql">PostgreSQL</option>
               <option value="mysql">MySQL</option>
               <option value="sqlite">SQLite</option>

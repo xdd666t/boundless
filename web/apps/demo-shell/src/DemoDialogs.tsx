@@ -78,6 +78,146 @@ const DemoModalFrame: React.FC<ModalFrameProps> = ({
   );
 };
 
+export interface DemoRemoteEndpointDialogProps {
+  readonly open: boolean;
+  readonly endpointDraft: string;
+  readonly tokenDraft: string;
+  readonly error?: string | null;
+  readonly busy: boolean;
+  readonly onEndpointDraftChange: (value: string) => void;
+  readonly onTokenDraftChange: (value: string) => void;
+  readonly onClose: () => void;
+  readonly onConnect: () => void;
+}
+
+export const DemoRemoteEndpointDialog: React.FC<DemoRemoteEndpointDialogProps> = ({
+  open,
+  endpointDraft,
+  tokenDraft,
+  error,
+  busy,
+  onEndpointDraftChange,
+  onTokenDraftChange,
+  onClose,
+  onConnect,
+}) => {
+  if (!open) return null;
+  const canConnect = endpointDraft.trim().length > 0 && !busy;
+
+  return (
+    <DemoModalFrame
+      width={440}
+      testId="demo-remote-form"
+      ariaLabel="连接自定义地址与令牌"
+      onClose={onClose}
+      header={
+        <div>
+          <div className="text-[15px] font-bold">连接自定义地址</div>
+          <div className="mt-0.5 text-[11px]" style={{ color: "var(--demo-tertiary)" }}>
+            填写无界服务地址及可选访问令牌
+          </div>
+        </div>
+      }
+      footer={
+        <div className="flex items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="demo-hover-btn box-border inline-flex h-8 items-center justify-center rounded-[8px] border px-3.5 text-[12px] font-medium"
+            style={{
+              borderColor: "var(--demo-border)",
+              backgroundColor: "var(--demo-surface)",
+              color: "var(--demo-text)",
+            }}
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            data-testid="demo-remote-connect-btn"
+            disabled={!canConnect}
+            onClick={onConnect}
+            className="box-border inline-flex h-8 items-center justify-center rounded-[8px] border border-transparent px-3.5 text-[12px] font-semibold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+            style={{ backgroundColor: "var(--demo-accent)" }}
+          >
+            {busy ? "连接中..." : "连接"}
+          </button>
+        </div>
+      }
+    >
+      <div
+        className="flex flex-col gap-3"
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && canConnect) {
+            e.preventDefault();
+            onConnect();
+          }
+        }}
+      >
+        <div className="flex flex-col gap-1.5">
+          <label
+            htmlFor="demo-remote-url-field"
+            className="text-[12px] font-semibold"
+            style={{ color: "var(--demo-text)" }}
+          >
+            服务地址
+          </label>
+          <input
+            id="demo-remote-url-field"
+            type="text"
+            autoFocus
+            data-testid="demo-remote-url-input"
+            value={endpointDraft}
+            onChange={(e) => onEndpointDraftChange(e.target.value)}
+            placeholder="http://127.0.0.1:18280"
+            className="h-9 w-full rounded-[8px] border px-3 font-mono text-[12px] outline-none transition-shadow focus:border-[var(--demo-accent)] focus:shadow-[0_0_0_3px_color-mix(in_srgb,var(--demo-accent)_18%,transparent)]"
+            style={{
+              backgroundColor: "var(--demo-input-bg)",
+              borderColor: "var(--demo-border)",
+              color: "var(--demo-text)",
+            }}
+          />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <label
+            htmlFor="demo-remote-token-field"
+            className="text-[12px] font-semibold"
+            style={{ color: "var(--demo-text)" }}
+          >
+            访问令牌（可选）
+          </label>
+          <input
+            id="demo-remote-token-field"
+            type="password"
+            data-testid="demo-remote-token-input"
+            value={tokenDraft}
+            onChange={(e) => onTokenDraftChange(e.target.value)}
+            placeholder="若服务端启用鉴权，请填写访问令牌"
+            className="h-9 w-full rounded-[8px] border px-3 font-mono text-[12px] outline-none transition-shadow focus:border-[var(--demo-accent)] focus:shadow-[0_0_0_3px_color-mix(in_srgb,var(--demo-accent)_18%,transparent)]"
+            style={{
+              backgroundColor: "var(--demo-input-bg)",
+              borderColor: "var(--demo-border)",
+              color: "var(--demo-text)",
+            }}
+          />
+        </div>
+        {error ? (
+          <div
+            data-testid="demo-remote-error"
+            className="rounded-[8px] px-3 py-2 text-[11px] leading-snug"
+            style={{
+              backgroundColor: "var(--demo-danger-bg)",
+              color: "var(--demo-danger-fg)",
+            }}
+          >
+            {error}
+          </div>
+        ) : null}
+      </div>
+    </DemoModalFrame>
+  );
+};
+
 export interface DemoConfirmDialogProps {
   readonly open: boolean;
   readonly testId?: string;
@@ -117,7 +257,7 @@ export const DemoConfirmDialog: React.FC<DemoConfirmDialogProps> = ({
           <button
             type="button"
             onClick={onCancel}
-            className="demo-hover-btn rounded-[8px] border px-3.5 py-1.5 text-[12px] font-medium"
+            className="demo-hover-btn box-border inline-flex h-8 items-center justify-center rounded-[8px] border px-3.5 text-[12px] font-medium"
             style={{
               borderColor: "var(--demo-border)",
               backgroundColor: "var(--demo-surface)",
@@ -130,7 +270,7 @@ export const DemoConfirmDialog: React.FC<DemoConfirmDialogProps> = ({
             type="button"
             data-testid={testId ? `${testId}-confirm` : undefined}
             onClick={onConfirm}
-            className="rounded-[8px] px-3.5 py-1.5 text-[12px] font-semibold text-white transition-opacity hover:opacity-90"
+            className="box-border inline-flex h-8 items-center justify-center rounded-[8px] border border-transparent px-3.5 text-[12px] font-semibold text-white transition-opacity hover:opacity-90"
             style={{
               backgroundColor: danger ? "var(--demo-danger-fg)" : "var(--demo-accent)",
             }}
@@ -187,7 +327,7 @@ export const DemoUpgradeDialog: React.FC<DemoUpgradeDialogProps> = ({
             className="inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[8px]"
             style={{
               backgroundColor: "color-mix(in srgb, var(--demo-accent) 13%, transparent)",
-              color: "var(--demo-accent)",
+              color: "var(--demo-accent-text)",
             }}
           >
             <ArrowDownToLine size={16} />
@@ -210,7 +350,7 @@ export const DemoUpgradeDialog: React.FC<DemoUpgradeDialogProps> = ({
                 type="button"
                 data-testid="demo-skip-update-btn"
                 onClick={() => onSkipVersion(toVer)}
-                className="demo-hover-btn rounded px-2 py-1 text-[12px] font-medium"
+                className="demo-hover-btn box-border inline-flex h-8 items-center justify-center rounded-[8px] px-2 text-[12px] font-medium"
                 style={{ color: "var(--demo-tertiary)" }}
               >
                 跳过 v{toVer}
@@ -221,7 +361,7 @@ export const DemoUpgradeDialog: React.FC<DemoUpgradeDialogProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="demo-hover-btn rounded-[8px] border px-3.5 py-1.5 text-[12px] font-medium"
+              className="demo-hover-btn box-border inline-flex h-8 items-center justify-center rounded-[8px] border px-3.5 text-[12px] font-medium"
               style={{
                 borderColor: "var(--demo-border)",
                 backgroundColor: "var(--demo-surface)",
@@ -234,7 +374,7 @@ export const DemoUpgradeDialog: React.FC<DemoUpgradeDialogProps> = ({
               type="button"
               data-testid="demo-confirm-upgrade-btn"
               onClick={onConfirmUpgrade}
-              className="inline-flex items-center gap-1.5 rounded-[8px] px-3.5 py-1.5 text-[12px] font-semibold text-white transition-opacity hover:opacity-90"
+              className="box-border inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] border border-transparent px-3.5 text-[12px] font-semibold text-white transition-opacity hover:opacity-90"
               style={{ backgroundColor: "var(--demo-accent)" }}
             >
               <ArrowDownToLine size={13} />
@@ -267,7 +407,7 @@ export const DemoUpgradeDialog: React.FC<DemoUpgradeDialogProps> = ({
               className="rounded-full px-2 py-0.5 text-[11px] font-semibold"
               style={{
                 backgroundColor: "color-mix(in srgb, var(--demo-accent) 14%, transparent)",
-                color: "var(--demo-accent)",
+                color: "var(--demo-accent-text)",
               }}
             >
               v{toVer || "最新"}
@@ -286,7 +426,7 @@ export const DemoUpgradeDialog: React.FC<DemoUpgradeDialogProps> = ({
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center gap-0.5 font-semibold hover:underline"
-                style={{ color: "var(--demo-accent)" }}
+                style={{ color: "var(--demo-accent-text)" }}
               >
                 <span>发行页</span>
                 <ExternalLink size={11} />
@@ -306,7 +446,7 @@ export const DemoUpgradeDialog: React.FC<DemoUpgradeDialogProps> = ({
           <ShieldCheck
             size={15}
             className="mt-0.5 shrink-0"
-            style={{ color: "var(--demo-accent)" }}
+            style={{ color: "var(--demo-accent-text)" }}
           />
           <span>
             {isLocalRebuild

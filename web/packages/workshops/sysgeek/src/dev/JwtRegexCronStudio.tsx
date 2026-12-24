@@ -48,7 +48,7 @@ export const JwtRegexCronStudio: React.FC<{
 
   // JWT
   const [jwtToken, setJwtToken] = useState(initialSub === "jwt" && initialText ? initialText : "");
-  const [jwtSecret, setJwtSecret] = useState("mote-local-dev-secret-key-256");
+  const [jwtSecret, setJwtSecret] = useState("example-local-dev-secret");
   const [jwtAlg, setJwtAlg] = useTraceState<"HS256" | "HS384" | "HS512">(
     SysGeekTraceKeys.sysgeekDevJwtAlg,
     normalizeJwtAlg,
@@ -61,7 +61,7 @@ export const JwtRegexCronStudio: React.FC<{
   // Regex
   const [regexPat, setRegexPat] = useState("[\\w.-]+@[\\w.-]+\\.[a-zA-Z]{2,}");
   const [regexFlags, setRegexFlags] = useTraceString(SysGeekTraceKeys.sysgeekDevRegexFlags);
-  const [regexText, setRegexText] = useState("联系邮箱：alice@example.com 或 dev.ops@mote.local，手机 13800138000");
+  const [regexText, setRegexText] = useState("联系邮箱：alice@example.com 或 dev.ops@demo.local，手机 13800138000");
 
   // Cron & Timestamp
   const [cronExpr, setCronExpr] = useTraceString(SysGeekTraceKeys.sysgeekDevCronExpr);
@@ -245,8 +245,8 @@ export const JwtRegexCronStudio: React.FC<{
         value={sub}
         onChange={setSub}
         items={[
-          { id: "jwt", label: "JWT 签发与验签 (jose)", icon: <KeyRound size={12} /> },
-          { id: "regex", label: "正则实验室 & ReDoS 检测", icon: <RegexIcon size={12} /> },
+          { id: "jwt", label: "JWT 签发与验签", icon: <KeyRound size={12} /> },
+          { id: "regex", label: "正则测试 & 性能检测", icon: <RegexIcon size={12} /> },
           { id: "cron", label: "Cron 未来 10 次触发 & 时间戳", icon: <Clock size={12} /> },
         ]}
       />
@@ -270,21 +270,37 @@ export const JwtRegexCronStudio: React.FC<{
                 color: "var(--mote-text-primary)",
               }}
             />
-            <div className="flex flex-wrap items-center gap-2">
-              <MoteSelect value={jwtAlg} onChange={(e) => setJwtAlg(e.target.value as typeof jwtAlg)}>
-                <option value="HS256">HS256</option>
-                <option value="HS384">HS384</option>
-                <option value="HS512">HS512</option>
-              </MoteSelect>
-              <MoteInput
-                value={jwtSecret}
-                onChange={(e) => {
-                  setJwtSecret(e.target.value);
-                  setJwtVerifyStatus(null);
-                }}
-                placeholder="HMAC 密钥..."
-                className="flex-1 font-mono text-xs"
-              />
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] font-medium" style={{ color: "var(--mote-text-secondary)" }}>
+                  签名算法
+                </span>
+                <MoteSelect
+                  compact
+                  aria-label="签名算法"
+                  className="w-[100px] shrink-0"
+                  value={jwtAlg}
+                  onChange={(e) => setJwtAlg(e.target.value as typeof jwtAlg)}
+                >
+                  <option value="HS256">HS256</option>
+                  <option value="HS384">HS384</option>
+                  <option value="HS512">HS512</option>
+                </MoteSelect>
+              </label>
+              <label className="flex min-w-[140px] flex-1 flex-col gap-1">
+                <span className="text-[11px] font-medium" style={{ color: "var(--mote-text-secondary)" }}>
+                  签名密钥
+                </span>
+                <MoteInput
+                  value={jwtSecret}
+                  onChange={(e) => {
+                    setJwtSecret(e.target.value);
+                    setJwtVerifyStatus(null);
+                  }}
+                  placeholder="请输入 HMAC 密钥"
+                  className="h-8 font-mono text-xs"
+                />
+              </label>
               <MoteButton size="sm" variant="secondary" disabled={!jwtToken.trim()} onClick={() => void handleVerifyJwt()}>
                 验签
               </MoteButton>

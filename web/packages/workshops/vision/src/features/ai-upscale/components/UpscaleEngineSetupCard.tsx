@@ -90,16 +90,16 @@ export const UpscaleEngineSetupCard: React.FC<UpscaleEngineSetupCardProps> = ({
   return (
     <div
       data-testid="upscale-engine-setup-card"
-      className="mx-auto w-full max-w-[520px] rounded-2xl border border-line bg-surface/90 p-5 shadow-soft"
+      className="mx-auto w-full max-w-[560px] rounded-2xl border border-line bg-surface/90 p-5 shadow-soft"
     >
       <div className="flex items-start gap-3.5">
         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent-ink">
           <Sparkles className="h-5 w-5" />
         </div>
         <div className="min-w-0 flex-1">
-          <h3 className="text-sm font-bold text-ink">启用 Upscayl Vulkan GPU 超分引擎</h3>
+          <h3 className="text-sm font-bold text-ink">启用本地 GPU 超分引擎</h3>
           <p className="mt-1 text-xs leading-relaxed text-ink-muted">
-            采用开源 <span className="font-mono text-ink">upscayl-ncnn</span> 本地 Vulkan 推理内核，完全离线调用独立显卡/核显实现 2×/3×/4× 及双重超分，画质无损回流至卷帘与 16× 放大镜对比。
+            采用本地 GPU 加速推理内核，完全离线调用独立显卡或核显实现 2×/3×/4× 及双重超分，画质无损回流对比。
           </p>
         </div>
       </div>
@@ -122,28 +122,28 @@ export const UpscaleEngineSetupCard: React.FC<UpscaleEngineSetupCardProps> = ({
         </div>
       )}
 
-      <div className="mt-4 flex flex-wrap items-center gap-2">
+      <div className="mt-4 flex flex-wrap items-center gap-2 sm:flex-nowrap">
         <button
           type="button"
           disabled={installing}
           onClick={onInstallEngine}
           data-testid="upscale-install-btn"
-          className="upm-btn-primary py-2 text-xs"
+          className="upm-btn-primary shrink-0 whitespace-nowrap py-2 text-xs"
         >
           {installing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
-          {installing ? '正在下载并校验引擎...' : '一键下载 Upscayl GPU 引擎 (~55 MB)'}
+          {installing ? '正在下载并校验...' : '下载超分引擎 (~55 MB)'}
         </button>
         <button
           type="button"
           disabled={installing}
           onClick={onBindLocalBinary}
-          className="upm-btn-secondary py-2 text-xs"
+          className="upm-btn-secondary shrink-0 whitespace-nowrap py-2 text-xs"
         >
           <FolderSearch className="h-3.5 w-3.5" />
-          绑定已有 upscayl-bin
+          绑定本地程序
         </button>
-        <button type="button" onClick={onOpenEngineHub} className="upm-btn-secondary py-2 text-xs">
-          前往引擎中心
+        <button type="button" onClick={onOpenEngineHub} className="upm-btn-secondary shrink-0 whitespace-nowrap py-2 text-xs">
+          引擎中心
         </button>
       </div>
     </div>

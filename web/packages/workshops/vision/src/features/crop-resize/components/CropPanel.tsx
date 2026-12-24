@@ -213,7 +213,7 @@ export const CropPanel: React.FC<CropPanelProps> = (p) => {
                 )}
               >
                 <span className="truncate text-2xs font-semibold">{item.label}</span>
-                <span className="truncate font-mono text-3xs opacity-75">
+                <span className="truncate font-mono text-3xs">
                   {item.dpiLabel ?? item.sizeLabel}
                 </span>
               </button>

@@ -22,7 +22,7 @@ const GRID_LABELS = ['左上', '中上', '右上', '左中', '居中', '右中',
 
 export const MarkupWatermarkPanel: React.FC<MarkupWatermarkPanelProps> = (p) => {
   const fileRef = useRef<HTMLInputElement | null>(null);
-  const [badgeText, setBadgeText] = useState('© 图片处理大师');
+  const [badgeText, setBadgeText] = useState('© 无界工坊');
   const [badgeColor, setBadgeColor] = useState('#ffffff');
 
   const isTextSelected = p.selectedWatermark?.kind === 'text';
@@ -79,7 +79,7 @@ export const MarkupWatermarkPanel: React.FC<MarkupWatermarkPanelProps> = (p) => 
                 onClick={() => p.onUpdateTiled({ text: preset.text, enabled: true })}
                 title={preset.text}
                 className={cn(
-                  'rounded-full border px-2 py-0.5 text-3xs font-medium transition disabled:opacity-45',
+                  'rounded-full border px-2 py-0.5 text-3xs font-medium transition disabled:cursor-not-allowed disabled:border-line disabled:bg-[var(--mote-disabled-bg)] disabled:text-[var(--mote-disabled-fg)]',
                   active
                     ? 'border-accent bg-accent-soft font-semibold text-accent-ink'
                     : 'border-line bg-canvas text-ink-muted hover:border-accent/60 hover:text-ink'
@@ -170,7 +170,7 @@ export const MarkupWatermarkPanel: React.FC<MarkupWatermarkPanelProps> = (p) => 
                 type="button"
                 disabled={!p.selectedWatermark}
                 onClick={() => p.onSnapNineGrid(Math.floor(idx / 3) as 0 | 1 | 2, (idx % 3) as 0 | 1 | 2)}
-                className="rounded-md border border-line bg-canvas py-1 text-3xs font-medium text-ink-muted transition hover:border-accent hover:text-accent-ink disabled:opacity-40"
+                className="rounded-md border border-line bg-canvas py-1 text-3xs font-medium text-ink-muted transition hover:border-accent hover:text-accent-ink disabled:cursor-not-allowed disabled:border-line disabled:bg-[var(--mote-disabled-bg)] disabled:text-[var(--mote-disabled-fg)]"
               >
                 {label}
               </button>

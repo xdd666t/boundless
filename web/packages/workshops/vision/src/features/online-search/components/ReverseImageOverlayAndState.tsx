@@ -152,7 +152,7 @@ export const ReverseImageEmptyOrErrorState: React.FC<{
       {status === 'error'
         ? errorMsg || '以图搜图暂不可用，请重试或改用关键词搜索'
         : webPreviewLimited
-          ? '纯静态浏览器预览不支持跨域以图搜图，请在 Mote 桌面端内使用完整以图搜图'
+          ? '纯静态浏览器预览不支持跨域以图搜图，请在桌面宿主内使用完整以图搜图'
           : hasActiveFilter
             ? '当前筛选条件下暂无匹配的以图搜图结果'
             : 'Bing 视觉搜索未匹配到原图或相似图片，可尝试点击上方猜词或换一张更清晰的图片'}

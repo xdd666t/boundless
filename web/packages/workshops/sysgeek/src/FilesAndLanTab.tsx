@@ -349,12 +349,16 @@ export const FilesAndLanTab: React.FC<{
                   onBlur={() => commitLanPort()}
                 />
               </label>
-              <div className="flex items-end">
+              <div className="flex flex-col gap-1 text-xs">
+                <span style={{ color: "var(--mote-text-secondary)" }}>上传权限</span>
                 <div
-                  className="flex h-9 w-full items-center justify-between rounded-[10px] px-3 text-xs"
-                  style={{ backgroundColor: "var(--mote-surface-subtle)" }}
+                  className="box-border flex h-9 w-full items-center justify-between rounded-[10px] px-3 text-xs"
+                  style={{
+                    backgroundColor: "var(--mote-surface-subtle)",
+                    border: "1px solid var(--mote-border)",
+                  }}
                 >
-                  <span style={{ color: "var(--mote-text-secondary)" }}>允许扫码上传到此目录</span>
+                  <span style={{ color: "var(--mote-text-primary)" }}>允许扫码上传到此目录</span>
                   <MoteSwitch checked={lanAllowUp} onChange={setLanAllowUp} ariaLabel="允许反向上传" />
                 </div>
               </div>
@@ -437,7 +441,10 @@ export const FilesAndLanTab: React.FC<{
           </div>
           <div
             className="flex flex-col items-center justify-center rounded-[14px] p-4"
-            style={{ backgroundColor: "var(--mote-surface-subtle)" }}
+            style={{
+              backgroundColor: "var(--mote-surface-subtle)",
+              border: lanQR ? "1px solid var(--mote-border)" : "1px dashed var(--mote-border-strong)",
+            }}
           >
             {lanQR ? (
               <img src={lanQR} alt="局域网扫码快传二维码" className="h-[172px] w-[172px] rounded-[12px] bg-white p-2 shadow-sm" />

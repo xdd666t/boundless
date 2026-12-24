@@ -56,7 +56,7 @@ const FormatTierPicker: React.FC<{
           )}
         >
           <span className="text-xs font-semibold">{fmt.label}</span>
-          <span className="truncate text-3xs opacity-80">{fmt.desc}</span>
+          <span className="truncate text-3xs">{fmt.desc}</span>
         </button>
       ))}
     </div>
@@ -79,10 +79,11 @@ const FormatTierPicker: React.FC<{
             onClick={() => onSelect(fmt.id)}
             className={cn(
               'flex flex-col items-center justify-center rounded-lg border px-1.5 py-1.5 text-center transition',
-              targetFormat === fmt.id
-                ? 'border-accent bg-accent-soft text-accent-ink'
-                : 'border-line bg-surface/80 text-ink-muted hover:border-accent/45 hover:text-ink',
-              svgoDisabled && 'cursor-not-allowed opacity-40 hover:border-line hover:text-ink-muted'
+              svgoDisabled
+                ? 'cursor-not-allowed border-line bg-[var(--mote-disabled-bg)] text-[var(--mote-disabled-fg)]'
+                : targetFormat === fmt.id
+                  ? 'border-accent bg-accent-soft text-accent-ink'
+                  : 'border-line bg-surface/80 text-ink-muted hover:border-accent/45 hover:text-ink'
             )}
           >
             <span className="text-2xs font-semibold">{fmt.label}</span>

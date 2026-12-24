@@ -28,6 +28,7 @@ export interface EnginesStoreState {
   readonly snapshot: EngineHubSnapshot | null;
   readonly loading: boolean;
   readonly loadError: string | null;
+  readonly nativeUnavailable: boolean;
   readonly activeCategory: EngineCategory;
   readonly searchKeyword: string;
   readonly rescanning: boolean;
@@ -99,6 +100,7 @@ export function createEnginesStore(env: AppEnvironment): EnginesStoreApi {
       snapshot: null,
       loading: true,
       loadError: null,
+      nativeUnavailable: false,
       activeCategory: initialFilters.activeCategory,
       searchKeyword: initialFilters.searchKeyword,
       rescanning: false,
@@ -111,17 +113,30 @@ export function createEnginesStore(env: AppEnvironment): EnginesStoreApi {
       busyModelIds: new Set<string>(),
 
       loadSnapshot: async () => {
+        const nativeAvailable =
+          typeof env.backend.isNativeBackendAvailable === "function"
+            ? env.backend.isNativeBackendAvailable()
+            : true;
+        if (!nativeAvailable) {
+          if (!disposed) {
+            set({ loading: false, loadError: null, nativeUnavailable: true });
+          }
+          return;
+        }
         if (!get().snapshot) {
-          set({ loading: true });
+          set({ loading: true, nativeUnavailable: false });
         }
         try {
           const snap = (await env.backend.call("engines.snapshot", {})) as unknown as EngineHubSnapshot;
           if (!disposed && snap) {
-            set({ snapshot: snap, loading: false, loadError: null });
+            set({ snapshot: snap, loading: false, loadError: null, nativeUnavailable: false });
           }
         } catch (err) {
           if (!disposed) {
-            const msg = err instanceof Error ? err.message : "加载引擎中心失败";
+            const raw = err instanceof Error ? err.message : "加载引擎中心失败";
+            const msg = /engines\.snapshot|boundlessd|NATIVE_BACKEND_UNAVAILABLE/i.test(raw)
+              ? "无法连接本地引擎，请确认本地引擎已启动后重试"
+              : raw;
             set({ loading: false, loadError: msg });
             showMoteToast(msg, { tone: "error" });
           }

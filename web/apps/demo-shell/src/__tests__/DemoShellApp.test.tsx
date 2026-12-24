@@ -117,6 +117,7 @@ describe("DemoShellApp 完整交互参考 UI", () => {
     fireEvent.click(screen.getByTestId("demo-pause-item"));
     expect(screen.getByTestId("demo-boundless-status-badge").textContent).toBe("已暂停");
     expect(screen.getByTestId("demo-toolbox-paused")).toBeTruthy();
+    expect(screen.getByTestId("demo-resume-btn").textContent).toContain("恢复");
 
     fireEvent.click(screen.getByTestId("demo-resume-btn"));
     expect(screen.getByTestId("demo-boundless-status-badge").textContent).toBe("v0.1.0");
@@ -165,5 +166,103 @@ describe("DemoShellApp 完整交互参考 UI", () => {
       expect(screen.queryByTestId("demo-upgrade-dialog")).toBeNull();
     });
     expect(screen.queryByTestId("demo-upgrade-btn")).toBeNull();
+  });
+
+  it("自定义远程地址弹窗在暂停与卸载后自动收起，窄窗 <880px 收起常驻侧栏", async () => {
+    const origWidth = window.innerWidth;
+    try {
+      Object.defineProperty(window, "innerWidth", { value: 800, configurable: true, writable: true });
+      const client = createMountedClient();
+      render(<DemoShellApp client={client} autoConnect={false} />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId("demo-boundless-status-badge").textContent).toBe("v0.1.0");
+      });
+      // 窄窗下侧栏默认收起
+      expect(screen.queryByTestId("demo-sidebar")).toBeNull();
+
+      // 打开远程地址弹窗，暂停后应自动收起
+      fireEvent.click(screen.getByTestId("demo-manage-menu-btn"));
+      fireEvent.click(screen.getByTestId("demo-switch-endpoint-item"));
+      expect(screen.getByTestId("demo-remote-form")).toBeTruthy();
+
+      fireEvent.click(screen.getByTestId("demo-manage-menu-btn"));
+      fireEvent.click(screen.getByTestId("demo-pause-item"));
+      expect(screen.queryByTestId("demo-remote-form")).toBeNull();
+
+      // 再次打开弹窗后卸载，也应自动收起
+      fireEvent.click(screen.getByTestId("demo-manage-menu-btn"));
+      fireEvent.click(screen.getByTestId("demo-switch-endpoint-item"));
+      expect(screen.getByTestId("demo-remote-form")).toBeTruthy();
+      fireEvent.click(screen.getByTestId("demo-uninstall-btn"));
+      fireEvent.click(screen.getByTestId("demo-uninstall-dialog-confirm"));
+      expect(screen.queryByTestId("demo-remote-form")).toBeNull();
+    } finally {
+      Object.defineProperty(window, "innerWidth", { value: origWidth, configurable: true, writable: true });
+    }
+  });
+
+  it("BoundlessHostClient 并发 connect 同一端点时去重只发一次 manifest 请求", async () => {
+    const client = new BoundlessHostClient();
+    const mockFetch = vi.fn(
+      async () =>
+        new Promise((resolve) =>
+          setTimeout(
+            () =>
+              resolve({
+                ok: true,
+                status: 200,
+                json: async () => MOCK_MANIFEST,
+              }),
+            20,
+          ),
+        ),
+    ) as unknown as typeof fetch;
+
+    const [r1, r2] = await Promise.all([
+      client.connect({ endpoint: "http://127.0.0.1:18280", fetchImpl: mockFetch }),
+      client.connect({ endpoint: "http://127.0.0.1:18280", fetchImpl: mockFetch }),
+    ]);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(r1.status).toBe("mounted");
+    expect(r2.status).toBe("mounted");
+  });
+
+  it("搜索无结果展示清空搜索按钮，暂停/恢复同槽位 Toast 不并存", async () => {
+    const client = createMountedClient();
+    render(<DemoShellApp client={client} autoConnect={false} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("demo-boundless-status-badge").textContent).toBe("v0.1.0");
+    });
+
+    // 搜索无结果与清空搜索
+    const searchInput = screen.getByPlaceholderText("搜索工坊（支持拼音）") as HTMLInputElement;
+    fireEvent.change(searchInput, { target: { value: "zzzz-no-match" } });
+    expect(screen.getByTestId("demo-toolbox-no-match")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("demo-clear-search-btn"));
+    expect(searchInput.value).toBe("");
+    expect(screen.getByTestId("demo-card-vision")).toBeTruthy();
+
+    // 暂停 -> 恢复：mount-state 同槽位替换，不同时存在「已暂停」与「已恢复」
+    fireEvent.click(screen.getByTestId("demo-manage-menu-btn"));
+    fireEvent.click(screen.getByTestId("demo-pause-item"));
+    fireEvent.click(screen.getByTestId("demo-resume-btn"));
+    const toastStack = screen.getByTestId("demo-toast-stack").textContent ?? "";
+    expect(toastStack).toContain("无界扩展已恢复");
+    expect(toastStack).not.toContain("无界扩展已暂停");
+  });
+
+  it("React StrictMode 首屏挂载只触发一次 autoConnect 请求", async () => {
+    const client = new BoundlessHostClient();
+    const connectSpy = vi.spyOn(client, "connect").mockResolvedValue(client.getSnapshot());
+    render(
+      <React.StrictMode>
+        <DemoShellApp client={client} autoConnect />
+      </React.StrictMode>,
+    );
+    await waitFor(() => {
+      expect(connectSpy).toHaveBeenCalledTimes(1);
+    });
   });
 });

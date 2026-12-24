@@ -232,13 +232,13 @@ export const DocWorkspaceHost: React.FC = () => {
       />
 
       <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
-        <SidebarToggleButton
-          collapsed={isNarrow ? !narrowDrawerOpen : ctrl.sidebar.sidebarCollapsed}
-          onToggle={handleToggleSidebar}
-        />
-
-        <header className="flex h-[50px] shrink-0 items-center justify-between gap-2.5 border-b border-line/80 bg-canvas/95 pl-[3.125rem] pr-4">
-          <div className="flex min-w-0 items-center gap-2">
+        <header className="flex h-[50px] shrink-0 items-center justify-between gap-2 border-b border-line/80 bg-canvas/95 px-3">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            <SidebarToggleButton
+              inline
+              collapsed={isNarrow ? !narrowDrawerOpen : ctrl.sidebar.sidebarCollapsed}
+              onToggle={handleToggleSidebar}
+            />
             {showHeaderToolSwitcher ? (
               <WorkspaceToolSwitcher
                 activeTool={ctrl.activeTool}
@@ -265,10 +265,11 @@ export const DocWorkspaceHost: React.FC = () => {
                 type="button"
                 data-testid="doc-catalog-trigger"
                 onClick={() => setCatalogOpen(true)}
-                className="om-btn-secondary h-7 px-2.5 py-0 text-2xs"
+                className="om-btn-secondary h-7 shrink-0 whitespace-nowrap px-2.5 py-0 text-2xs"
               >
-                <LayoutGrid className="h-3.5 w-3.5 text-accent-ink" />
-                <span>全部工坊 (15)</span>
+                <LayoutGrid className="h-3.5 w-3.5 shrink-0 text-accent-ink" />
+                <span>全部工坊</span>
+                <span className="hidden sm:inline">(15)</span>
               </button>
             )}
 

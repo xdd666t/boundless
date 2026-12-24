@@ -150,7 +150,7 @@ function drawEditorialOverlay(ctx: CanvasRenderingContext2D, w: number, h: numbe
 
   ctx.fillStyle = '#f8fafc';
   ctx.font = '700 46px Inter, "PingFang SC", "Microsoft YaHei", sans-serif';
-  ctx.fillText('图片处理大师', 120, 236);
+  ctx.fillText('无界视觉工坊', 120, 236);
   ctx.fillStyle = 'rgba(226, 232, 240, 0.9)';
   ctx.font = '500 22px Inter, "PingFang SC", "Microsoft YaHei", sans-serif';
   ctx.fillText('极致压缩 · 专业调色 · 精准裁剪 · 水印套壳', 120, 282);

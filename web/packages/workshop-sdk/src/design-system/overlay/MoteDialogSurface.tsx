@@ -101,7 +101,7 @@ export const MoteDialogSurface: React.FC<MoteDialogSurfaceProps> = ({
             {icon && (
               <span
                 className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px]"
-                style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}
+                style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent-text)" }}
               >
                 {icon}
               </span>

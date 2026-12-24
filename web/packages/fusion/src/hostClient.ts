@@ -35,6 +35,11 @@ export class BoundlessHostClient {
     error: null,
   };
   private includeNativeOnly = false;
+  private inflightConnect: {
+    readonly endpoint: string;
+    readonly fetchImpl?: typeof fetch;
+    readonly promise: Promise<BoundlessHostSnapshot>;
+  } | null = null;
   private readonly listeners = new Set<() => void>();
 
   public getSnapshot = (): BoundlessHostSnapshot => this.snapshot;
@@ -67,6 +72,14 @@ export class BoundlessHostClient {
 
   public async connect(opts: ConnectBoundlessOptions): Promise<BoundlessHostSnapshot> {
     const endpoint = normalizeBoundlessEndpoint(opts.endpoint);
+    if (
+      this.inflightConnect &&
+      this.inflightConnect.endpoint === endpoint &&
+      this.inflightConnect.fetchImpl === opts.fetchImpl
+    ) {
+      return this.inflightConnect.promise;
+    }
+
     this.includeNativeOnly = Boolean(opts.includeNativeOnlyInWebMode);
     this.snapshot = {
       ...this.snapshot,
@@ -77,36 +90,47 @@ export class BoundlessHostClient {
     };
     this.emit();
 
-    try {
-      const manifest = await discoverBoundlessManifest(endpoint, { fetchImpl: opts.fetchImpl });
-      const defaultEnabled =
-        opts.enabledWorkshopIds && opts.enabledWorkshopIds.length > 0
-          ? opts.enabledWorkshopIds.filter((id) => manifest.workshops.some((w) => w.id === id))
-          : manifest.workshops.map((w) => w.id);
-      this.snapshot = {
-        status: "mounted",
-        endpoint,
-        sessionToken: opts.sessionToken,
-        manifest,
-        enabledWorkshopIds: defaultEnabled,
-        activeWorkshops: this.recomputeActive(manifest, defaultEnabled),
-        error: null,
-      };
-      this.emit();
-      return this.snapshot;
-    } catch (err) {
-      this.snapshot = {
-        status: "error",
-        endpoint,
-        sessionToken: opts.sessionToken,
-        manifest: null,
-        enabledWorkshopIds: [],
-        activeWorkshops: [],
-        error: err instanceof Error ? err.message : String(err),
-      };
-      this.emit();
-      return this.snapshot;
-    }
+    const task = (async (): Promise<BoundlessHostSnapshot> => {
+      try {
+        const manifest = await discoverBoundlessManifest(endpoint, { fetchImpl: opts.fetchImpl });
+        const defaultEnabled =
+          opts.enabledWorkshopIds && opts.enabledWorkshopIds.length > 0
+            ? opts.enabledWorkshopIds.filter((id) => manifest.workshops.some((w) => w.id === id))
+            : manifest.workshops.map((w) => w.id);
+        this.snapshot = {
+          status: "mounted",
+          endpoint,
+          sessionToken: opts.sessionToken,
+          manifest,
+          enabledWorkshopIds: defaultEnabled,
+          activeWorkshops: this.recomputeActive(manifest, defaultEnabled),
+          error: null,
+        };
+        this.emit();
+        return this.snapshot;
+      } catch (err) {
+        this.snapshot = {
+          status: "error",
+          endpoint,
+          sessionToken: opts.sessionToken,
+          manifest: null,
+          enabledWorkshopIds: [],
+          activeWorkshops: [],
+          error: err instanceof Error ? err.message : String(err),
+        };
+        this.emit();
+        return this.snapshot;
+      }
+    })();
+
+    const inflightEntry = { endpoint, fetchImpl: opts.fetchImpl, promise: task };
+    this.inflightConnect = inflightEntry;
+    void task.finally(() => {
+      if (this.inflightConnect === inflightEntry) {
+        this.inflightConnect = null;
+      }
+    });
+    return task;
   }
 
   public setEnabledWorkshops(ids: readonly string[]): void {
@@ -128,6 +152,7 @@ export class BoundlessHostClient {
   }
 
   public uninstall(): void {
+    this.inflightConnect = null;
     this.snapshot = {
       status: "unmounted",
       endpoint: null,

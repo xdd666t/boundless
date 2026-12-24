@@ -23,7 +23,7 @@ const docCommandEntries: readonly FeatureCommandEntry[] = [
   { id: "doc-tool:ppt-studio", targetRoute: DOC_ROUTE_ID, subTab: "ppt-studio", label: "PPT 演示工坊", shortLabel: "PPT 工坊", category: "文档 · PPT/安全", description: "三档图片深度瘦身、全媒体画廊与演讲者备注提取、图片生成 PPTX", keywords: ["ppt", "pptx", "slides", "瘦身", "演讲备注", "图转ppt"] },
   { id: "doc-tool:doc-diff", targetRoute: DOC_ROUTE_ID, subTab: "doc-diff", label: "合同与文档差异比对", shortLabel: "差异比对", category: "文档 · PPT/安全", description: "DOCX/PDF/MD/TXT 跨格式并排与行内修订、高危数值变更筛选与导出", keywords: ["diff", "compare", "contract", "bd", "cy", "合同", "差异", "比对"] },
   { id: "doc-tool:privacy-scrub", targetRoute: DOC_ROUTE_ID, subTab: "privacy-scrub", label: "文档隐私体检与抹除", shortLabel: "隐私体检", category: "文档 · PPT/安全", description: "批量体检 PDF/Office 作者、公司、批注与修订痕迹，抹除后二次复检", keywords: ["privacy", "scrub", "metadata", "ys", "tm", "隐私", "脱敏", "元数据"] },
-  { id: "doc-tool:doc-ocr", targetRoute: DOC_ROUTE_ID, subTab: "doc-ocr", label: "PaddleOCR 离线识字", shortLabel: "离线 OCR", category: "文档 · 本地引擎", description: "100% 离线高精度中英日韩 OCR、支持粘贴截图与扫描件 PDF 逐页识字", keywords: ["ocr", "paddleocr", "text", "识字", "识别", "扫描件"] },
+  { id: "doc-tool:doc-ocr", targetRoute: DOC_ROUTE_ID, subTab: "doc-ocr", label: "离线 OCR 识别", shortLabel: "离线 OCR", category: "文档 · 本地引擎", description: "100% 离线高精度中英日韩 OCR、支持粘贴截图与扫描件 PDF 逐页识字", keywords: ["ocr", "paddleocr", "text", "识字", "识别", "扫描件"] },
   { id: "doc-tool:doc-engine-convert", targetRoute: DOC_ROUTE_ID, subTab: "doc-engine-convert", label: "万能引擎互转与 Typst", shortLabel: "引擎互转/Typst", category: "文档 · 本地引擎", description: "本机 LibreOffice/Pandoc 批转与 Typst 双栏毫秒级实时排版预览", keywords: ["pandoc", "libreoffice", "typst", "convert", "排版", "互转"] },
 ];
 
@@ -52,9 +52,9 @@ export const docFeatureManifest: FeatureManifest = {
   defaultPinned: false,
   route: {
     id: DOC_ROUTE_ID,
-    label: "文档与 Office 深度工坊",
-    shortLabel: "Office",
-    description: "15 大离线工坊：PDF 页面编排/水印骑缝章/QPDF 压缩加密/发票拼版/转 Word·PPT、Word/Excel/PPT 工坊、合同差异、隐私复检与 OCR/Typst",
+    label: "文档工坊",
+    shortLabel: "文档工坊",
+    description: "PDF 编排、Office 处理、合同比对与离线识字",
     phaseStatus: "live",
     engineCategory: "doc",
     keywords: ["pdf", "office", "word", "excel", "ppt", "ocr", "pandoc", "typst", "文档", "水印", "骑缝章", "发票", "拆表", "比对"],

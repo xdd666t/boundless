@@ -67,8 +67,8 @@ export const DocSidebarFooterDock: React.FC<DocSidebarFooterDockProps> = ({
           type="button"
           onClick={onOpenSettings}
           className="flex h-7 flex-1 cursor-pointer items-center justify-center rounded-lg text-ink-muted transition-colors duration-150 hover:bg-surface-hover hover:text-ink active:scale-95"
-          title="Mote 外观与系统设置"
-          aria-label="Mote 系统设置"
+          title="外观与系统设置"
+          aria-label="系统设置"
         >
           <Settings className="h-[15px] w-[15px]" strokeWidth={1.85} />
         </button>

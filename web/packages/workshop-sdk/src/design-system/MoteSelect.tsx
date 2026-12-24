@@ -194,12 +194,12 @@ export const MoteSelect: React.FC<MoteSelectProps> = ({
                   "relative flex select-none items-center justify-between gap-2 rounded-[8px] py-1.5 pl-2.5 pr-7 text-xs font-medium outline-none transition-colors",
                   opt.disabled
                     ? "cursor-not-allowed opacity-45"
-                    : "cursor-pointer data-[highlighted]:bg-[var(--mote-surface-subtle)] data-[state=checked]:text-[var(--mote-accent)]",
+                    : "cursor-pointer data-[highlighted]:bg-[var(--mote-surface-subtle)] data-[state=checked]:text-[var(--mote-accent-text)]",
                 )}
               >
                 <Select.ItemText>{opt.label}</Select.ItemText>
                 <Select.ItemIndicator className="absolute right-2 inline-flex items-center">
-                  <Check size={12} style={{ color: "var(--mote-accent)" }} />
+                  <Check size={12} style={{ color: "var(--mote-accent-text)" }} />
                 </Select.ItemIndicator>
               </Select.Item>
             ))}

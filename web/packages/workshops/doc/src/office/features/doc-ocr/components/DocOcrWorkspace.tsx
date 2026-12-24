@@ -99,7 +99,7 @@ export const DocOcrWorkspace: React.FC<DocOcrWorkspaceProps> = ({
       const totalBlocks = res.reduce((acc, p) => acc + p.blocks.length, 0);
       onRecordHistory({
         toolId: "doc-ocr",
-        toolName: "PaddleOCR 离线识字",
+        toolName: "离线 OCR 识别",
         inputNames: queue.map((f) => f.name),
         outputNames: [`ocr_result.${textFormat === "markdown" ? "md" : "txt"}`],
         summary: `离线识别 ${res.length} 页 · 检出 ${totalBlocks} 行正文`,

@@ -296,7 +296,7 @@ export const DocDiffWorkspace: React.FC<DocDiffWorkspaceProps> = ({
             <ClipboardPaste className="h-3.5 w-3.5" />
             {pasteMode ? '切换文件拖入模式' : '切换直接粘贴文本'}
           </button>
-          <button type="button" disabled={!hasA && !hasB} onClick={swapSides} className="om-btn-secondary px-3 py-1.5 text-xs disabled:opacity-45">
+          <button type="button" disabled={!hasA && !hasB} onClick={swapSides} className="om-btn-secondary px-3 py-1.5 text-xs">
             <ArrowLeftRight className="h-3.5 w-3.5" />
             一键对调 A / B
           </button>

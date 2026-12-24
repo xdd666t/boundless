@@ -51,7 +51,7 @@ export const PIPELINE_STEP_CATALOG: readonly StepCatalogEntry[] = [
     defaultParams: {
       mode: 'corner',
       position: 'bottom-right',
-      text: '© 图片处理大师',
+      text: '© 无界工坊',
       opacity: 0.65,
       fontSize: 28,
       angle: -24,

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Archive, Cpu, FolderOpen, FolderPlus, Lock, PackageOpen, PackagePlus, X } from "lucide-react";
 import { useAppEnvironment, useTraceNumber, useTraceState } from "@boundless/workshop-sdk";
 import { SysGeekTraceKeys } from "../generated/traceKeys";
@@ -31,6 +31,11 @@ export const ArchiveStudio: React.FC<{
 }> = ({ sevenZipReady, initialPath, relaySeq }) => {
   const env = useAppEnvironment();
   const nav = useMoteNavigation();
+  const nativeAvailable =
+    typeof env.backend.isNativeBackendAvailable === "function"
+      ? env.backend.isNativeBackendAvailable()
+      : true;
+  const fmtTouchedRef = useRef(false);
 
   const [archivePath, setArchivePath] = useState(initialPath ?? "");
   const [password, setPassword] = useState("");
@@ -47,6 +52,13 @@ export const ArchiveStudio: React.FC<{
   const [createLevel, setCreateLevel] = useTraceNumber(SysGeekTraceKeys.sysgeekArchiveLevel, 0, 9);
   const [lastOutput, setLastOutput] = useState("");
   const [busy, setBusy] = useState(false);
+
+  // 未安装归档引擎时默认选中 .zip，消除默认选 .7z 却提示仅支持 .zip 的矛盾
+  useEffect(() => {
+    if (!sevenZipReady && !fmtTouchedRef.current && createFmt === "7z") {
+      setCreateFmt("zip");
+    }
+  }, [sevenZipReady, createFmt, setCreateFmt]);
 
   useEffect(() => {
     if (initialPath) {
@@ -129,21 +141,25 @@ export const ArchiveStudio: React.FC<{
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-xs font-semibold">
           <Archive size={14} style={{ color: "var(--mote-accent)" }} />
-          <span>7-Zip 全能安全归档与 AES-256 加密打包</span>
-          <MoteBadge tone={sevenZipReady ? "success" : "warning"} dot>
-            {sevenZipReady ? "7zz 就绪 (7z/RAR/ZIP/ISO/TAR)" : "仅内置 ZIP（拉取 7zz 解锁全格式）"}
+          <span>安全归档与加密打包</span>
+          <MoteBadge tone={!nativeAvailable ? "neutral" : sevenZipReady ? "success" : "warning"} dot>
+            {!nativeAvailable
+              ? "需连接本地引擎"
+              : sevenZipReady
+                ? "全格式就绪"
+                : "当前仅支持 ZIP"}
           </MoteBadge>
         </div>
-        {!sevenZipReady && (
+        {nativeAvailable && !sevenZipReady && (
           <MoteButton size="sm" variant="soft" icon={<Cpu size={12} />} onClick={() => nav.navigate(MainRouteIds.engines, { highlightEngineId: "7zz" })}>
-            拉取 7-Zip (7zz)
+            下载归档引擎
           </MoteButton>
         )}
       </div>
 
-      {/* 区块 1: 浏览与安全解压 */}
+      {/* 区块 1: 浏览与解压 */}
       <div className="flex flex-col gap-2.5 rounded-[12px] p-4" style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}>
-        <span className="text-xs font-semibold">浏览与安全解压（内置 Zip-Slip 路径穿越拦截）</span>
+        <span className="text-xs font-semibold">浏览与解压</span>
         <div className="flex flex-wrap items-center gap-2">
           <MoteButton
             size="sm"
@@ -198,9 +214,9 @@ export const ArchiveStudio: React.FC<{
         )}
       </div>
 
-      {/* 区块 2: 加密创建归档 */}
+      {/* 区块 2: 创建压缩包 */}
       <div className="flex flex-col gap-2.5 rounded-[12px] p-4" style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}>
-        <span className="text-xs font-semibold">创建高压缩率 / AES-256 加密归档</span>
+        <span className="text-xs font-semibold">创建压缩包</span>
         <div className="flex flex-wrap items-center gap-2">
           <MoteButton
             size="sm"
@@ -231,10 +247,16 @@ export const ArchiveStudio: React.FC<{
           >
             添加目录
           </MoteButton>
-          <MoteSelect value={createFmt} onChange={(e) => setCreateFmt(e.target.value as "7z" | "zip" | "tar")}>
-            <option value="7z">.7z (LZMA2 极限压缩 + 文件名加密)</option>
-            <option value="zip">.zip (全平台通用)</option>
-            <option value="tar">.tar (无损归档)</option>
+          <MoteSelect
+            value={createFmt}
+            onChange={(e) => {
+              fmtTouchedRef.current = true;
+              setCreateFmt(e.target.value as "7z" | "zip" | "tar");
+            }}
+          >
+            <option value="zip">.zip（全平台通用）</option>
+            <option value="7z">.7z（高压缩率，支持加密文件名）</option>
+            <option value="tar">.tar（无损归档）</option>
           </MoteSelect>
           <MoteSelect value={String(createLevel)} onChange={(e) => setCreateLevel(Number(e.target.value))}>
             <option value="0">仅存储 (L0)</option>
@@ -244,20 +266,26 @@ export const ArchiveStudio: React.FC<{
           </MoteSelect>
           <MoteInput
             type="password"
-            value={createFmt === "tar" ? "" : createPassword}
-            disabled={createFmt === "tar"}
+            value={createFmt === "tar" || !sevenZipReady ? "" : createPassword}
+            disabled={createFmt === "tar" || !sevenZipReady}
             onChange={(e) => setCreatePassword(e.target.value)}
-            placeholder={createFmt === "tar" ? ".tar 不支持加密" : "可选 AES-256 密码"}
-            className="w-40 text-xs"
+            placeholder={
+              createFmt === "tar"
+                ? ".tar 不支持加密"
+                : !sevenZipReady
+                  ? "需归档引擎才支持加密"
+                  : "可选加密密码"
+            }
+            className="w-44 text-xs"
           />
           <MoteButton size="sm" variant="primary" icon={<PackagePlus size={13} />} disabled={createInputs.length === 0 || busy} onClick={() => void handleCreate()}>
             开始打包
           </MoteButton>
         </div>
 
-        {!sevenZipReady && (createFmt !== "zip" || createPassword) && (
+        {nativeAvailable && !sevenZipReady && (createFmt !== "zip" || createPassword) && (
           <div className="text-[11px]" style={{ color: "var(--mote-warning)" }}>
-            提示：未安装 7-Zip (7zz) 时仅支持创建无密码 .zip；如需 .{createFmt} 或 AES-256 加密请先拉取 7zz 引擎。
+            未安装归档引擎时仅支持无密码 .zip；如需 .{createFmt} 或加密打包，请先前往引擎中心下载。
           </div>
         )}
 

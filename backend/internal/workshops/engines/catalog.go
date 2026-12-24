@@ -36,7 +36,7 @@ var BuiltinCatalog = []EngineSpec{
 	// 1. 视觉 & 本地 AI 引擎
 	{
 		ID:           "upscayl-ncnn",
-		Name:         "Real-ESRGAN / Upscayl NCNN",
+		Name:         "Upscayl / Real-ESRGAN",
 		Category:     "vision",
 		Tier:         "sidecar",
 		License:      "MIT",
@@ -180,7 +180,7 @@ var BuiltinCatalog = []EngineSpec{
 	},
 	{
 		ID:           "sherpa-onnx",
-		Name:         "Sherpa-ONNX (SenseVoice / Whisper)",
+		Name:         "Sherpa-ONNX 语音转写",
 		Category:     "media",
 		Tier:         "sidecar",
 		License:      "Apache-2.0",

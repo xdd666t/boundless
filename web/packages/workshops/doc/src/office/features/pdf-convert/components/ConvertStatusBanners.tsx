@@ -56,7 +56,7 @@ export const ScannedPdfGuideBanner: React.FC<{
           检测到大部分页面无文字层（{summary.emptyTextPages}/{summary.totalPages} 页疑似纯扫描件/图片版）
         </div>
         <p className="text-2xs text-amber-900/85 dark:text-amber-200/90">
-          纯图片扫描 PDF 没有内嵌可编辑文字层：可直接送往 Mote 独家「PaddleOCR 离线识字」逐页提取文本，或改用「高保真原版式 Word」无损保留页面。
+          纯图片扫描 PDF 没有内嵌可编辑文字层：可直接送往「离线 OCR 识别」逐页提取文本，或改用「高保真原版式 Word」无损保留页面。
         </p>
       </div>
     </div>
@@ -64,7 +64,7 @@ export const ScannedPdfGuideBanner: React.FC<{
       {onRelayToOcr && (
         <button type="button" onClick={onRelayToOcr} className="om-btn-primary px-3.5 py-1.5 text-xs">
           <ScanLine className="h-3.5 w-3.5" />
-          一键直通 PaddleOCR 离线识字
+          一键直通离线 OCR 识别
           <ArrowRight className="h-3.5 w-3.5" />
         </button>
       )}

@@ -58,7 +58,7 @@ export const CryptoIdentityStudio: React.FC = () => {
   );
 
   // Hash & HMAC
-  const [plain, setPlain] = useState("hello mote zero-trust");
+  const [plain, setPlain] = useState("hello boundless local");
   const [hmacKey, setHmacKey] = useState("my-secret-key");
   const [hashes, setHashes] = useState({ sha256: "", sha512: "", hmac: "", sm3: "" });
 
@@ -75,7 +75,7 @@ export const CryptoIdentityStudio: React.FC = () => {
   const [totpSecret, setTotpSecret] = useState("JBSWY3DPEHPK3PXP");
   const [totpCode, setTotpCode] = useState("");
   const [totpRemain, setTotpRemain] = useState(30);
-  const [pwdTest, setPwdTest] = useState("Mote#2026!Studio");
+  const [pwdTest, setPwdTest] = useState("Boundless#2026!Demo");
 
   useEffect(() => {
     let cancelled = false;
@@ -225,19 +225,34 @@ export const CryptoIdentityStudio: React.FC = () => {
 
       {sub === "hash" && (
         <div className="flex flex-col gap-3 rounded-[12px] p-4" style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}>
-          <textarea
-            value={plain}
-            onChange={(e) => setPlain(e.target.value)}
-            rows={3}
-            placeholder="输入待计算摘要文本..."
-            className="rounded-[9px] p-3 font-mono text-xs outline-none"
-            style={{
-              backgroundColor: "var(--mote-surface-subtle)",
-              border: "1px solid var(--mote-border)",
-              color: "var(--mote-text-primary)",
-            }}
-          />
-          <MoteInput value={hmacKey} onChange={(e) => setHmacKey(e.target.value)} placeholder="HMAC-SHA256 密钥（留空则不计算 HMAC）..." className="font-mono text-xs" />
+          <label className="flex flex-col gap-1.5">
+            <span className="text-xs font-medium" style={{ color: "var(--mote-text-secondary)" }}>
+              待计算文本
+            </span>
+            <textarea
+              value={plain}
+              onChange={(e) => setPlain(e.target.value)}
+              rows={3}
+              placeholder="输入待计算摘要文本..."
+              className="rounded-[9px] p-3 font-mono text-xs outline-none"
+              style={{
+                backgroundColor: "var(--mote-surface-subtle)",
+                border: "1px solid var(--mote-border)",
+                color: "var(--mote-text-primary)",
+              }}
+            />
+          </label>
+          <label className="flex flex-col gap-1.5">
+            <span className="text-xs font-medium" style={{ color: "var(--mote-text-secondary)" }}>
+              HMAC 密钥（可选）
+            </span>
+            <MoteInput
+              value={hmacKey}
+              onChange={(e) => setHmacKey(e.target.value)}
+              placeholder="留空则不计算 HMAC"
+              className="font-mono text-xs"
+            />
+          </label>
           <div className="flex flex-col gap-2 text-xs">
             {[
               { label: "SHA-256", val: hashes.sha256 },
@@ -245,9 +260,9 @@ export const CryptoIdentityStudio: React.FC = () => {
               { label: "HMAC-SHA256", val: hashes.hmac || "（请输入 HMAC 密钥）", copyable: Boolean(hashes.hmac) },
               { label: "国密 SM3", val: hashes.sm3 },
             ].map((row) => (
-              <div key={row.label} className="flex items-center justify-between gap-2 rounded-[9px] px-3 py-2" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
-                <span className="w-28 shrink-0 font-semibold">{row.label}</span>
-                <span className="min-w-0 flex-1 truncate font-mono text-[11px]">{row.val}</span>
+              <div key={row.label} className="flex items-start justify-between gap-2 rounded-[9px] px-3 py-2" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
+                <span className="w-28 shrink-0 pt-1 font-semibold">{row.label}</span>
+                <span className="min-w-0 flex-1 break-all pt-1 font-mono text-[11px] leading-relaxed">{row.val}</span>
                 <MoteButton
                   size="sm"
                   variant="ghost"

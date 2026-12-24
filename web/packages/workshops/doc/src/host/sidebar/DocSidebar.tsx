@@ -58,7 +58,7 @@ const DocSidebarEdgePeekZone: React.FC<{
 }> = ({ onMouseEnter, onMouseLeave, onOpenImmediate }) => (
   <div
     data-testid="doc-sidebar-edge-peek-zone"
-    aria-label="左侧边缘唤出文档侧边栏"
+    aria-label="左侧边缘唤出文档侧栏"
     onMouseEnter={onMouseEnter}
     onMouseLeave={onMouseLeave}
     onDragEnter={onOpenImmediate}
@@ -84,13 +84,13 @@ const DocSidebarResizeHandle: React.FC<{
   <div
     role="separator"
     aria-orientation="vertical"
-    aria-label="调整文档侧边栏宽度"
+    aria-label="调整文档侧栏宽度"
     aria-valuemin={MIN_DOC_SIDEBAR_WIDTH}
     aria-valuemax={MAX_DOC_SIDEBAR_WIDTH}
     aria-valuenow={sidebarWidth}
     onPointerDown={onResizeStart}
     onDoubleClick={onResizeReset}
-    title={`拖拽调整侧边栏宽度，双击重置 ${DEFAULT_DOC_SIDEBAR_WIDTH}px`}
+    title={`拖拽调整侧栏宽度，双击重置 ${DEFAULT_DOC_SIDEBAR_WIDTH}px`}
     className="group absolute bottom-0 -right-[3px] top-0 z-20 flex w-[6px] cursor-col-resize justify-center"
   >
     <span
@@ -164,7 +164,7 @@ export const DocSidebar: React.FC<DocSidebarProps> = (p) => {
       )}
 
       <aside
-        aria-label="文档工坊侧边栏"
+        aria-label="文档工坊侧栏"
         data-testid="doc-sidebar"
         data-overlay-mode={isOverlayMode ? "true" : "false"}
         style={{ width: resize.width }}

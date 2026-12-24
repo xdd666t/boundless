@@ -16,7 +16,7 @@ export const TYPST_TEMPLATES: readonly TypstTemplatePreset[] = [
 #set text(font: ("Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC"), size: 10.5pt)
 #set heading(numbering: "1.1 ")
 
-= Mote 本地高权限技术方案
+= 无界工坊本地技术方案
 
 *文档状态*：正式评审稿 · *排版引擎*：Typst 离线原生编译
 
@@ -79,7 +79,7 @@ export const TYPST_TEMPLATES: readonly TypstTemplatePreset[] = [
 #line(length: 100%, stroke: 0.6pt + luma(190))
 
 == 核心履历
-*Mote 本地全能效率工作室* — 核心架构师（2024 – 至今）
+*无界工坊* — 核心架构师（2024 – 至今）
 - 主导零 CGO Go 本地后台与 React/WebView2 桌面壳融合架构设计。
 - 落地 7 大离线 Web Worker 与 15 个文档/视觉/音视频生产级工坊。
 

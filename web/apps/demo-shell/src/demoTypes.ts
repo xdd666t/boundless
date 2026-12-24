@@ -34,9 +34,19 @@ export interface DemoUpdateStatus {
 export type DemoConnectionMode = "local-daemon" | "web-dev" | "remote-url";
 
 export const DEFAULT_LOCAL_ENDPOINT = "http://127.0.0.1:18280";
-export const DEFAULT_WEB_DEV_ENDPOINT = "http://localhost:5190";
+export const DEFAULT_WEB_DEV_ENDPOINT = "http://127.0.0.1:5190";
 export const BOUNDLESS_GITHUB_RELEASES_API =
   "https://api.github.com/repos/xdd666t/boundless/releases/latest";
+
+export function formatConnectionError(raw: string, target: string): string {
+  if (/failed to fetch|networkerror|load failed/i.test(raw)) {
+    return `无法连接 ${target}，请确认本地引擎已启动`;
+  }
+  if (/aborted|timeout/i.test(raw)) {
+    return `连接 ${target} 超时，请稍后重试`;
+  }
+  return raw;
+}
 
 export function inferConnectionMode(endpoint: string | null, nativeBackend: boolean): DemoConnectionMode {
   if (!endpoint) return "remote-url";
