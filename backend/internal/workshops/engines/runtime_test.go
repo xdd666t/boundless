@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -100,9 +101,21 @@ func TestEngineHubProbeAndBindCustomPath(t *testing.T) {
 	}
 
 	// 内置引擎禁止绑定外部路径与卸载
-	fakeBin := filepath.Join(dir, "ffmpeg.exe")
-	if err := os.WriteFile(fakeBin, []byte("stub"), 0o755); err != nil {
+	badTxt := filepath.Join(dir, "not-an-engine.txt")
+	if err := os.WriteFile(badTxt, []byte("plain text"), 0o644); err != nil {
 		t.Fatal(err)
+	}
+	var fakeBin string
+	if goruntime.GOOS == "windows" {
+		fakeBin = filepath.Join(dir, "ffmpeg.cmd")
+		if err := os.WriteFile(fakeBin, []byte("@echo off\r\necho ffmpeg version stub-6.1\r\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		fakeBin = filepath.Join(dir, "ffmpeg")
+		if err := os.WriteFile(fakeBin, []byte("#!/bin/sh\necho 'ffmpeg version stub-6.1'\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := rt.BindCustomPath(context.Background(), "pdfcpu-builtin", fakeBin); err == nil {
 		t.Fatal("expected BindCustomPath on builtin engine to fail")
@@ -114,12 +127,21 @@ func TestEngineHubProbeAndBindCustomPath(t *testing.T) {
 		t.Fatal("expected Install on builtin engine to fail")
 	}
 
-	// 目录或不存在的文件禁止绑定
+	// 目录、不存在的文件、纯文本伪造文件禁止绑定（且不得置为 ready）
 	if _, err := rt.BindCustomPath(context.Background(), "ffmpeg", dir); err == nil {
 		t.Fatal("expected BindCustomPath on directory to fail")
 	}
 	if _, err := rt.BindCustomPath(context.Background(), "ffmpeg", filepath.Join(dir, "missing.exe")); err == nil {
 		t.Fatal("expected BindCustomPath on missing file to fail")
+	}
+	if snapAfterBad, err := rt.BindCustomPath(context.Background(), "ffmpeg", badTxt); err == nil {
+		t.Fatal("expected BindCustomPath on not-an-engine.txt to fail")
+	} else {
+		for _, e := range snapAfterBad.Engines {
+			if e.Spec.ID == "ffmpeg" && e.Status == "ready" {
+				t.Fatalf("ffmpeg must not become ready after rejecting %s", badTxt)
+			}
+		}
 	}
 
 	// 绑定自定义本机可执行路径必须立即生效并持久化
@@ -451,5 +473,31 @@ func TestModelDirResolveAndUninstall(t *testing.T) {
 	}
 	if _, ok = rt.ResolveModelDir("sherpa-silero-vad"); ok {
 		t.Fatal("expected model unavailable after UninstallModel")
+	}
+}
+
+func TestValidate7zListingBlocksHardLinkAndAlternateStream(t *testing.T) {
+	if err := validate7zListing("Path = safe/file.txt\nSize = 100\nAlternate Stream = -\n"); err != nil {
+		t.Fatalf("expected clean listing with Alternate Stream = - to pass, got %v", err)
+	}
+	if err := validate7zListing("Path = link.txt\nHard Link = target.txt\n"); err == nil {
+		t.Fatal("expected Hard Link entry to be rejected")
+	}
+	if err := validate7zListing("Path = ads.txt\nAlternate Stream = +\n"); err == nil {
+		t.Fatal("expected Alternate Stream = + entry to be rejected")
+	}
+	if err := validate7zListing("Path = ads2.txt\nAlternate Stream = secret\n"); err == nil {
+		t.Fatal("expected named Alternate Stream entry to be rejected")
+	}
+}
+
+func TestIsDisallowedEngineExt(t *testing.T) {
+	for _, p := range []string{"a.txt", "b.md", "c.JSON", "d.yaml", "e.yml", "f.log", "g.csv"} {
+		if !isDisallowedEngineExt(p) {
+			t.Fatalf("expected %s to be disallowed", p)
+		}
+	}
+	if isDisallowedEngineExt("ffmpeg.exe") || isDisallowedEngineExt("rg") {
+		t.Fatal("expected executable paths to be allowed")
 	}
 }

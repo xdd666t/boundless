@@ -48,6 +48,7 @@ export interface DocSidebarProps {
   onOpenCatalog: () => void;
   onOpenCommandPalette: () => void;
   onOpenEngines: () => void;
+  canOpenSettings?: boolean;
   onOpenSettings: () => void;
 }
 
@@ -235,6 +236,7 @@ export const DocSidebar: React.FC<DocSidebarProps> = (p) => {
             dismissOverlayIfNeeded();
             p.onOpenEngines();
           }}
+          canOpenSettings={p.canOpenSettings}
           onOpenSettings={() => {
             dismissOverlayIfNeeded();
             p.onOpenSettings();

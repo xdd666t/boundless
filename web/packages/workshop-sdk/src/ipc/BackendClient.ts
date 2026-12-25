@@ -17,12 +17,16 @@ interface RPCResponseEnvelope<T> {
   };
 }
 
+const PURE_WEB_UNAVAILABLE_MSG = "当前为纯 Web 模式，该操作需连接本地引擎后使用";
+
 export class BackendRpcError extends Error {
   public readonly code: string;
-  public constructor(code: string, message: string) {
+  public readonly method?: string;
+  public constructor(code: string, message: string, method?: string) {
     super(message);
     this.name = "BackendRpcError";
     this.code = code;
+    this.method = method;
   }
 }
 
@@ -52,20 +56,62 @@ export class BackendClient {
   private eventSource: EventSource | null = null;
   private closed = false;
   private readonly topicListeners = new Map<string, Set<(payload: unknown) => void>>();
+  private readonly nativeStateListeners = new Set<() => void>();
 
   public constructor(opts?: {
     baseUrl?: string;
     sessionToken?: string;
     nativeBackend?: boolean;
   }) {
-    if (opts?.baseUrl) this.setHttpBaseUrl(opts.baseUrl);
-    if (opts?.sessionToken) this.setSessionToken(opts.sessionToken);
+    if (opts?.baseUrl !== undefined) this.setHttpBaseUrl(opts.baseUrl);
+    if (opts?.sessionToken !== undefined) this.setSessionToken(opts.sessionToken);
     if (opts?.nativeBackend !== undefined) this.nativeBackend = opts.nativeBackend;
   }
 
+  private emitNativeStateChange(): void {
+    for (const listener of this.nativeStateListeners) {
+      try {
+        listener();
+      } catch {
+        // isolate subscriber errors
+      }
+    }
+  }
+
+  private hasTopicListeners(): boolean {
+    for (const bucket of this.topicListeners.values()) {
+      if (bucket.size > 0) return true;
+    }
+    return false;
+  }
+
+  private closeEventStream(): void {
+    if (!this.eventSource) return;
+    this.eventSource.close();
+    this.eventSource = null;
+  }
+
+  private rebuildEventStreamIfActive(): void {
+    if (!this.eventSource) return;
+    this.closeEventStream();
+    if (!this.closed && this.nativeBackend && this.hasTopicListeners()) {
+      this.ensureEventStream();
+    }
+  }
+
+  public subscribeNativeState = (listener: () => void): (() => void) => {
+    this.nativeStateListeners.add(listener);
+    return () => {
+      this.nativeStateListeners.delete(listener);
+    };
+  };
+
   public setHttpBaseUrl(url: string): void {
     const clean = url.trim().replace(/\/+$/, "");
-    if (clean) this.httpBaseUrl = clean;
+    if (clean === this.httpBaseUrl) return;
+    this.httpBaseUrl = clean;
+    this.rebuildEventStreamIfActive();
+    this.emitNativeStateChange();
   }
 
   public getHttpBaseUrl(): string {
@@ -74,7 +120,10 @@ export class BackendClient {
 
   public setSessionToken(token: string): void {
     const clean = token.trim();
-    if (clean) this.sessionToken = clean;
+    if (clean === this.sessionToken) return;
+    this.sessionToken = clean;
+    this.rebuildEventStreamIfActive();
+    this.emitNativeStateChange();
   }
 
   public getSessionToken(): string {
@@ -82,10 +131,15 @@ export class BackendClient {
   }
 
   public setNativeBackendAvailable(available: boolean): void {
-    this.nativeBackend = available;
-    if (available && this.topicListeners.size > 0) {
+    const next = Boolean(available);
+    if (next === this.nativeBackend) return;
+    this.nativeBackend = next;
+    if (next && this.hasTopicListeners()) {
       this.ensureEventStream();
+    } else if (!next) {
+      this.closeEventStream();
     }
+    this.emitNativeStateChange();
   }
 
   public isNativeBackendAvailable(): boolean {
@@ -142,10 +196,7 @@ export class BackendClient {
 
   public async fetchBinaryResponse(apiPath: string, init?: RequestInit): Promise<Response> {
     if (!this.nativeBackend) {
-      throw new BackendRpcError(
-        "NATIVE_BACKEND_UNAVAILABLE",
-        "当前处于纯 Web 模式，该能力需连接本地无界引擎 (boundlessd)",
-      );
+      throw new BackendRpcError("NATIVE_BACKEND_UNAVAILABLE", PURE_WEB_UNAVAILABLE_MSG, apiPath);
     }
     const headers = this.buildAuthHeaders(init?.headers);
     return fetch(this.resolveApiUrl(apiPath), { ...init, headers });
@@ -153,10 +204,7 @@ export class BackendClient {
 
   public async stageFile(file: File): Promise<LocalFileRef> {
     if (!this.nativeBackend) {
-      throw new BackendRpcError(
-        "NATIVE_BACKEND_UNAVAILABLE",
-        "纯 Web 模式不支持本地磁盘暂存",
-      );
+      throw new BackendRpcError("NATIVE_BACKEND_UNAVAILABLE", PURE_WEB_UNAVAILABLE_MSG, "/api/stage-file");
     }
     const endpoint = `${this.getHttpBaseUrl()}/api/stage-file?name=${encodeURIComponent(file.name || "pasted.bin")}`;
     const resp = await fetch(endpoint, {
@@ -218,10 +266,7 @@ export class BackendClient {
     }
 
     if (!this.nativeBackend) {
-      throw new BackendRpcError(
-        "NATIVE_BACKEND_UNAVAILABLE",
-        `当前处于纯 Web 模式，${method} 需要连接本地无界引擎 (boundlessd)`,
-      );
+      throw new BackendRpcError("NATIVE_BACKEND_UNAVAILABLE", PURE_WEB_UNAVAILABLE_MSG, method);
     }
 
     this.reqCounter += 1;
@@ -262,6 +307,12 @@ export class BackendClient {
     }
     return () => {
       bucket?.delete(wrapped);
+      if (bucket && bucket.size === 0) {
+        this.topicListeners.delete(topic);
+      }
+      if (!this.hasTopicListeners()) {
+        this.closeEventStream();
+      }
     };
   }
 
@@ -282,6 +333,11 @@ export class BackendClient {
         // ignore keepalive
       }
     };
+    es.onerror = () => {
+      if (es.readyState === EventSource.CLOSED && this.eventSource === es) {
+        this.eventSource = null;
+      }
+    };
     this.eventSource = es;
   }
 
@@ -299,8 +355,8 @@ export class BackendClient {
 
   public close(): void {
     this.closed = true;
-    this.eventSource?.close();
-    this.eventSource = null;
+    this.closeEventStream();
     this.topicListeners.clear();
+    this.nativeStateListeners.clear();
   }
 }

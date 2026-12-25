@@ -160,8 +160,8 @@ func (r *Runtime) SubmitOfflineTranscribe(req TranscribeRequest) (jobs.JobRecord
 		}
 
 		base := strings.TrimSuffix(inPath, filepath.Ext(inPath))
-		srtPath := base + ".srt"
-		jsonPath := base + ".mote-transcript.json"
+		srtPath := deduplicateMediaPath(base + ".srt")
+		jsonPath := deduplicateMediaPath(base + ".transcript.json")
 		doc := TranscriptDocument{
 			SourcePath: inPath,
 			SRTPath:    srtPath,
@@ -179,7 +179,7 @@ func (r *Runtime) SubmitOfflineTranscribe(req TranscribeRequest) (jobs.JobRecord
 	}), nil
 }
 
-// ReadTranscript 从 .mote-transcript.json 或标准 .srt 文件加载结构化字幕片段供前端交互编辑。
+// ReadTranscript 从 .transcript.json（兼容旧 .mote-transcript.json）或标准 .srt 文件加载结构化字幕片段供前端交互编辑。
 func ReadTranscript(filePath string) (TranscriptDocument, error) {
 	clean := filepath.Clean(strings.TrimSpace(filePath))
 	raw, err := os.ReadFile(clean)

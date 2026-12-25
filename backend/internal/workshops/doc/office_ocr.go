@@ -25,13 +25,22 @@ type OfficeMetadataResult struct {
 	HasHidden bool              `json:"hasHidden"`
 }
 
+const maxScrubOfficeBytes int64 = 200 * 1024 * 1024
+
+var allowedDocTargetFormats = map[string]bool{
+	"pdf": true, "docx": true, "doc": true, "html": true,
+	"md": true, "markdown": true, "epub": true, "txt": true,
+	"rtf": true, "odt": true, "xlsx": true, "pptx": true,
+}
+
 type OCRResult struct {
-	InputPath  string     `json:"inputPath"`
-	Engine     string     `json:"engine"`
-	PlainText  string     `json:"plainText"`
-	Markdown   string     `json:"markdown"`
-	Blocks     []OCRBlock `json:"blocks"`
-	ElapsedMs  int64      `json:"elapsedMs"`
+	InputPath string     `json:"inputPath"`
+	Engine    string     `json:"engine"`
+	PlainText string     `json:"plainText"`
+	Markdown  string     `json:"markdown"`
+	Blocks    []OCRBlock `json:"blocks"`
+	ElapsedMs int64      `json:"elapsedMs"`
+	Error     string     `json:"error,omitempty"`
 }
 
 type OCRBlock struct {
@@ -89,6 +98,13 @@ func InspectOfficeMetadata(filePath string) (OfficeMetadataResult, error) {
 // ScrubOfficeMetadata 纯 Go 零损坏剥离 .docx/.xlsx/.pptx 中的作者、公司、最后修改人与编辑统计信息。
 func ScrubOfficeMetadata(filePath string) (string, error) {
 	clean := filepath.Clean(strings.TrimSpace(filePath))
+	fi, statErr := os.Stat(clean)
+	if statErr != nil || fi.IsDir() {
+		return "", fmt.Errorf("Office 文件不存在: %s", clean)
+	}
+	if fi.Size() > maxScrubOfficeBytes {
+		return "", fmt.Errorf("Office 文件体积超过 200 MB 安全上限，无法在内存中安全清理元数据")
+	}
 	zr, err := zip.OpenReader(clean)
 	if err != nil {
 		return "", fmt.Errorf("打开 Office 文件失败: %w", err)
@@ -138,6 +154,10 @@ func ScrubOfficeMetadata(filePath string) (string, error) {
 
 	ext := filepath.Ext(clean)
 	outPath := strings.TrimSuffix(clean, ext) + "_scrubbed" + ext
+	if isSameFilePath(clean, outPath) {
+		return "", fmt.Errorf("输出路径不能与源文件相同: %s", outPath)
+	}
+	outPath = deduplicateDocPath(outPath)
 	if err = persistence.AtomicWriteFile(outPath, buf.Bytes(), 0o644); err != nil {
 		return "", err
 	}
@@ -264,9 +284,12 @@ func (r *Runtime) ConvertDocument(ctx context.Context, req ConvertDocRequest) (C
 	if _, err := os.Stat(inPath); err != nil {
 		return ConvertDocResult{}, fmt.Errorf("源文档不存在: %s", inPath)
 	}
-	targetFmt := strings.ToLower(strings.TrimSpace(req.TargetFormat))
+	targetFmt := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(req.TargetFormat)), ".")
 	if targetFmt == "" {
 		targetFmt = "pdf"
+	}
+	if !allowedDocTargetFormats[targetFmt] {
+		return ConvertDocResult{}, fmt.Errorf("不支持的目标文档格式: %s", req.TargetFormat)
 	}
 	outPath := strings.TrimSpace(req.OutputPath)
 	if outPath == "" {
@@ -276,6 +299,10 @@ func (r *Runtime) ConvertDocument(ctx context.Context, req ConvertDocRequest) (C
 		}
 		outPath = strings.TrimSuffix(inPath, filepath.Ext(inPath)) + "_converted" + ext
 	}
+	if isSameFilePath(inPath, outPath) {
+		return ConvertDocResult{}, fmt.Errorf("输出路径不能与源文档相同，避免覆盖原文件")
+	}
+	outPath = deduplicateDocPath(outPath)
 
 	origExt := filepath.Ext(inPath)
 	inExt := strings.ToLower(origExt)

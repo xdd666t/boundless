@@ -219,7 +219,7 @@ export function useAiUpscaleController(port: AiUpscaleHostPort) {
   }, []);
 
   const refreshAvailability = useCallback(async () => {
-    if (!extras) {
+    if (!extras || !extras.isDesktopNative) {
       setLoadingAvail(false);
       return;
     }

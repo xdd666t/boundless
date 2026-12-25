@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Sparkles } from 'lucide-react';
+import { MoteSelect } from '@boundless/workshop-sdk';
 import { OutputActionBar, type OfficeFileItem, type ToolId } from '../../../business';
 import { cn, stripFileExtension } from '../../../shared/utils';
 import {
@@ -230,17 +231,18 @@ export const ExcelCleanTab: React.FC<ExcelCleanTabProps> = ({
           {options.deduplicate && activeSheet && activeSheet.headers.length > 0 && (
             <div className="flex items-center gap-1.5">
               <label htmlFor="excel-dedupe-col" className="text-2xs text-ink-subtle">依据：</label>
-              <select
+              <MoteSelect
                 id="excel-dedupe-col"
+                compact
+                aria-label="去重依据列"
                 value={dedupeSelectVal}
-                onChange={(e) => patch({ dedupeColIndex: e.target.value === 'all' ? null : Number(e.target.value) })}
-                className="om-input w-auto max-w-[160px] py-1 text-2xs"
-              >
-                <option value="all">整行一致</option>
-                {activeSheet.headers.map((h, i) => (
-                  <option key={`${h}-${i}`} value={String(i)}>按「{h}」去重</option>
-                ))}
-              </select>
+                onValueChange={(val) => patch({ dedupeColIndex: val === 'all' ? null : Number(val) })}
+                options={[
+                  { value: 'all', label: '整行一致' },
+                  ...activeSheet.headers.map((h, i) => ({ value: String(i), label: `按「${h}」去重` })),
+                ]}
+                className="max-w-[180px]"
+              />
             </div>
           )}
         </div>

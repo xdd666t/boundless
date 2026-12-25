@@ -8,6 +8,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +19,8 @@ import (
 const (
 	maxRegisteredLocalFiles = 512
 	maxStageUploadBytes     = 512 * 1024 * 1024 // 512 MB per staged file
+	maxStagedFileAge        = 24 * time.Hour
+	jsonContentTypeUTF8     = "application/json; charset=utf-8"
 )
 
 // LocalFileMeta 描述后端签发的受控本地文件句柄（供视频播放、PDF 渲染、图片画布与跨工坊文件接力共享）。
@@ -47,11 +50,57 @@ type LocalFileRegistry struct {
 }
 
 func NewLocalFileRegistry(stageDir string) *LocalFileRegistry {
+	cleanStageDir := strings.TrimSpace(stageDir)
+	if cleanStageDir != "" {
+		cleanupExpiredStagedFiles(cleanStageDir, maxStagedFileAge, time.Now())
+	}
 	return &LocalFileRegistry{
 		byToken:  make(map[string]string),
 		byPath:   make(map[string]string),
 		order:    make([]localFileEntry, 0, 64),
-		stageDir: strings.TrimSpace(stageDir),
+		stageDir: cleanStageDir,
+	}
+}
+
+func isStrictChildOfDir(dir, target string) bool {
+	if strings.TrimSpace(dir) == "" || strings.TrimSpace(target) == "" {
+		return false
+	}
+	absDir, err := filepath.Abs(filepath.Clean(dir))
+	if err != nil {
+		return false
+	}
+	absTarget, err := filepath.Abs(filepath.Clean(target))
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(absDir, absTarget)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false
+	}
+	return true
+}
+
+func cleanupExpiredStagedFiles(stageDir string, maxAge time.Duration, now time.Time) {
+	entries, err := os.ReadDir(stageDir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		candidate := filepath.Join(stageDir, entry.Name())
+		if !isStrictChildOfDir(stageDir, candidate) {
+			continue
+		}
+		info, statErr := os.Lstat(candidate)
+		if statErr != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if now.Sub(info.ModTime()) > maxAge {
+			_ = os.Remove(candidate)
+		}
 	}
 }
 
@@ -72,6 +121,7 @@ func (r *LocalFileRegistry) RegisterPath(absPath string, baseURL string) (LocalF
 		return LocalFileMeta{}, fmt.Errorf("目标为目录而非文件: %s", abs)
 	}
 
+	var evictedPath string
 	normKey := strings.ToLower(filepath.ToSlash(abs))
 	r.mu.Lock()
 	token, exists := r.byPath[normKey]
@@ -83,11 +133,16 @@ func (r *LocalFileRegistry) RegisterPath(absPath string, baseURL string) (LocalF
 		if len(r.order) > maxRegisteredLocalFiles {
 			evict := r.order[0]
 			r.order = r.order[1:]
+			evictedPath = r.byToken[evict.token]
 			delete(r.byToken, evict.token)
 			delete(r.byPath, evict.path)
 		}
 	}
 	r.mu.Unlock()
+
+	if evictedPath != "" && isStrictChildOfDir(r.stageDir, evictedPath) {
+		_ = os.Remove(evictedPath)
+	}
 
 	return buildLocalFileMeta(token, abs, info.Size(), baseURL), nil
 }
@@ -161,6 +216,10 @@ func (s *IPCServer) handleStageFile(w http.ResponseWriter, r *http.Request) {
 		writeStageJSONError(w, http.StatusUnauthorized, "本地会话鉴权失败，请重新连接无界引擎")
 		return
 	}
+	if r.ContentLength > maxStageUploadBytes {
+		writeStageJSONError(w, http.StatusRequestEntityTooLarge, "单文件超出 512MB 暂存上限")
+		return
+	}
 	stageDir := s.fileRegistry.stageDir
 	if stageDir == "" {
 		stageDir = filepath.Join(os.TempDir(), "boundless-staged")
@@ -189,7 +248,11 @@ func (s *IPCServer) handleStageFile(w http.ResponseWriter, r *http.Request) {
 	} else {
 		src = r.Body
 		fileName = r.Header.Get("X-File-Name")
-		if fileName == "" {
+		if fileName != "" {
+			if decoded, err := url.PathUnescape(fileName); err == nil {
+				fileName = decoded
+			}
+		} else {
 			fileName = r.URL.Query().Get("name")
 		}
 	}
@@ -232,12 +295,12 @@ func (s *IPCServer) handleStageFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	meta.Name = safeName
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Type", jsonContentTypeUTF8)
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "file": meta})
 }
 
 func writeStageJSONError(w http.ResponseWriter, status int, msg string) {
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Type", jsonContentTypeUTF8)
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": msg})
 }
@@ -311,7 +374,7 @@ func detectLocalMime(path string) string {
 
 func sanitizeStagedName(raw string) string {
 	base := filepath.Base(strings.TrimSpace(raw))
-	if base == "" || base == "." || base == "/" || base == `\` {
+	if base == "" || base == "." || base == ".." || base == "/" || base == `\` || strings.Trim(base, ". ") == "" {
 		return "dropped-file.bin"
 	}
 	cleaned := strings.Map(func(r rune) rune {
@@ -320,7 +383,8 @@ func sanitizeStagedName(raw string) string {
 		}
 		return r
 	}, base)
-	if cleaned == "" {
+	cleaned = strings.TrimRight(cleaned, ". ")
+	if cleaned == "" || strings.Trim(cleaned, ". ") == "" {
 		return "dropped-file.bin"
 	}
 	return cleaned

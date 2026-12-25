@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Copy, Download } from 'lucide-react';
+import { MoteSelect } from '@boundless/workshop-sdk';
 import { createOfficeFileFromBytes, OutputActionBar, type OfficeFileItem, type ToolId } from '../../../business';
 import { usePlatform } from '../../../shared/platform';
 import { ToggleSwitch } from '../../../shared/ui';
@@ -123,19 +124,16 @@ export const TextMarkdownPreview: React.FC<TextMarkdownPreviewProps> = ({
                 ))}
               </div>
             ) : (
-              <select
+              <MoteSelect
+                compact
                 aria-label="按页筛选预览"
                 value={activePage === 'all' ? 'all' : String(activePage)}
-                onChange={(e) => setActivePage(e.target.value === 'all' ? 'all' : Number(e.target.value))}
-                className="om-input w-auto py-1 text-2xs"
-              >
-                <option value="all">全部（{pages.length} 页）</option>
-                {pages.map((p) => (
-                  <option key={p.pageNum} value={String(p.pageNum)}>
-                    第 {p.pageNum} 页
-                  </option>
-                ))}
-              </select>
+                onValueChange={(val) => setActivePage(val === 'all' ? 'all' : Number(val))}
+                options={[
+                  { value: 'all', label: `全部（${pages.length} 页）` },
+                  ...pages.map((p) => ({ value: String(p.pageNum), label: `第 ${p.pageNum} 页` })),
+                ]}
+              />
             )
           )}
         </div>

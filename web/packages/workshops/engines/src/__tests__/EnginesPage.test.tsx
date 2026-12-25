@@ -394,7 +394,8 @@ describe("EnginesPage", () => {
     );
   });
 
-  it("allows clicking installing status button to open job drawer and retries on load failure", async () => {
+  it("shows inline job progress, cancels installing engine via jobs.cancel, opens drawer via queue button, and avoids false SHA-256 toast", async () => {
+    const infoSpy = vi.spyOn(moteToast, "info").mockImplementation(() => "i1");
     const { renderPage, openJobDrawer, emitTopic, callSpy } = createEnginesTestHarness({
       failInitialLoad: true,
     });
@@ -405,9 +406,43 @@ describe("EnginesPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "重新加载" }));
     expect(await screen.findByTestId("engine-card-upscayl-ncnn")).toBeTruthy();
 
-    // 点击正在拉取中的按钮可直接打开任务抽屉查看实时进度
-    fireEvent.click(screen.getByRole("button", { name: "查看进度" }));
+    // 推送运行中任务进度后，卡片原地展示进度条、stage/detail 与百分比
+    emitTopic("jobs.updated", {
+      job: {
+        id: "job_upscayl_1",
+        kind: "engine.install",
+        title: "安装引擎 · Real-ESRGAN",
+        status: "running",
+        progress: 42,
+        stage: "下载中",
+        detail: "21.0 / 50.0 MB",
+        outputPath: "",
+        errorMessage: "",
+        createdAt: 1,
+        updatedAt: 2,
+      },
+    });
+    const progressEl = await screen.findByTestId("engine-progress-upscayl-ncnn");
+    expect(progressEl.textContent).toContain("下载中");
+    expect(progressEl.textContent).toContain("42%");
+    expect(progressEl.textContent).toContain("21.0 / 50.0 MB");
+
+    // 点击「队列」可打开任务抽屉
+    fireEvent.click(screen.getByRole("button", { name: "队列" }));
     expect(openJobDrawer).toHaveBeenCalledTimes(1);
+
+    // 点击「取消」调用 jobs.cancel
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    await waitFor(() => {
+      expect(callSpy).toHaveBeenCalledWith("jobs.cancel", { jobId: "job_upscayl_1" });
+    });
+
+    // 安装按钮提交提示不得虚标 SHA-256 校验
+    fireEvent.click(screen.getByRole("button", { name: "安装" }));
+    await waitFor(() => {
+      expect(infoSpy).toHaveBeenCalledWith("已提交后台下载任务", expect.anything());
+    });
+    expect(infoSpy.mock.calls.some(([msg]) => String(msg).includes("SHA-256"))).toBe(false);
 
     // 对应后台安装任务被取消时，应自动触发兜底 rescan 同步状态
     emitTopic("jobs.updated", {
@@ -416,6 +451,8 @@ describe("EnginesPage", () => {
     await waitFor(() => {
       expect(callSpy).toHaveBeenCalledWith("engines.rescan", {});
     });
+
+    infoSpy.mockRestore();
   });
 
   it("reports engine-specific probe feedback for LibreOffice when missing and when detected", async () => {

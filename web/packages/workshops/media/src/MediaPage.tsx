@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { Cpu, Download, Film, Layers, Mic } from "lucide-react";
 import { useAppEnvironment, useAvailabilityQuery, useTraceState } from "@boundless/workshop-sdk";
 import { MediaTraceKeys } from "./generated/traceKeys";
@@ -8,6 +8,7 @@ import type { JobRecord } from "@boundless/workshop-sdk";
 import { MoteBadge, MoteSegmentedTabs, showMoteToast } from "@boundless/workshop-sdk";
 import { ConcatGifTab } from "./ConcatGifTab";
 import { FFmpegStudioTab } from "./FFmpegStudioTab";
+import { useMediaNarrowViewport } from "./MediaParamPanel";
 import type { MediaAvailability } from "./mediaTypes";
 import { SherpaStudioTab } from "./SherpaStudioTab";
 import { YtdlpStudioTab } from "./YtdlpStudioTab";
@@ -35,6 +36,23 @@ const DEFAULT_AVAIL: MediaAvailability = {
 export const MediaPage: React.FC = () => {
   const env = useAppEnvironment();
   const nav = useMoteNavigation();
+
+  const subscribeNative = useCallback(
+    (listener: () => void) =>
+      typeof env.backend.subscribeNativeState === "function"
+        ? env.backend.subscribeNativeState(listener)
+        : () => {},
+    [env.backend],
+  );
+  const getNativeSnapshot = useCallback(
+    () =>
+      typeof env.backend.isNativeBackendAvailable === "function"
+        ? env.backend.isNativeBackendAvailable()
+        : true,
+    [env.backend],
+  );
+  const nativeBackend = useSyncExternalStore(subscribeNative, getNativeSnapshot, getNativeSnapshot);
+  const isNarrow = useMediaNarrowViewport();
 
   const [tab, setTab] = useTraceState<MediaTab>(MediaTraceKeys.mediaActiveTab, normalizeMediaTab);
   const availQuery = useAvailabilityQuery("media.availability", {
@@ -109,6 +127,10 @@ export const MediaPage: React.FC = () => {
   }, [nav, nav.pendingRelay, files]);
 
   const handleAddMediaFiles = async () => {
+    if (!nativeBackend) {
+      showMoteToast("当前为纯 Web 模式，该操作需连接本地引擎后使用");
+      return;
+    }
     try {
       const res = await env.backend.call("host.pickFiles", {
         title: "选择本地音视频文件（支持多选批处理）",
@@ -130,7 +152,7 @@ export const MediaPage: React.FC = () => {
         }
       }
     } catch {
-      showMoteToast("请直接将音视频文件拖入窗口");
+      showMoteToast("未能打开本地文件选择器，请重试或拖入音视频文件");
     }
   };
 
@@ -157,25 +179,29 @@ export const MediaPage: React.FC = () => {
   return (
     <div className="flex h-full w-full flex-col overflow-hidden">
       <div
-        className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-2"
+        data-testid="media-topbar"
+        className="flex h-12 shrink-0 flex-nowrap items-center justify-between gap-2 overflow-x-auto px-3 sm:px-4"
         style={{ backgroundColor: "var(--mote-surface)", borderBottom: "1px solid var(--mote-border)" }}
       >
-        <MoteSegmentedTabs
-          variant="subtle"
-          value={tab}
-          onChange={setTab}
-          items={[
-            { id: "ffmpeg", label: "剪辑与 GPU 压制", icon: <Film size={13} />, testId: "media-tab-ffmpeg" },
-            { id: "concat_gif", label: "拼接与动图", icon: <Layers size={13} />, testId: "media-tab-concat-gif" },
-            { id: "ytdlp", label: "yt-dlp 下载", icon: <Download size={13} />, testId: "media-tab-ytdlp" },
-            { id: "sherpa", label: "离线转写 & 字幕", icon: <Mic size={13} />, testId: "media-tab-sherpa" },
-          ]}
-        />
+        <div className="shrink-0">
+          <MoteSegmentedTabs
+            variant="subtle"
+            className="flex-nowrap"
+            value={tab}
+            onChange={setTab}
+            items={[
+              { id: "ffmpeg", label: "剪辑与 GPU 压制", icon: <Film size={13} />, testId: "media-tab-ffmpeg" },
+              { id: "concat_gif", label: "拼接与动图", icon: <Layers size={13} />, testId: "media-tab-concat-gif" },
+              { id: "ytdlp", label: "yt-dlp 下载", icon: <Download size={13} />, testId: "media-tab-ytdlp" },
+              { id: "sherpa", label: "离线转写 & 字幕", icon: <Mic size={13} />, testId: "media-tab-sherpa" },
+            ]}
+          />
+        </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-          {avail.hwEncoders.length > 0 && (
+        <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
+          {avail.hwEncoders.length > 0 && !isNarrow && (
             <MoteBadge tone="success" dot>
-              <span className="inline-flex items-center gap-1">
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
                 <Cpu size={10} /> GPU {avail.hwEncoders[0]?.split("_")[1]?.toUpperCase()}
               </span>
             </MoteBadge>
@@ -184,18 +210,20 @@ export const MediaPage: React.FC = () => {
             <button
               key={eng.id}
               type="button"
+              title={`${eng.label}：${eng.ready ? "已就绪" : "未安装"}`}
+              aria-label={`${eng.label}${eng.ready ? "已就绪" : "未安装"}`}
               onClick={() => nav.navigate(MainRouteIds.engines, { highlightEngineId: eng.id })}
-              className="mote-focus-ring inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[11px] font-medium cursor-pointer transition-colors hover:bg-[var(--mote-surface-hover)]"
+              className="mote-focus-ring inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2 text-[11px] font-medium cursor-pointer transition-colors hover:bg-[var(--mote-surface-hover)] sm:px-2.5"
               style={{
                 backgroundColor: "var(--mote-surface-subtle)",
                 color: eng.ready ? "var(--mote-text-primary)" : "var(--mote-text-tertiary)",
               }}
             >
               <span
-                className="h-1.5 w-1.5 rounded-full"
+                className="h-1.5 w-1.5 shrink-0 rounded-full"
                 style={{ backgroundColor: eng.ready ? "var(--mote-success)" : "var(--mote-warning)" }}
               />
-              <span>{eng.label}</span>
+              {!isNarrow && <span>{eng.label}</span>}
             </button>
           ))}
         </div>
@@ -204,6 +232,7 @@ export const MediaPage: React.FC = () => {
       <div className="min-h-0 flex-1 overflow-hidden">
         {tab === "ffmpeg" && (
           <FFmpegStudioTab
+            nativeBackend={nativeBackend}
             avail={avail}
             files={files}
             activeIndex={activeIndex}
@@ -215,6 +244,7 @@ export const MediaPage: React.FC = () => {
         )}
         {tab === "concat_gif" && (
           <ConcatGifTab
+            nativeBackend={nativeBackend}
             ffmpegReady={avail.ffmpegReady}
             files={files}
             activeIndex={activeIndex}
@@ -223,9 +253,10 @@ export const MediaPage: React.FC = () => {
             onAddFiles={() => void handleAddMediaFiles()}
           />
         )}
-        {tab === "ytdlp" && <YtdlpStudioTab avail={avail} initialUrl={ytInitialUrl} />}
+        {tab === "ytdlp" && <YtdlpStudioTab nativeBackend={nativeBackend} avail={avail} initialUrl={ytInitialUrl} />}
         {tab === "sherpa" && (
           <SherpaStudioTab
+            nativeBackend={nativeBackend}
             avail={avail}
             activeFile={files[activeIndex] ?? files[0] ?? null}
             latestSrtEvent={latestSrtEvent}

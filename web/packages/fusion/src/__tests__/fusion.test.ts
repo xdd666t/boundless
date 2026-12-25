@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   BoundlessHostClient,
   BOUNDLESS_PROTOCOL_VERSION,
@@ -6,6 +6,7 @@ import {
   matchBoundlessDroppedFiles,
   matchBoundlessFileTrayTargets,
   mountBoundlessWorkshop,
+  normalizeBoundlessEndpoint,
   renderBoundlessIconSvg,
   sniffBoundlessSmartText,
   type BoundlessManifest,
@@ -82,6 +83,188 @@ const LIGHT_THEME: BoundlessThemeTokens = {
 };
 
 describe("@boundless/fusion host SDK", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("normalizes endpoints by stripping duplicate slashes, manifest path, query, and hash", () => {
+    expect(
+      normalizeBoundlessEndpoint("http://127.0.0.1:18280//boundless/manifest.json/?x=1#y"),
+    ).toBe("http://127.0.0.1:18280");
+    expect(
+      normalizeBoundlessEndpoint("https://example.com/sub//boundless/manifest.json?token=abc#top"),
+    ).toBe("https://example.com/sub");
+    expect(normalizeBoundlessEndpoint("http://127.0.0.1:18280/?foo=bar#hash")).toBe(
+      "http://127.0.0.1:18280",
+    );
+    expect(() => normalizeBoundlessEndpoint("   ")).toThrow("Boundless 服务地址不能为空");
+    expect(() => normalizeBoundlessEndpoint("ftp://127.0.0.1:18280")).toThrow(
+      "请输入以 http:// 或 https:// 开头的服务地址",
+    );
+  });
+
+  it("rejects 401/403 during native auth precheck without entering mounted state", async () => {
+    const createAuthFetch = (status: number) =>
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/boundless/manifest.json")) {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => "application/json" },
+            json: async () => MOCK_MANIFEST,
+          };
+        }
+        expect(url).toBe("http://127.0.0.1:18280/api/rpc");
+        const hdrs = (init?.headers ?? {}) as Record<string, string>;
+        expect(hdrs["X-Boundless-Token"]).toBe("bad-token");
+        expect(JSON.parse(String(init?.body))).toMatchObject({ method: "host.status" });
+        return {
+          ok: status >= 200 && status < 300,
+          status,
+          headers: { get: () => "application/json" },
+          json: async () => ({ ok: false, error: { code: "UNAUTHORIZED", message: "bad" } }),
+        };
+      }) as unknown as typeof fetch;
+
+    const client = new BoundlessHostClient();
+    const res401 = await client.connect({
+      endpoint: "http://127.0.0.1:18280",
+      sessionToken: "bad-token",
+      fetchImpl: createAuthFetch(401),
+    });
+    expect(res401.status).toBe("error");
+    expect(res401.manifest).toBeNull();
+    expect(res401.error).toBe("访问令牌无效或缺失，请核对后重试");
+
+    // 已有健康会话时切换到 403 端点 -> 保留健康会话且写 switchError
+    const healthyFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/boundless/manifest.json")) {
+        return { ok: true, status: 200, json: async () => MOCK_MANIFEST };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true, result: { nativeBackend: true } }) };
+    }) as unknown as typeof fetch;
+    await client.connect({
+      endpoint: "http://127.0.0.1:18280",
+      sessionToken: "good-token",
+      fetchImpl: healthyFetch,
+    });
+    const after403 = await client.connect({
+      endpoint: "http://127.0.0.1:18281",
+      sessionToken: "wrong-token",
+      fetchImpl: vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).endsWith("/boundless/manifest.json")) {
+          return { ok: true, status: 200, json: async () => MOCK_MANIFEST };
+        }
+        return { ok: false, status: 403, json: async () => ({ ok: false }) };
+      }) as unknown as typeof fetch,
+    });
+    expect(after403.status).toBe("mounted");
+    expect(after403.endpoint).toBe("http://127.0.0.1:18280");
+    expect(after403.sessionToken).toBe("good-token");
+    expect(after403.switchError).toBe("访问令牌无效或缺失，请核对后重试");
+  });
+
+  it("drops stale concurrent connect responses, honors empty enabledWorkshopIds, and keys dedupe properly", async () => {
+    let resolveA!: (value: unknown) => void;
+    let resolveB!: (value: unknown) => void;
+    const manifestA: BoundlessManifest = { ...MOCK_MANIFEST, version: "0.0.1" };
+    const manifestB: BoundlessManifest = { ...MOCK_MANIFEST, version: "0.9.9" };
+
+    const slowFetchA = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveA = resolve;
+        }),
+    ) as unknown as typeof fetch;
+    const fastFetchB = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveB = resolve;
+        }),
+    ) as unknown as typeof fetch;
+
+    const client = new BoundlessHostClient();
+    const pA = client.connect({
+      endpoint: "http://127.0.0.1:18280",
+      verifyAuth: false,
+      fetchImpl: slowFetchA,
+    });
+    const pB = client.connect({
+      endpoint: "http://127.0.0.1:18281",
+      verifyAuth: false,
+      enabledWorkshopIds: [],
+      fetchImpl: fastFetchB,
+    });
+
+    resolveB({ ok: true, status: 200, json: async () => manifestB });
+    await pB;
+    expect(client.getSnapshot().endpoint).toBe("http://127.0.0.1:18281");
+    expect(client.getSnapshot().manifest?.version).toBe("0.9.9");
+    // 显式传 enabledWorkshopIds: [] 必须保持全部未勾选，不能误重置为全选
+    expect(client.getSnapshot().enabledWorkshopIds).toEqual([]);
+    expect(client.getSnapshot().activeWorkshops).toEqual([]);
+
+    resolveA({ ok: true, status: 200, json: async () => manifestA });
+    await pA;
+    // 慢 A 的过期响应不得覆盖快 B
+    expect(client.getSnapshot().endpoint).toBe("http://127.0.0.1:18281");
+    expect(client.getSnapshot().manifest?.version).toBe("0.9.9");
+
+    // 同一端点但不同 token / enabledWorkshopIds 必须区分去重键
+    let calls = 0;
+    const sharedFetch = vi.fn(async () => {
+      calls += 1;
+      await new Promise((r) => setTimeout(r, 15));
+      return { ok: true, status: 200, json: async () => MOCK_MANIFEST };
+    }) as unknown as typeof fetch;
+
+    await Promise.all([
+      client.connect({
+        endpoint: "http://127.0.0.1:18280",
+        sessionToken: "t1",
+        verifyAuth: false,
+        enabledWorkshopIds: ["vision"],
+        fetchImpl: sharedFetch,
+      }),
+      client.connect({
+        endpoint: "http://127.0.0.1:18280",
+        sessionToken: "t2",
+        verifyAuth: false,
+        enabledWorkshopIds: ["vision"],
+        fetchImpl: sharedFetch,
+      }),
+      client.connect({
+        endpoint: "http://127.0.0.1:18280",
+        sessionToken: "t1",
+        verifyAuth: false,
+        enabledWorkshopIds: [],
+        fetchImpl: sharedFetch,
+      }),
+    ]);
+    expect(calls).toBe(3);
+
+    // 飞行途中 uninstall() 后，过期 connect 不得幽灵复活
+    let resolveLate!: (value: unknown) => void;
+    const lateFetch = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveLate = resolve;
+        }),
+    ) as unknown as typeof fetch;
+    const latePromise = client.connect({
+      endpoint: "http://127.0.0.1:18282",
+      verifyAuth: false,
+      fetchImpl: lateFetch,
+    });
+    client.uninstall();
+    resolveLate({ ok: true, status: 200, json: async () => MOCK_MANIFEST });
+    await latePromise;
+    expect(client.getSnapshot().status).toBe("unmounted");
+  });
+
   it("discovers manifest, manages workshop toggles, and uninstalls cleanly", async () => {
     const fetchMock = vi.fn(async () => ({
       ok: true,
@@ -206,6 +389,29 @@ describe("@boundless/fusion host SDK", () => {
     );
     expect(hits[0]?.targetWorkshopId).toBe("media");
 
+    const sysWorkshops: BoundlessManifest["workshops"] = [
+      {
+        id: "sysgeek",
+        label: "极客开发",
+        shortLabel: "极客",
+        description: "开发工具",
+        iconKey: "terminal",
+        order: 50,
+        defaultPinned: false,
+        requiresNativeBackend: false,
+        keywords: ["color", "base64"],
+        entryPath: "/?workshop=sysgeek&embedded=1",
+        smartSniffPresets: ["color", "base64"],
+      },
+    ];
+    const colorHits = sniffBoundlessSmartText(sysWorkshops, "#2563EB");
+    expect(colorHits[0]).toMatchObject({ kind: "color", copyValue: "#2563EB", targetWorkshopId: "sysgeek" });
+    const b64Input = btoa("Hello Boundless SDK!");
+    const b64Hits = sniffBoundlessSmartText(sysWorkshops, b64Input);
+    expect(b64Hits[0]).toMatchObject({ kind: "base64", copyValue: "Hello Boundless SDK!", targetWorkshopId: "sysgeek" });
+    expect(sniffBoundlessSmartText(sysWorkshops, "hello")).toEqual([]);
+    expect(sniffBoundlessSmartText(sysWorkshops, "ThisIsNotBase64!!") ).toEqual([]);
+
     const docWorkshops: BoundlessManifest["workshops"] = [
       {
         id: "doc",
@@ -319,6 +525,84 @@ describe("@boundless/fusion host SDK", () => {
 
     handle.destroy();
     expect(host.children.length).toBe(0);
+    host.remove();
+  });
+
+  it("times out unready iframe with retry recovery, removes skeleton after ready, and delivers queued subTab/highlight", () => {
+    vi.useFakeTimers();
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const onError = vi.fn();
+    const onReady = vi.fn();
+
+    const handle = mountBoundlessWorkshop(host, {
+      endpoint: "http://127.0.0.1:18280",
+      workshop: MOCK_MANIFEST.workshops[0]!,
+      nativeBackend: true,
+      theme: LIGHT_THEME,
+      readyTimeoutMs: 500,
+      callbacks: { onError, onReady },
+    });
+
+    // 在 ready 前排队 subTab 与 highlightEngineId
+    handle.navigateSubTab("upscale", "upscayl-ncnn");
+
+    const initialChannel = handle.channel;
+    vi.advanceTimersByTime(500);
+
+    expect(onError).toHaveBeenCalledTimes(1);
+    const skeleton = host.querySelector("[data-boundless-skeleton='vision']") as HTMLElement;
+    expect(skeleton.getAttribute("role")).toBe("alert");
+    expect(skeleton.textContent).toContain("超时");
+    const retryBtn = host.querySelector("[data-boundless-retry='vision']") as HTMLButtonElement;
+    expect(retryBtn.style.display).toBe("inline-flex");
+
+    // 点击重试应重建 iframe 与 channel，并保留排队中的 subTab 与 highlightEngineId
+    retryBtn.click();
+    expect(handle.channel).not.toBe(initialChannel);
+    expect(skeleton.getAttribute("role")).toBeNull();
+    expect(retryBtn.style.display).toBe("none");
+
+    const postMessageSpy = vi.fn();
+    Object.defineProperty(handle.iframe, "contentWindow", {
+      value: { postMessage: postMessageSpy },
+      configurable: true,
+    });
+
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: "http://127.0.0.1:18280",
+        source: handle.iframe.contentWindow as Window,
+        data: { type: "boundless:ready", channel: handle.channel, workshopId: "vision" },
+      }),
+    );
+
+    expect(onReady).toHaveBeenCalledWith("vision");
+    expect(postMessageSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "boundless:init",
+        initialSubTab: "upscale",
+        highlightEngineId: "upscayl-ncnn",
+      }),
+      "http://127.0.0.1:18280",
+      [],
+    );
+    expect(postMessageSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "boundless:navigate-subtab",
+        subTab: "upscale",
+        highlightEngineId: "upscayl-ncnn",
+      }),
+      "http://127.0.0.1:18280",
+      undefined,
+    );
+
+    // ready 后立即设 aria-hidden，160ms 淡出后物理移除骨架节点
+    expect(skeleton.getAttribute("aria-hidden")).toBe("true");
+    vi.advanceTimersByTime(160);
+    expect(host.querySelector("[data-boundless-skeleton='vision']")).toBeNull();
+
+    handle.destroy();
     host.remove();
   });
 });

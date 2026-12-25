@@ -8,6 +8,8 @@ web/apps/*/dist/
 web/packages/*/dist/
 web/packages/*/.tsbuild/
 web/packages/*/*/.tsbuild/
+web/packages/*/src/*.d.ts
+web/packages/*/src/*.d.ts.map
 web/apps/workshop-runtime/public/cmaps/
 web/apps/workshop-runtime/public/standard_fonts/
 

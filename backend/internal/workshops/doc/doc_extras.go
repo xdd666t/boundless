@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -37,6 +38,8 @@ type BatchOCRResult struct {
 	Items     []OCRResult `json:"items"`
 	Merged    string      `json:"merged"`
 	ElapsedMs int64       `json:"elapsedMs"`
+	Succeeded int         `json:"succeeded,omitempty"`
+	Failed    int         `json:"failed,omitempty"`
 }
 
 // SaveBlob 将前端生成的 PDF / DOCX / XLSX / PPTX / HTML / ZIP 原子写入本地磁盘。
@@ -65,7 +68,7 @@ func (r *Runtime) SaveBlob(req SaveDocBlobRequest) (SaveDocBlobResult, error) {
 		}
 	}
 	if targetDir == "" {
-		targetDir = filepath.Join(os.TempDir(), "mote-doc-exports")
+		targetDir = filepath.Join(os.TempDir(), "boundless-doc-exports")
 	}
 	if err := os.MkdirAll(targetDir, 0o755); err != nil {
 		return SaveDocBlobResult{}, fmt.Errorf("创建输出目录失败: %w", err)
@@ -120,7 +123,7 @@ func (r *Runtime) CompileTypstPreview(ctx context.Context, source string) (Typst
 	}, nil
 }
 
-// RunOCRBatch 批量调用 PaddleOCR-json 识别多张图片并返回汇总纯文本。
+// RunOCRBatch 批量调用 PaddleOCR-json 识别多张图片并返回汇总纯文本（单图失败时保留已成功结果并记录条目错误）。
 func (r *Runtime) RunOCRBatch(ctx context.Context, imagePaths []string) (BatchOCRResult, error) {
 	if len(imagePaths) == 0 {
 		return BatchOCRResult{}, fmt.Errorf("请至少提供一张待识别图片")
@@ -128,21 +131,44 @@ func (r *Runtime) RunOCRBatch(ctx context.Context, imagePaths []string) (BatchOC
 	t0 := time.Now()
 	items := make([]OCRResult, 0, len(imagePaths))
 	mergedParts := make([]string, 0, len(imagePaths))
-	for idx, p := range imagePaths {
+	succeeded, failed := 0, 0
+	var firstErr error
+	for _, p := range imagePaths {
 		if ctx.Err() != nil {
 			return BatchOCRResult{}, ctx.Err()
 		}
 		res, err := r.RunOfflineOCR(ctx, p)
 		if err != nil {
-			return BatchOCRResult{}, fmt.Errorf("第 %d 张识别失败 (%s): %w", idx+1, filepath.Base(p), err)
+			failed++
+			if firstErr == nil {
+				firstErr = err
+			}
+			items = append(items, OCRResult{
+				InputPath: filepath.Clean(strings.TrimSpace(p)),
+				Engine:    "PaddleOCR-json",
+				Blocks:    []OCRBlock{},
+				Error:     err.Error(),
+			})
+			continue
 		}
+		succeeded++
 		items = append(items, res)
 		mergedParts = append(mergedParts, fmt.Sprintf("--- %s ---\n%s", filepath.Base(p), res.PlainText))
+	}
+	if succeeded == 0 && firstErr != nil {
+		return BatchOCRResult{
+			Items:     items,
+			ElapsedMs: time.Since(t0).Milliseconds(),
+			Succeeded: 0,
+			Failed:    failed,
+		}, firstErr
 	}
 	return BatchOCRResult{
 		Items:     items,
 		Merged:    strings.Join(mergedParts, "\n\n"),
 		ElapsedMs: time.Since(t0).Milliseconds(),
+		Succeeded: succeeded,
+		Failed:    failed,
 	}, nil
 }
 
@@ -193,9 +219,22 @@ func sanitizeDocName(name string) string {
 	base = strings.NewReplacer(":", "_", "*", "_", "?", "_", "\"", "_", "<", "_", ">", "_", "|", "_").Replace(b.String())
 	base = strings.TrimRight(base, ". ")
 	if base == "" || base == "." || base == ".." {
-		return "mote_document.pdf"
+		return "boundless_document.pdf"
 	}
 	return base
+}
+
+func isSameFilePath(a, b string) bool {
+	absA, errA := filepath.Abs(strings.TrimSpace(a))
+	absB, errB := filepath.Abs(strings.TrimSpace(b))
+	if errA != nil || errB != nil {
+		absA = filepath.Clean(strings.TrimSpace(a))
+		absB = filepath.Clean(strings.TrimSpace(b))
+	}
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(absA, absB)
+	}
+	return absA == absB
 }
 
 func deduplicateDocPath(candidate string) string {
@@ -210,5 +249,5 @@ func deduplicateDocPath(candidate string) string {
 			return next
 		}
 	}
-	return candidate
+	return fmt.Sprintf("%s_%d%s", stem, time.Now().UnixNano(), ext)
 }

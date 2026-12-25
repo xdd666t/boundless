@@ -16,6 +16,8 @@
   --demo-muted: #526075;
   --demo-tertiary: #5b6678;
   --demo-accent: #2563eb;
+  --demo-accent-solid-bg: #2563eb;
+  --demo-accent-solid-fg: #ffffff;
   --demo-accent-text: color-mix(in srgb, var(--demo-accent) 72%, #0f172a);
   --demo-success-bg: rgba(22, 163, 74, 0.12);
   --demo-success-fg: #166534;
@@ -23,6 +25,9 @@
   --demo-warning-fg: #92400e;
   --demo-danger-bg: rgba(225, 29, 72, 0.10);
   --demo-danger-fg: #b91c1c;
+  --demo-danger-solid-bg: #b91c1c;
+  --demo-danger-solid-hover: #991b1b;
+  --demo-danger-solid-fg: #ffffff;
   --demo-info-bg: color-mix(in srgb, var(--demo-accent) 8%, transparent);
   --demo-info-border: color-mix(in srgb, var(--demo-accent) 24%, transparent);
   --demo-backdrop: rgba(15, 23, 42, 0.42);
@@ -43,6 +48,8 @@
   --demo-muted: #b8c7dc;
   --demo-tertiary: #8899b3;
   --demo-accent: #3b82f6;
+  --demo-accent-solid-bg: #2563eb;
+  --demo-accent-solid-fg: #ffffff;
   --demo-accent-text: color-mix(in srgb, var(--demo-accent) 42%, #ffffff);
   --demo-success-bg: rgba(34, 197, 94, 0.17);
   --demo-success-fg: #4ade80;
@@ -50,6 +57,9 @@
   --demo-warning-fg: #fbbf24;
   --demo-danger-bg: rgba(244, 63, 94, 0.18);
   --demo-danger-fg: #fb7185;
+  --demo-danger-solid-bg: #be123c;
+  --demo-danger-solid-hover: #9f1239;
+  --demo-danger-solid-fg: #ffffff;
   --demo-info-bg: color-mix(in srgb, var(--demo-accent) 14%, transparent);
   --demo-info-border: color-mix(in srgb, var(--demo-accent) 32%, transparent);
   --demo-backdrop: rgba(6, 9, 15, 0.72);
@@ -119,6 +129,16 @@ body,
 
 .demo-hover-btn:hover:not(:disabled) {
   background-color: var(--demo-hover);
+}
+
+.demo-danger-solid-btn {
+  background-color: var(--demo-danger-solid-bg);
+  color: var(--demo-danger-solid-fg);
+  transition: background-color 120ms ease, opacity 120ms ease;
+}
+
+.demo-danger-solid-btn:hover:not(:disabled) {
+  background-color: var(--demo-danger-solid-hover);
 }
 
 .demo-nav-row {

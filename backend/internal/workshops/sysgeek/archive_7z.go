@@ -3,6 +3,7 @@ package sysgeek
 import (
 	"archive/zip"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	netutil "github.com/xdd666t/boundless/backend/internal/core/http"
 	"github.com/xdd666t/boundless/backend/internal/core/process"
 )
 
@@ -35,6 +37,7 @@ type ArchiveExtractRequest struct {
 	ArchivePath string `json:"archivePath"`
 	OutputDir   string `json:"outputDir,omitempty"`
 	Password    string `json:"password,omitempty"`
+	Overwrite   bool   `json:"overwrite,omitempty"`
 }
 
 type ArchiveCreateRequest struct {
@@ -193,7 +196,46 @@ func (r *Runtime) ExtractArchive(ctx context.Context, req ArchiveExtractRequest)
 	}
 
 	if bin, ok := r.lookupBinary("7zz"); ok {
-		args := []string{"x", "-y", "-o" + outDir}
+		if !req.Overwrite {
+			listArgs := []string{"l", "-slt", "-ba"}
+			if req.Password != "" {
+				listArgs = append(listArgs, "-p"+req.Password)
+			} else {
+				listArgs = append(listArgs, "-p-")
+			}
+			listArgs = append(listArgs, clean)
+			listOut, listErr := process.RunOneShot(ctx, process.StartOptions{
+				Name:       "7zz-list",
+				Executable: bin,
+				Args:       listArgs,
+			})
+			entries, _ := parse7zSLT(listOut)
+			if listErr != nil && len(entries) == 0 {
+				return ArchiveActionResult{}, fmt.Errorf("7zz 预检归档清单失败: %w (%s)", listErr, strings.TrimSpace(listOut))
+			}
+			absOut, absErr := filepath.Abs(outDir)
+			if absErr != nil {
+				return ArchiveActionResult{}, absErr
+			}
+			for _, ent := range entries {
+				if ent.IsDir {
+					continue
+				}
+				dest := filepath.Join(absOut, filepath.FromSlash(ent.Path))
+				rel, relErr := filepath.Rel(absOut, dest)
+				if relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(rel) {
+					return ArchiveActionResult{}, fmt.Errorf("检测到恶意路径穿越条目: %s", ent.Path)
+				}
+				if _, statErr := os.Stat(dest); statErr == nil {
+					return ArchiveActionResult{}, fmt.Errorf("目标文件已存在，已拒绝覆盖: %s", ent.Path)
+				}
+			}
+		}
+		overwriteFlag := "-aos"
+		if req.Overwrite {
+			overwriteFlag = "-y"
+		}
+		args := []string{"x", overwriteFlag, "-o" + outDir}
 		if req.Password != "" {
 			args = append(args, "-p"+req.Password)
 		} else {
@@ -224,50 +266,76 @@ func (r *Runtime) ExtractArchive(ctx context.Context, req ArchiveExtractRequest)
 		return ArchiveActionResult{}, err
 	}
 	const maxSingleEntryBytes = 512 * 1024 * 1024
-	for _, f := range zr.File {
+	if err := extractZipEntries(zr.File, absOut, req.Overwrite, maxSingleEntryBytes, netutil.MaxExtractFiles, netutil.MaxExtractTotalBytes); err != nil {
+		return ArchiveActionResult{}, err
+	}
+	return ArchiveActionResult{OutputPath: outDir, EngineUsed: "builtin-zip", Detail: "已安全解压 ZIP（含路径穿越防护）"}, nil
+}
+
+func extractZipEntries(files []*zip.File, absOut string, overwrite bool, maxSingleBytes int64, maxFiles int, maxTotalBytes int64) error {
+	var fileCount int
+	var totalBytes int64
+	for _, f := range files {
 		if strings.HasPrefix(f.Name, "/") || strings.HasPrefix(f.Name, "\\") || filepath.IsAbs(f.Name) {
-			return ArchiveActionResult{}, fmt.Errorf("检测到恶意绝对路径条目: %s", f.Name)
+			return fmt.Errorf("检测到恶意绝对路径条目: %s", f.Name)
 		}
 		dest := filepath.Join(absOut, filepath.FromSlash(f.Name))
 		rel, relErr := filepath.Rel(absOut, dest)
 		if relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(rel) {
-			return ArchiveActionResult{}, fmt.Errorf("检测到恶意路径穿越条目: %s", f.Name)
+			return fmt.Errorf("检测到恶意路径穿越条目: %s", f.Name)
 		}
 		if f.FileInfo().IsDir() {
 			if mkErr := os.MkdirAll(dest, 0o755); mkErr != nil {
-				return ArchiveActionResult{}, mkErr
+				return mkErr
 			}
 			continue
 		}
+		fileCount++
+		if maxFiles > 0 && fileCount > maxFiles {
+			return fmt.Errorf("归档文件数超出内置安全上限 (%d)", maxFiles)
+		}
 		if mkErr := os.MkdirAll(filepath.Dir(dest), 0o755); mkErr != nil {
-			return ArchiveActionResult{}, mkErr
+			return mkErr
+		}
+		openFlags := os.O_CREATE | os.O_WRONLY | os.O_EXCL
+		if overwrite {
+			openFlags = os.O_CREATE | os.O_WRONLY | os.O_TRUNC
+		}
+		outFile, createErr := os.OpenFile(dest, openFlags, 0o644)
+		if createErr != nil {
+			if errors.Is(createErr, os.ErrExist) {
+				return fmt.Errorf("目标文件已存在，已拒绝覆盖: %s", rel)
+			}
+			return createErr
 		}
 		rc, openErr := f.Open()
 		if openErr != nil {
-			return ArchiveActionResult{}, openErr
+			_ = outFile.Close()
+			_ = os.Remove(dest)
+			return openErr
 		}
-		outFile, createErr := os.Create(dest)
-		if createErr != nil {
-			_ = rc.Close()
-			return ArchiveActionResult{}, createErr
-		}
-		written, copyErr := io.Copy(outFile, io.LimitReader(rc, maxSingleEntryBytes+1))
+		written, copyErr := io.Copy(outFile, io.LimitReader(rc, maxSingleBytes+1))
 		_ = rc.Close()
 		closeErr := outFile.Close()
 		if copyErr != nil {
 			_ = os.Remove(dest)
-			return ArchiveActionResult{}, copyErr
+			return copyErr
 		}
 		if closeErr != nil {
 			_ = os.Remove(dest)
-			return ArchiveActionResult{}, closeErr
+			return closeErr
 		}
-		if written > maxSingleEntryBytes {
+		if written > maxSingleBytes {
 			_ = os.Remove(dest)
-			return ArchiveActionResult{}, fmt.Errorf("单文件解压体积超过内置限制 (512 MB)，请安装 7-Zip 引擎处理大文件: %s", f.Name)
+			return fmt.Errorf("单文件解压体积超过内置限制 (512 MB)，请安装 7-Zip 引擎处理大文件: %s", f.Name)
+		}
+		totalBytes += written
+		if maxTotalBytes > 0 && totalBytes > maxTotalBytes {
+			_ = os.Remove(dest)
+			return fmt.Errorf("归档总解压体积超出内置安全上限 (%d bytes)", maxTotalBytes)
 		}
 	}
-	return ArchiveActionResult{OutputPath: outDir, EngineUsed: "builtin-zip", Detail: "已安全解压 ZIP（含路径穿越防护）"}, nil
+	return nil
 }
 
 func (r *Runtime) CreateArchive(ctx context.Context, req ArchiveCreateRequest) (ArchiveActionResult, error) {
@@ -300,7 +368,7 @@ func (r *Runtime) CreateArchive(ctx context.Context, req ArchiveCreateRequest) (
 	outPath := strings.TrimSpace(req.OutputPath)
 	if outPath == "" {
 		stem := strings.TrimSuffix(filepath.Base(first), filepath.Ext(first))
-		outPath = filepath.Join(filepath.Dir(first), fmt.Sprintf("%s_mote.%s", stem, fmtExt))
+		outPath = filepath.Join(filepath.Dir(first), fmt.Sprintf("%s_boundless.%s", stem, fmtExt))
 	} else {
 		outPath = filepath.Clean(outPath)
 	}
@@ -314,7 +382,7 @@ func (r *Runtime) CreateArchive(ctx context.Context, req ArchiveCreateRequest) (
 			lvl = 5
 		}
 		// 写入同目录临时路径再原子替换，避免 7zz a 追加到旧归档文件。
-		tmpOut := outPath + fmt.Sprintf(".mote-tmp-%d.%s", time.Now().UnixNano(), fmtExt)
+		tmpOut := outPath + fmt.Sprintf(".boundless-tmp-%d.%s", time.Now().UnixNano(), fmtExt)
 		defer func() { _ = os.Remove(tmpOut) }()
 		args := []string{"a", "-y", "-t" + fmtExt, fmt.Sprintf("-mx=%d", lvl)}
 		if req.Password != "" {
@@ -352,7 +420,7 @@ func (r *Runtime) CreateArchive(ctx context.Context, req ArchiveCreateRequest) (
 		return ArchiveActionResult{}, fmt.Errorf("创建 .%s 或加密归档需先前往引擎中心拉取 7-Zip (7zz)", fmtExt)
 	}
 	absOut, _ := filepath.Abs(outPath)
-	tmpFile, err := os.CreateTemp(filepath.Dir(outPath), ".mote-zip-*.tmp")
+	tmpFile, err := os.CreateTemp(filepath.Dir(outPath), ".boundless-zip-*.tmp")
 	if err != nil {
 		return ArchiveActionResult{}, err
 	}

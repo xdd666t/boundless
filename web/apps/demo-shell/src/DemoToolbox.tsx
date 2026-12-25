@@ -262,17 +262,20 @@ export const DemoToolbox: React.FC<DemoToolboxProps> = ({
               return (
                 <div
                   key={ws.id}
-                  data-testid={`demo-card-${ws.id}`}
-                  onClick={() => onOpenWorkshop(ws.id)}
-                  className="group flex cursor-pointer flex-col justify-between rounded-[12px] border p-4 transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md"
+                  className="group flex flex-col justify-between rounded-[12px] border p-4 transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md"
                   style={{
                     minHeight: 140,
                     backgroundColor: "var(--demo-surface)",
                     borderColor: "var(--demo-border)",
                   }}
                 >
-                  <div>
-                    <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    data-testid={`demo-card-${ws.id}`}
+                    onClick={() => onOpenWorkshop(ws.id)}
+                    className="flex flex-1 cursor-pointer flex-col rounded-[8px] bg-transparent p-0 text-left text-inherit"
+                  >
+                    <div className="flex w-full items-center gap-2.5">
                       <span
                         className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px]"
                         style={{
@@ -293,7 +296,7 @@ export const DemoToolbox: React.FC<DemoToolboxProps> = ({
                     >
                       {ws.description}
                     </p>
-                  </div>
+                  </button>
 
                   <div className="mt-3 flex items-center justify-between gap-2">
                     <span
@@ -305,10 +308,7 @@ export const DemoToolbox: React.FC<DemoToolboxProps> = ({
                     <button
                       type="button"
                       data-testid={`demo-pin-${ws.id}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onTogglePin(ws.id);
-                      }}
+                      onClick={() => onTogglePin(ws.id)}
                       className="demo-hover-btn inline-flex h-7 items-center gap-1 rounded-[7px] border px-2.5 text-[11px] font-medium"
                       style={
                         pinned

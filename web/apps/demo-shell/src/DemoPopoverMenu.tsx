@@ -92,22 +92,27 @@ export const DemoPopoverMenuItem: React.FC<{
   readonly disabled?: boolean;
   readonly title?: string;
   readonly danger?: boolean;
+  readonly checked?: boolean;
   readonly testId?: string;
   readonly children: React.ReactNode;
-}> = ({ onClick, disabled = false, title, danger = false, testId, children }) => (
-  <button
-    type="button"
-    role="menuitem"
-    data-testid={testId}
-    disabled={disabled}
-    title={title}
-    onClick={onClick}
-    className="demo-hover-btn flex w-full items-center justify-between gap-2 whitespace-nowrap rounded-[7px] px-2.5 py-1.5 text-left text-[12px] font-normal outline-none disabled:cursor-not-allowed disabled:opacity-45"
-    style={{ color: danger ? "var(--demo-danger-fg)" : "var(--demo-text)" }}
-  >
-    {children}
-  </button>
-);
+}> = ({ onClick, disabled = false, title, danger = false, checked, testId, children }) => {
+  const isCheckbox = checked !== undefined;
+  return (
+    <button
+      type="button"
+      role={isCheckbox ? "menuitemcheckbox" : "menuitem"}
+      aria-checked={isCheckbox ? checked : undefined}
+      data-testid={testId}
+      disabled={disabled}
+      title={title}
+      onClick={onClick}
+      className="demo-hover-btn flex w-full items-center justify-between gap-2 whitespace-nowrap rounded-[7px] px-2.5 py-1.5 text-left text-[12px] font-normal outline-none disabled:cursor-not-allowed disabled:opacity-45"
+      style={{ color: danger ? "var(--demo-danger-fg)" : "var(--demo-text)" }}
+    >
+      {children}
+    </button>
+  );
+};
 
 export const DemoPopoverMenuSeparator: React.FC = () => (
   <div

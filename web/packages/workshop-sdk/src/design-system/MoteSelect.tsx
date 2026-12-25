@@ -1,8 +1,8 @@
-import React, { useMemo } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import * as Select from "@radix-ui/react-select";
 import { Check, ChevronDown } from "lucide-react";
 import { cn } from "./cn";
-import { MOTE_OVERLAY_Z } from "./overlay/overlayStack";
+import { MOTE_OVERLAY_Z, useMoteEscapeLayer } from "./overlay/overlayStack";
 
 const EMPTY_VALUE_SENTINEL = "__mote_select_empty__";
 
@@ -130,8 +130,16 @@ export const MoteSelect: React.FC<MoteSelectProps> = ({
     }
   };
 
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const handleOpenChange = useCallback((next: boolean) => {
+    setUncontrolledOpen(next);
+  }, []);
+  useMoteEscapeLayer(uncontrolledOpen, () => handleOpenChange(false));
+
   return (
     <Select.Root
+      open={uncontrolledOpen}
+      onOpenChange={handleOpenChange}
       value={encodedValue}
       defaultValue={encodedDefault}
       onValueChange={handleValueChange}

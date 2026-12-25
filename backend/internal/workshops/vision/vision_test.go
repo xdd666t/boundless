@@ -2,11 +2,13 @@ package vision
 
 import (
 	"context"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -75,5 +77,43 @@ func TestVisionInspectResizeAndConvert(t *testing.T) {
 	}
 	if _, statErr := os.Stat(saved.Path); statErr != nil {
 		t.Fatalf("saved blob file missing: %v", statErr)
+	}
+}
+
+func TestDeduplicatePathOver999AndBoundlessDefaults(t *testing.T) {
+	if got := sanitizeFileName(".."); got != "boundless_export.png" {
+		t.Fatalf("expected boundless_export.png fallback, got %s", got)
+	}
+	dir := t.TempDir()
+	base := filepath.Join(dir, "img.png")
+	_ = os.WriteFile(base, []byte("0"), 0o600)
+	for i := 1; i <= 999; i++ {
+		_ = os.WriteFile(filepath.Join(dir, fmt.Sprintf("img_%d.png", i)), []byte("x"), 0o600)
+	}
+	fallback := deduplicatePath(base)
+	if fallback == base {
+		t.Fatalf("expected timestamp fallback after 999 collisions, got %s", fallback)
+	}
+	if _, err := os.Stat(fallback); !os.IsNotExist(err) {
+		t.Fatalf("expected fallback path %s not to exist", fallback)
+	}
+
+	// 验证 ProcessBatch 默认输出后缀为 _boundless
+	src := filepath.Join(dir, "origin.png")
+	img := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	f, err := os.Create(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = png.Encode(f, img)
+	_ = f.Close()
+	rt := NewRuntime(nil, nil, nil)
+	res, err := rt.ProcessBatch(context.Background(), BatchProcessRequest{
+		InputPaths:   []string{src},
+		OutputDir:    dir,
+		TargetFormat: "png",
+	})
+	if err != nil || len(res.Items) != 1 || !strings.Contains(filepath.Base(res.Items[0].OutputPath), "_boundless") {
+		t.Fatalf("expected default _boundless suffix, got %+v err=%v", res, err)
 	}
 }

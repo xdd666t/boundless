@@ -5,11 +5,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -203,4 +205,111 @@ func createFakeDocx(t *testing.T, p string) {
 	_, _ = w2.Write([]byte(`<w:document/>`))
 	_ = zw.Close()
 	_ = f.Close()
+}
+
+func TestDocRound4SafetyGuardsAndBatchOCR(t *testing.T) {
+	dir := t.TempDir()
+	rt := NewRuntime(func(id string) (string, bool) {
+		if id == "paddleocr-json" {
+			return filepath.Join(dir, "missing-ocr.exe"), true
+		}
+		return "", false
+	}, nil)
+	ctx := context.Background()
+
+	// 1. ConvertDocument 白名单 + 防同路径覆盖
+	srcDoc := filepath.Join(dir, "note.md")
+	_ = os.WriteFile(srcDoc, []byte("# hi"), 0o600)
+	if _, err := rt.ConvertDocument(ctx, ConvertDocRequest{InputPath: srcDoc, TargetFormat: "exe"}); err == nil {
+		t.Fatal("expected unsupported targetFormat 'exe' to be rejected")
+	}
+	if _, err := rt.ConvertDocument(ctx, ConvertDocRequest{InputPath: srcDoc, OutputPath: srcDoc, TargetFormat: "md"}); err == nil {
+		t.Fatal("expected same-path overwrite in ConvertDocument to be rejected")
+	}
+
+	// 2. ScrubOfficeMetadata >200MB 体积拒绝 & 重名去重
+	hugeDocx := filepath.Join(dir, "huge.docx")
+	hf, err := os.Create(hugeDocx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = hf.Truncate(maxScrubOfficeBytes + 1024); err != nil {
+		_ = hf.Close()
+		t.Fatal(err)
+	}
+	_ = hf.Close()
+	if _, err = ScrubOfficeMetadata(hugeDocx); err == nil {
+		t.Fatal("expected ScrubOfficeMetadata to reject >200MB file")
+	}
+
+	normalDocx := filepath.Join(dir, "safe.docx")
+	createFakeDocx(t, normalDocx)
+	s1, err := ScrubOfficeMetadata(normalDocx)
+	if err != nil {
+		t.Fatalf("first ScrubOfficeMetadata failed: %v", err)
+	}
+	s2, err := ScrubOfficeMetadata(normalDocx)
+	if err != nil {
+		t.Fatalf("second ScrubOfficeMetadata failed: %v", err)
+	}
+	if s1 == s2 || !strings.Contains(filepath.Base(s2), "_scrubbed_1") {
+		t.Fatalf("expected deduplicated scrubbed docx output, got s1=%s s2=%s", s1, s2)
+	}
+
+	// 3. MergePDFs / DecryptPDF / OptimizePDF / ImagesToPDF 默认命名、防同路径、防覆盖既有文件
+	img1 := filepath.Join(dir, "i1.png")
+	writeSolidPNG(t, img1, color.RGBA{R: 10, G: 20, B: 30, A: 255})
+	if _, err := rt.ImagesToPDF(ctx, []string{img1}, img1); err == nil {
+		t.Fatal("expected ImagesToPDF to block overwriting input image")
+	}
+	defImgPDF, err := rt.ImagesToPDF(ctx, []string{img1}, "")
+	if err != nil || !strings.HasSuffix(defImgPDF.OutputPath, "images_boundless.pdf") {
+		t.Fatalf("expected default images_boundless.pdf, got %+v err=%v", defImgPDF, err)
+	}
+	defImgPDF2, err := rt.ImagesToPDF(ctx, []string{img1}, defImgPDF.OutputPath)
+	if err != nil || defImgPDF2.OutputPath == defImgPDF.OutputPath {
+		t.Fatalf("expected deduplicated output for existing pdf path, got %+v err=%v", defImgPDF2, err)
+	}
+	if _, err := rt.OptimizePDF(ctx, defImgPDF.OutputPath, defImgPDF.OutputPath); err == nil {
+		t.Fatal("expected OptimizePDF to block same-path overwrite")
+	}
+	if _, err := rt.DecryptPDF(ctx, defImgPDF.OutputPath, defImgPDF.OutputPath, "pw"); err == nil {
+		t.Fatal("expected DecryptPDF to block same-path overwrite")
+	}
+	if _, err := rt.MergePDFs(ctx, []string{defImgPDF.OutputPath, defImgPDF2.OutputPath}, defImgPDF.OutputPath); err == nil {
+		t.Fatal("expected MergePDFs to block overwriting input pdf")
+	}
+	merged1, err := rt.MergePDFs(ctx, []string{defImgPDF.OutputPath, defImgPDF2.OutputPath}, "")
+	if err != nil || !strings.HasSuffix(merged1.OutputPath, "merged_boundless.pdf") {
+		t.Fatalf("expected default merged_boundless.pdf, got %+v err=%v", merged1, err)
+	}
+
+	// 4. sanitizeDocName 与 deduplicateDocPath >999 兜底
+	if got := sanitizeDocName(".."); got != "boundless_document.pdf" {
+		t.Fatalf("expected boundless_document.pdf fallback, got %s", got)
+	}
+	crowd := filepath.Join(dir, "doc.pdf")
+	_ = os.WriteFile(crowd, []byte("0"), 0o600)
+	for i := 1; i <= 999; i++ {
+		_ = os.WriteFile(filepath.Join(dir, fmt.Sprintf("doc_%d.pdf", i)), []byte("x"), 0o600)
+	}
+	fb := deduplicateDocPath(crowd)
+	if fb == crowd {
+		t.Fatalf("expected timestamp fallback after 999 collisions, got %s", fb)
+	}
+
+	// 5. RunOCRBatch 部分失败/多图错误不提前中断丢弃条目记录
+	batchRes, batchErr := rt.RunOCRBatch(ctx, []string{
+		filepath.Join(dir, "missing_a.png"),
+		filepath.Join(dir, "missing_b.png"),
+	})
+	if batchErr == nil {
+		t.Fatal("expected error when all OCR images fail")
+	}
+	if len(batchRes.Items) != 2 || batchRes.Failed != 2 || batchRes.Succeeded != 0 {
+		t.Fatalf("expected RunOCRBatch to record both failed items instead of aborting early, got %+v", batchRes)
+	}
+	if batchRes.Items[0].Error == "" || batchRes.Items[1].Error == "" {
+		t.Fatalf("expected per-item error details, got %+v", batchRes.Items)
+	}
 }

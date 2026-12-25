@@ -109,6 +109,7 @@ export interface NavigationContextValue {
   readonly openJobDrawer: () => void;
   readonly openCommandPalette: () => void;
   readonly openFileTray: () => void;
+  readonly canOpenSettings?: boolean;
   readonly fileTray: readonly LocalFileRef[];
   readonly addToFileTray: (files: readonly LocalFileRef[], sourceLabel?: string) => void;
   readonly removeFromFileTray: (token: string) => void;

@@ -1,6 +1,6 @@
-import React, { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AlertTriangle, Cpu, Inbox, LayoutGrid, Loader2, MoreHorizontal, Pin, ShieldCheck } from "lucide-react";
-import { MainRouteIds } from "@boundless/workshop-sdk";
+import { MainRouteIds, useAppEnvironment } from "@boundless/workshop-sdk";
 import { DOC_ROUTE_ID } from "../manifest";
 import {
   createOfficeFileFromNativeFile,
@@ -132,8 +132,24 @@ const KeepAliveWorkspaceSlot: React.FC<{
 };
 
 export const DocWorkspaceHost: React.FC = () => {
+  const env = useAppEnvironment();
   const ctrl = useDocWorkspaceController();
   const isNarrow = useDocNarrowViewport();
+  const subscribeNative = useCallback(
+    (listener: () => void) =>
+      typeof env.backend.subscribeNativeState === "function"
+        ? env.backend.subscribeNativeState(listener)
+        : () => {},
+    [env.backend],
+  );
+  const getNativeSnapshot = useCallback(
+    () =>
+      typeof env.backend.isNativeBackendAvailable === "function"
+        ? env.backend.isNativeBackendAvailable()
+        : true,
+    [env.backend],
+  );
+  const nativeBackend = useSyncExternalStore(subscribeNative, getNativeSnapshot, getNativeSnapshot);
   const [narrowDrawerOpen, setNarrowDrawerOpen] = useState(false);
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -174,6 +190,14 @@ export const DocWorkspaceHost: React.FC = () => {
       : acceptedFormatsLabel;
 
   const footerDepStatus = (() => {
+    if (!nativeBackend && (ctrl.activeToolId === "doc-ocr" || ctrl.activeToolId === "doc-engine-convert")) {
+      return {
+        ready: false,
+        text: "未连接本地引擎",
+        title: "当前为纯 Web 模式，请先连接本地引擎后使用",
+        engineId: ctrl.activeToolId === "doc-ocr" ? "paddleocr-json" : "pandoc",
+      };
+    }
     if (ctrl.activeToolId === "doc-ocr" && !ctrl.avail.paddleOcrReady) {
       return {
         ready: false,
@@ -272,6 +296,7 @@ export const DocWorkspaceHost: React.FC = () => {
         onOpenCatalog={() => setCatalogOpen(true)}
         onOpenCommandPalette={ctrl.nav.openCommandPalette}
         onOpenEngines={() => ctrl.nav.navigate(MainRouteIds.engines)}
+        canOpenSettings={ctrl.nav.canOpenSettings !== false}
         onOpenSettings={() => ctrl.nav.navigate(MainRouteIds.settings)}
       />
 

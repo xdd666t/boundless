@@ -3,6 +3,7 @@ import { Activity, Moon, PanelLeftClose, PanelLeftOpen, Play, Sun, X } from "luc
 import {
   BoundlessHostClient,
   matchBoundlessDroppedFiles,
+  normalizeBoundlessEndpoint,
   type BoundlessHostAction,
   type BoundlessRelayPayload,
   type BoundlessThemeTokens,
@@ -18,7 +19,9 @@ import { DemoSidebar } from "./DemoSidebar";
 import { DemoToastStack } from "./DemoToastStack";
 import { DemoToolbox } from "./DemoToolbox";
 import {
+  computeAccentSolidTokens,
   DEFAULT_LOCAL_ENDPOINT,
+  compareSemver,
   fetchLatestBoundlessRelease,
   formatConnectionError,
   inferConnectionMode,
@@ -31,6 +34,8 @@ import {
 
 const ACCENT_PRESETS = ["#2563EB", "#4F46E5", "#0D9488", "#7C3AED", "#E11D48", "#D97706"];
 const NARROW_VIEWPORT_PX = 880;
+const MAX_MEMORY_RELAY_BYTES = 100 * 1024 * 1024;
+const MAX_STAGE_UPLOAD_BYTES = 512 * 1024 * 1024;
 
 function checkIsNarrowViewport(): boolean {
   return typeof window !== "undefined" && window.innerWidth > 0 && window.innerWidth < NARROW_VIEWPORT_PX;
@@ -41,12 +46,76 @@ const STORAGE_KEYS = {
   theme: "boundless.demo.theme",
   collapsed: "boundless.demo.sidebarCollapsed",
   skippedVersion: "boundless.demo.skippedVersion",
+  lastEndpoint: "boundless.demo.lastEndpoint",
+  enabledWorkshopIds: "boundless.demo.enabledWorkshopIds",
+  paused: "boundless.demo.paused",
 } as const;
+
+function parseSafeEndpoint(raw: string | null): string | null {
+  if (!raw) return null;
+  const normalized = normalizeBoundlessEndpoint(raw);
+  if (!normalized) return null;
+  try {
+    const u = new URL(normalized);
+    if (u.protocol === "http:" || u.protocol === "https:") {
+      return normalized;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
 
 function readDefaultEndpoint(): string {
   if (typeof window === "undefined") return DEFAULT_LOCAL_ENDPOINT;
   const sp = new URLSearchParams(window.location.search);
-  return sp.get("endpoint") || DEFAULT_LOCAL_ENDPOINT;
+  const queryEndpoint = parseSafeEndpoint(sp.get("endpoint"));
+  if (queryEndpoint) return queryEndpoint;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.lastEndpoint);
+    if (raw !== null) {
+      let candidate = raw;
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        if (typeof parsed === "string") candidate = parsed;
+      } catch {
+        // 兼容未加 JSON 引号的纯文本端点值
+      }
+      const stored = parseSafeEndpoint(candidate);
+      if (stored) return stored;
+    }
+  } catch {
+    // 忽略存储不可用环境
+  }
+  return DEFAULT_LOCAL_ENDPOINT;
+}
+
+function readStoredEnabledWorkshopIds(): string[] | undefined {
+  if (typeof window === "undefined") return undefined;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.enabledWorkshopIds);
+    if (raw === null) return undefined;
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.every((item) => typeof item === "string")) {
+      return parsed;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+function readStoredPaused(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.paused);
+    if (raw === null) return false;
+    if (raw === "1" || raw === "true") return true;
+    const parsed: unknown = JSON.parse(raw);
+    return parsed === true;
+  } catch {
+    return false;
+  }
 }
 
 export interface DemoShellAppProps {
@@ -66,12 +135,14 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
   const hostClient = useMemo(() => client ?? new BoundlessHostClient(), [client]);
   const snapshot = useBoundlessHost(hostClient);
 
+  const [lastValidEndpoint, setLastValidEndpoint] = useState<string>(() => readDefaultEndpoint());
   const [endpointDraft, setEndpointDraft] = useState<string>(() => readDefaultEndpoint());
   const [tokenDraft, setTokenDraft] = useState<string>("");
   const [showRemoteForm, setShowRemoteForm] = useState(false);
   const [remoteError, setRemoteError] = useState<string | null>(null);
-  const [paused, setPaused] = useState(false);
+  const [paused, setPaused] = useState<boolean>(() => readStoredPaused());
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const persistedEnabledIdsRef = useRef<string[] | undefined>(readStoredEnabledWorkshopIds());
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() =>
     readStoredJson(STORAGE_KEYS.collapsed, false),
@@ -91,6 +162,7 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
   const [highlightEngineId, setHighlightEngineId] = useState<string | null>(null);
   const [activeJobsByWorkshop, setActiveJobsByWorkshop] = useState<Record<string, number>>({});
   const [dropFiles, setDropFiles] = useState<File[]>([]);
+  const [stagingFiles, setStagingFiles] = useState(false);
 
   const [updateStatus, setUpdateStatus] = useState<DemoUpdateStatus | null>(null);
   const [upgradeDialogOpen, setUpgradeDialogOpen] = useState(false);
@@ -100,6 +172,7 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
   const toastTimersRef = useRef<Map<string, number>>(new Map());
   const toastSlotIdsRef = useRef<Map<string, string>>(new Map());
   const autoConnectedClientRef = useRef<BoundlessHostClient | null>(null);
+  const mountedReadyIdsRef = useRef<Set<string>>(new Set());
 
   const [theme, setTheme] = useState<BoundlessThemeTokens>(() =>
     readStoredJson<BoundlessThemeTokens>(STORAGE_KEYS.theme, {
@@ -162,7 +235,17 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
     if (!autoConnect) return;
     if (autoConnectedClientRef.current === hostClient) return;
     autoConnectedClientRef.current = hostClient;
-    void hostClient.connect({ endpoint: endpointDraft });
+    void hostClient
+      .connect({
+        endpoint: lastValidEndpoint,
+        enabledWorkshopIds: persistedEnabledIdsRef.current,
+      })
+      .then((res) => {
+        if (res.status === "mounted" && res.endpoint) {
+          setLastValidEndpoint(res.endpoint);
+          writeStoredJson(STORAGE_KEYS.lastEndpoint, res.endpoint);
+        }
+      });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hostClient, autoConnect]);
 
@@ -186,12 +269,15 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [isNarrow, mobileDrawerOpen]);
 
-  // 持久化宿主外观与固定配置
+  // 持久化宿主外观与固定配置，并动态计算实心强调色按钮的高对比度前景/背景
   useEffect(() => {
     const root = document.documentElement;
+    const solid = computeAccentSolidTokens(theme.accentColor);
     root.dataset.theme = theme.resolvedDark ? "dark" : "light";
     root.classList.toggle("dark", theme.resolvedDark);
     root.style.setProperty("--demo-accent", theme.accentColor);
+    root.style.setProperty("--demo-accent-solid-bg", solid.bg);
+    root.style.setProperty("--demo-accent-solid-fg", solid.fg);
     root.style.accentColor = theme.accentColor;
     writeStoredJson(STORAGE_KEYS.theme, theme);
   }, [theme]);
@@ -207,6 +293,10 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
   useEffect(() => {
     writeStoredJson(STORAGE_KEYS.skippedVersion, skippedVersion);
   }, [skippedVersion]);
+
+  useEffect(() => {
+    writeStoredJson(STORAGE_KEYS.paused, paused);
+  }, [paused]);
 
   const isMounted = snapshot.status === "mounted" && snapshot.manifest !== null;
   const running = isMounted && !paused;
@@ -229,13 +319,41 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
     [activeJobsByWorkshop],
   );
 
-  // 卸载、暂停或禁用节点后，若当前停留在失效工坊，自动切回百宝箱
+  // 卸载、暂停或禁用节点后，若当前停留在失效工坊，自动切回百宝箱并清理失效接力引用
   useEffect(() => {
     if (activeRoute !== "toolbox" && !workshopMap.has(activeRoute)) {
       setActiveRoute("toolbox");
     }
     setVisitedIds((prev) => prev.filter((id) => workshopMap.has(id)));
+    mountedReadyIdsRef.current.forEach((id) => {
+      if (!workshopMap.has(id)) mountedReadyIdsRef.current.delete(id);
+    });
   }, [activeRoute, workshopMap]);
+
+  // 子组件 BoundlessWorkshopSurface 的 useEffect 先于父组件运行，已投递给就绪 iframe 的一次性接力立即释放
+  useEffect(() => {
+    if (!running || !pendingRelay) return;
+    if (
+      visitedIds.includes(pendingRelay.targetWorkshopId) &&
+      mountedReadyIdsRef.current.has(pendingRelay.targetWorkshopId)
+    ) {
+      setPendingRelay(null);
+    }
+  }, [pendingRelay, running, visitedIds]);
+
+  useEffect(() => {
+    if (!running || !highlightEngineId) return;
+    if (visitedIds.includes("engines") && mountedReadyIdsRef.current.has("engines")) {
+      setHighlightEngineId(null);
+    }
+  }, [highlightEngineId, running, visitedIds]);
+
+  const closeRemoteDialog = useCallback(() => {
+    setRemoteError(null);
+    setShowRemoteForm(false);
+    setEndpointDraft(snapshot.endpoint || lastValidEndpoint);
+    setTokenDraft("");
+  }, [lastValidEndpoint, snapshot.endpoint]);
 
   const connectToEndpoint = useCallback(
     async (
@@ -252,6 +370,7 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
         const res = await hostClient.connect({
           endpoint: target,
           sessionToken: token?.trim() || undefined,
+          enabledWorkshopIds: persistedEnabledIdsRef.current,
         });
         if (res.switchError) {
           const friendly = formatConnectionError(res.switchError, target);
@@ -263,6 +382,17 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
           return;
         }
         if (res.status === "mounted") {
+          const canonicalEndpoint = res.endpoint || target;
+          const prevEndpoint = snapshot.endpoint;
+          setLastValidEndpoint(canonicalEndpoint);
+          writeStoredJson(STORAGE_KEYS.lastEndpoint, canonicalEndpoint);
+          setEndpointDraft(canonicalEndpoint);
+          setTokenDraft("");
+          if (prevEndpoint && prevEndpoint !== canonicalEndpoint) {
+            mountedReadyIdsRef.current.clear();
+            setPendingRelay(null);
+            setHighlightEngineId(null);
+          }
           setPaused(false);
           setShowRemoteForm(false);
           setRemoteError(null);
@@ -278,7 +408,7 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
         setBusyAction(null);
       }
     },
-    [hostClient, showToast],
+    [hostClient, showToast, snapshot.endpoint],
   );
 
   const handleCheckUpdate = useCallback(async () => {
@@ -312,46 +442,58 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
         return;
       }
       setForceUpgradeDialogOpen(false);
-      const targetVersion = updateStatus?.latestVersion || currentVersion;
-      const totalBytes = updateStatus?.assetSizeBytes || 18 * 1024 * 1024;
+      if (!snapshot.endpoint) {
+        showToast("当前未连接无界服务，无法校验运行版本", "warning", 4000, "update-check");
+        return;
+      }
+      const targetVersion = updateStatus?.latestVersion || "";
       setBusyAction("upgrade");
       try {
-        setUpdateStatus((prev) => ({
-          ...(prev ?? { hasUpdate: true, currentVersion }),
-          phase: "downloading",
-          downloadedBytes: Math.round(totalBytes * 0.45),
-          totalBytes,
-          progressPercent: 45,
-        }));
-        await new Promise((r) => window.setTimeout(r, 220));
-        setUpdateStatus((prev) => ({
-          ...(prev ?? { hasUpdate: true, currentVersion }),
-          phase: "verifying",
-          downloadedBytes: totalBytes,
-          totalBytes,
-          progressPercent: 100,
-        }));
-        await new Promise((r) => window.setTimeout(r, 180));
-        setUpdateStatus((prev) => ({
-          ...(prev ?? { hasUpdate: true, currentVersion }),
-          phase: "applying",
-        }));
-        if (snapshot.endpoint) {
-          await hostClient.connect({
-            endpoint: snapshot.endpoint,
-            sessionToken: snapshot.sessionToken,
-            enabledWorkshopIds: snapshot.enabledWorkshopIds,
-          });
+        const res = await hostClient.connect({
+          endpoint: snapshot.endpoint,
+          sessionToken: snapshot.sessionToken,
+          enabledWorkshopIds: snapshot.enabledWorkshopIds,
+        });
+        if (res.switchError || res.status !== "mounted" || !res.manifest) {
+          const reason = res.switchError || res.error || "连接失败";
+          showToast(
+            `重新校验版本失败：${formatConnectionError(reason, snapshot.endpoint)}`,
+            "error",
+            4500,
+            "update-check",
+          );
+          return;
+        }
+        const actualVersion = res.manifest.version || currentVersion;
+        if (targetVersion && compareSemver(actualVersion, targetVersion) < 0) {
+          setUpdateStatus((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  phase: "available",
+                  hasUpdate: true,
+                  currentVersion: actualVersion,
+                  latestVersion: targetVersion,
+                }
+              : null,
+          );
+          showToast(
+            `当前服务版本仍为 v${actualVersion}，参考壳不执行包体覆盖，请前往发行页下载最新扩展包`,
+            "warning",
+            6000,
+            "update-check",
+          );
+          return;
         }
         setUpdateStatus({
           phase: "idle",
           hasUpdate: false,
-          currentVersion: targetVersion,
+          currentVersion: actualVersion,
         });
-        showToast(`无界扩展已热刷新校验完成 (v${targetVersion})`, "success", 3000, "update-check");
+        showToast(`当前已是最新版本 v${actualVersion}`, "success", 3500, "update-check");
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        showToast(`升级失败：${msg}`, "error", 4000, "update-check");
+        showToast(`重新校验版本失败：${msg}`, "error", 4000, "update-check");
       } finally {
         setBusyAction(null);
       }
@@ -366,6 +508,18 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
       totalActiveJobs,
       updateStatus,
     ],
+  );
+
+  const handleCopyReleaseUrl = useCallback(
+    async (url: string) => {
+      try {
+        await navigator.clipboard.writeText(url);
+        showToast("已复制发行页链接", "success", 2500, "update-check");
+      } catch {
+        showToast("复制失败，请直接点击「前往发行页」", "warning", 3500, "update-check");
+      }
+    },
+    [showToast],
   );
 
   const handleSkipVersion = useCallback(
@@ -384,6 +538,9 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
     setPaused(true);
     setShowRemoteForm(false);
     setVisitedIds([]);
+    mountedReadyIdsRef.current.clear();
+    setPendingRelay(null);
+    setHighlightEngineId(null);
     setActiveJobsByWorkshop({});
     setActiveRoute("toolbox");
     showToast("无界扩展已暂停", "info", 3000, "mount-state");
@@ -401,6 +558,9 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
     hostClient.uninstall();
     setPaused(false);
     setVisitedIds([]);
+    mountedReadyIdsRef.current.clear();
+    setPendingRelay(null);
+    setHighlightEngineId(null);
     setActiveJobsByWorkshop({});
     setUpdateStatus(null);
     setActiveRoute("toolbox");
@@ -411,7 +571,15 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
     (id: string) => {
       const target = snapshot.manifest?.workshops.find((w) => w.id === id);
       const wasEnabled = snapshot.enabledWorkshopIds.includes(id);
+      if (wasEnabled) {
+        mountedReadyIdsRef.current.delete(id);
+        setPendingRelay((cur) => (cur?.targetWorkshopId === id ? null : cur));
+        if (id === "engines") setHighlightEngineId(null);
+      }
       hostClient.toggleWorkshop(id);
+      const nextEnabled = [...hostClient.getSnapshot().enabledWorkshopIds];
+      persistedEnabledIdsRef.current = nextEnabled;
+      writeStoredJson(STORAGE_KEYS.enabledWorkshopIds, nextEnabled);
       const name = target?.shortLabel || target?.label || id;
       showToast(wasEnabled ? `已停用「${name}」` : `已启用「${name}」`, "info", 3000, "toggle-ws");
     },
@@ -420,7 +588,13 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
 
   const openWorkshop = useCallback(
     (id: string, opts?: { subTab?: string; highlightEngineId?: string }) => {
-      if (!workshopMap.has(id)) return;
+      if (!workshopMap.has(id)) {
+        const targetManifest = snapshot.manifest?.workshops.find((w) => w.id === id);
+        if (!nativeBackend && (targetManifest?.requiresNativeBackend || id === "engines" || id === "media")) {
+          showToast("当前为纯 Web 模式，请先连接本地引擎后使用", "warning", 4000, "native-required");
+        }
+        return;
+      }
       setActiveRoute(id);
       setVisitedIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
       if (opts?.highlightEngineId) setHighlightEngineId(opts.highlightEngineId);
@@ -433,7 +607,7 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
         });
       }
     },
-    [workshopMap],
+    [nativeBackend, showToast, snapshot.manifest, workshopMap],
   );
 
   const handleHostRequest = useCallback(
@@ -448,8 +622,18 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
           return { text };
         }
         case "openExternal": {
-          const url = String(p.url ?? "");
-          if (url) window.open(url, "_blank", "noopener,noreferrer");
+          const rawUrl = String(p.url ?? "").trim();
+          if (!rawUrl) return { ok: false };
+          let parsed: URL;
+          try {
+            parsed = new URL(rawUrl);
+          } catch {
+            throw new Error("不支持的外部链接格式");
+          }
+          if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+            throw new Error(`已拦截不安全的外部链接协议：${parsed.protocol}`);
+          }
+          window.open(parsed.toString(), "_blank", "noopener,noreferrer");
           return { ok: true };
         }
         default:
@@ -489,25 +673,132 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
     [dropFiles, activeWorkshops, nativeBackend],
   );
 
-  const relayDroppedFiles = async (targetWorkshopId: string, subTab?: string) => {
-    const relayed = await Promise.all(
-      dropFiles.map(async (file) => ({
-        name: file.name,
-        ext: file.name.includes(".") ? file.name.split(".").pop()!.toLowerCase() : "",
-        sizeBytes: file.size,
-        mimeType: file.type || "application/octet-stream",
-        bytes: await file.arrayBuffer(),
-      })),
+  const stageLargeFileToBackend = async (file: File) => {
+    const endpoint = snapshot.endpoint?.replace(/\/+$/, "");
+    if (!endpoint) throw new Error("未连接本地引擎");
+    const headers: Record<string, string> = {
+      "Content-Type": file.type || "application/octet-stream",
+      "X-File-Name": encodeURIComponent(file.name || "dropped-file.bin"),
+    };
+    if (snapshot.sessionToken) {
+      headers["X-Boundless-Token"] = snapshot.sessionToken;
+    }
+    const resp = await fetch(
+      `${endpoint}/api/stage-file?name=${encodeURIComponent(file.name || "dropped-file.bin")}`,
+      { method: "POST", headers, body: file },
     );
-    setDropFiles([]);
-    setPendingRelay({
-      id: `drop-${Date.now()}`,
-      targetWorkshopId,
-      subTab,
-      files: relayed,
-      sourceLabel: "拖拽投递",
-    });
-    openWorkshop(targetWorkshopId);
+    const parsed = (await resp.json().catch(() => null)) as {
+      ok?: boolean;
+      error?: string;
+      file?: {
+        token?: string;
+        path?: string;
+        name?: string;
+        ext?: string;
+        sizeBytes?: number;
+        mimeType?: string;
+        streamUrl?: string;
+        addedAt?: number;
+      };
+    } | null;
+    if (!resp.ok || !parsed?.ok || !parsed.file) {
+      throw new Error(parsed?.error || `暂存文件失败 (HTTP ${resp.status})`);
+    }
+    const f = parsed.file;
+    return {
+      token: f.token,
+      path: f.path,
+      name: f.name || file.name,
+      ext: f.ext || (file.name.includes(".") ? file.name.split(".").pop()!.toLowerCase() : ""),
+      sizeBytes: f.sizeBytes ?? file.size,
+      mimeType: f.mimeType || file.type || "application/octet-stream",
+      streamUrl: f.streamUrl,
+      addedAt: f.addedAt,
+    };
+  };
+
+  const canStreamStage = Boolean(
+    nativeBackend && snapshot.manifest?.capabilities.fileStream && snapshot.endpoint,
+  );
+
+  const relayDroppedFiles = async (targetWorkshopId: string, subTab?: string) => {
+    if (stagingFiles) return;
+    const tooLargeForStage = dropFiles.find((f) => f.size > MAX_STAGE_UPLOAD_BYTES);
+    if (tooLargeForStage && canStreamStage) {
+      setDropFiles([]);
+      showToast(
+        `「${tooLargeForStage.name}」超过 512 MB 暂存上限，请直接前往工坊内选择本地文件`,
+        "warning",
+        5500,
+        "drop-relay",
+      );
+      return;
+    }
+
+    const oversized = dropFiles.find((f) => f.size > MAX_MEMORY_RELAY_BYTES);
+    if (oversized && !canStreamStage) {
+      setDropFiles([]);
+      showToast(
+        `「${oversized.name}」超过 100 MB，当前模式不支持内存直传，请连接本地引擎或直接前往工坊内选择文件`,
+        "warning",
+        5500,
+        "drop-relay",
+      );
+      return;
+    }
+
+    const needsStaging = canStreamStage && dropFiles.some((f) => f.size > MAX_MEMORY_RELAY_BYTES);
+    if (needsStaging) setStagingFiles(true);
+    try {
+      const relayed = await Promise.all(
+        dropFiles.map(async (file) => {
+          if (file.size > MAX_MEMORY_RELAY_BYTES && canStreamStage) {
+            return stageLargeFileToBackend(file);
+          }
+          return {
+            name: file.name,
+            ext: file.name.includes(".") ? file.name.split(".").pop()!.toLowerCase() : "",
+            sizeBytes: file.size,
+            mimeType: file.type || "application/octet-stream",
+            bytes: await file.arrayBuffer(),
+          };
+        }),
+      );
+      setDropFiles([]);
+      setPendingRelay({
+        id: `drop-${Date.now()}`,
+        targetWorkshopId,
+        subTab,
+        files: relayed,
+        sourceLabel: "拖拽投递",
+      });
+      openWorkshop(targetWorkshopId);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showToast(`投递大文件失败：${msg}`, "error", 5000, "drop-relay");
+    } finally {
+      if (needsStaging) setStagingFiles(false);
+    }
+  };
+
+  const handleGlobalDrop = (dropped: File[]) => {
+    if (dropped.length === 0) return;
+    const limitBytes = canStreamStage ? MAX_STAGE_UPLOAD_BYTES : MAX_MEMORY_RELAY_BYTES;
+    const limitLabel = canStreamStage ? "512 MB" : "100 MB";
+    const allowed = dropped.filter((f) => f.size <= limitBytes);
+    const skipped = dropped.filter((f) => f.size > limitBytes);
+    if (allowed.length > 0 && skipped.length > 0) {
+      // 混合拖入时保留合法文件照常弹窗，仅跳过超限项并明确提示
+      setDropFiles(allowed);
+      showToast(
+        `已跳过超过 ${limitLabel} 的文件：${skipped.map((f) => f.name).join("、")}`,
+        "warning",
+        5500,
+        "drop-relay",
+      );
+      return;
+    }
+    setDropFiles(dropped);
   };
 
   return (
@@ -519,7 +810,7 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
       onDrop={(e) => {
         if (!e.dataTransfer?.files?.length) return;
         e.preventDefault();
-        setDropFiles(Array.from(e.dataTransfer.files));
+        handleGlobalDrop(Array.from(e.dataTransfer.files));
       }}
     >
       <DemoSidebar
@@ -653,17 +944,18 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
               paused={paused}
               busyAction={busyAction}
               update={updateStatus}
-              endpointDraft={endpointDraft}
+              endpointDraft={lastValidEndpoint}
               hideErrorBanner={showRemoteForm}
               pinnedIds={pinnedIds}
               onOpenRemoteDialog={() => {
                 setRemoteError(null);
+                setEndpointDraft(snapshot.endpoint || lastValidEndpoint);
+                setTokenDraft(snapshot.sessionToken ?? "");
                 setShowRemoteForm(true);
               }}
-              onPrimaryConnect={() => void connectToEndpoint(endpointDraft, tokenDraft, undefined, "bar")}
+              onPrimaryConnect={() => void connectToEndpoint(lastValidEndpoint, undefined, undefined, "bar")}
               onConnectPreset={(ep) => {
-                setEndpointDraft(ep);
-                void connectToEndpoint(ep, tokenDraft, undefined, "preset");
+                void connectToEndpoint(ep, undefined, undefined, "preset");
               }}
               onCheckUpdate={() => void handleCheckUpdate()}
               onOpenUpgradeDialog={() => setUpgradeDialogOpen(true)}
@@ -671,8 +963,8 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
               onResume={handleResume}
               onReconnect={() =>
                 void connectToEndpoint(
-                  snapshot.endpoint || endpointDraft,
-                  snapshot.sessionToken ?? tokenDraft,
+                  snapshot.endpoint || lastValidEndpoint,
+                  snapshot.sessionToken,
                   "已重新连接无界服务",
                 )
               }
@@ -706,9 +998,23 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
                     nativeBackend={nativeBackend}
                     theme={theme}
                     active={isVisible}
+                    hostCapabilities={{
+                      nativeDialogs: true,
+                      commandPalette: true,
+                      fileTray: false,
+                      settingsRoute: false,
+                      hostToast: true,
+                    }}
                     pendingRelay={pendingRelay?.targetWorkshopId === wsId ? pendingRelay : null}
                     highlightEngineId={wsId === "engines" ? highlightEngineId : null}
                     callbacks={{
+                      onReady: (readyId) => {
+                        mountedReadyIdsRef.current.add(readyId);
+                        setPendingRelay((cur) => (cur?.targetWorkshopId === readyId ? null : cur));
+                        if (readyId === "engines") {
+                          setHighlightEngineId(null);
+                        }
+                      },
                       onNavigateWorkshop: (target, opts) => openWorkshop(target, opts),
                       onRelayFiles: (payload) => {
                         setPendingRelay({ ...payload, id: `relay-${Date.now()}` });
@@ -716,6 +1022,13 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
                       },
                       onToast: (msg, tone) => showToast(msg, tone ?? "info", 3000, "workshop-notice"),
                       onOpenCommandPalette: () => setActiveRoute("toolbox"),
+                      onOpenSettings: () =>
+                        showToast(
+                          "参考壳可在顶部外观控件切换明暗主题与强调色，无独立设置页",
+                          "info",
+                          3500,
+                          "workshop-notice",
+                        ),
                       onJobStatus: (count) =>
                         setActiveJobsByWorkshop((prev) => ({ ...prev, [wsId]: count })),
                       onHostRequest: handleHostRequest,
@@ -733,12 +1046,15 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
           width={440}
           testId="demo-drop-relay-dialog"
           ariaLabel={`投递 ${dropFiles.length} 个文件至无界工坊`}
-          onClose={() => setDropFiles([])}
+          clickMaskDismiss={!stagingFiles}
+          onClose={() => {
+            if (!stagingFiles) setDropFiles([]);
+          }}
           header={
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <div className="text-[14px] font-bold">
-                  投递 {dropFiles.length} 个文件至无界工坊
+                  {stagingFiles ? "正在暂存文件..." : `投递 ${dropFiles.length} 个文件至无界工坊`}
                 </div>
                 <div className="mt-0.5 truncate text-[11px]" style={{ color: "var(--demo-tertiary)" }}>
                   {dropFiles.map((f) => f.name).join("、")}
@@ -747,8 +1063,9 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
               <button
                 type="button"
                 aria-label="关闭投递弹窗"
+                disabled={stagingFiles}
                 onClick={() => setDropFiles([])}
-                className="demo-hover-btn inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px]"
+                className="demo-hover-btn inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] disabled:cursor-not-allowed disabled:opacity-45"
                 style={{ color: "var(--demo-muted)" }}
               >
                 <X size={15} />
@@ -759,8 +1076,9 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
+                disabled={stagingFiles}
                 onClick={() => setDropFiles([])}
-                className="demo-hover-btn box-border inline-flex h-8 items-center justify-center rounded-[8px] border px-3.5 text-[12px] font-medium"
+                className="demo-hover-btn box-border inline-flex h-8 items-center justify-center rounded-[8px] border px-3.5 text-[12px] font-medium disabled:cursor-not-allowed disabled:opacity-45"
                 style={{
                   borderColor: "var(--demo-border)",
                   backgroundColor: "var(--demo-surface)",
@@ -774,8 +1092,11 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
                   type="button"
                   data-testid="demo-drop-resume-btn"
                   onClick={handleResume}
-                  className="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] px-3.5 text-[12px] font-semibold text-white transition-opacity hover:opacity-90"
-                  style={{ backgroundColor: "var(--demo-accent)" }}
+                  className="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] px-3.5 text-[12px] font-semibold transition-opacity hover:opacity-90"
+                  style={{
+                    backgroundColor: "var(--demo-accent-solid-bg)",
+                    color: "var(--demo-accent-solid-fg)",
+                  }}
                 >
                   <Play size={12} />
                   立即恢复
@@ -805,11 +1126,14 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
                 <button
                   key={s.id}
                   type="button"
+                  disabled={stagingFiles}
                   onClick={() => void relayDroppedFiles(s.targetWorkshopId, s.subTab)}
-                  className="demo-hover-btn rounded-[10px] border p-3 text-left"
+                  className="demo-hover-btn rounded-[10px] border p-3 text-left disabled:cursor-not-allowed disabled:opacity-55"
                   style={{ borderColor: "var(--demo-border)" }}
                 >
-                  <div className="text-[12px] font-semibold">{s.title}</div>
+                  <div className="text-[12px] font-semibold">
+                    {stagingFiles ? "正在暂存文件..." : s.title}
+                  </div>
                   <div className="mt-0.5 text-[11px]" style={{ color: "var(--demo-muted)" }}>
                     {s.subtitle}
                   </div>
@@ -834,10 +1158,7 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
           setTokenDraft(v);
           setRemoteError(null);
         }}
-        onClose={() => {
-          setRemoteError(null);
-          setShowRemoteForm(false);
-        }}
+        onClose={closeRemoteDialog}
         onConnect={() =>
           void connectToEndpoint(endpointDraft, tokenDraft, "已连接无界扩展服务", "dialog")
         }
@@ -851,15 +1172,16 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
         onClose={() => setUpgradeDialogOpen(false)}
         onConfirmUpgrade={() => void executeUpgrade(false)}
         onSkipVersion={handleSkipVersion}
+        onCopyReleaseUrl={(url) => void handleCopyReleaseUrl(url)}
       />
 
       <DemoConfirmDialog
         open={forceUpgradeDialogOpen}
         testId="demo-force-upgrade-dialog"
         title="无界扩展有运行中的后台任务"
-        description="检测到无界扩展正在执行任务（如音视频压制、OCR 或引擎下载）。强制升级将中断当前任务并重载无界运行态，确认继续吗？"
-        confirmLabel="强制升级"
-        cancelLabel="暂不升级"
+        description="检测到无界扩展正在执行后台任务。重新连接校验可能影响当前视图状态，确认继续吗？"
+        confirmLabel="确认重新校验"
+        cancelLabel="暂不校验"
         danger
         clickMaskDismiss={false}
         onCancel={() => setForceUpgradeDialogOpen(false)}

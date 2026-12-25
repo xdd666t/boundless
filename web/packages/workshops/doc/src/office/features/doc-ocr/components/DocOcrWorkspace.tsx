@@ -29,7 +29,11 @@ export const DocOcrWorkspace: React.FC<DocOcrWorkspaceProps> = ({
 }) => {
   const env = useAppEnvironment();
   const runtime = useWorkflowRuntime();
-  const ready = Boolean(runtime.docAvailability?.paddleOcrReady);
+  const nativeBackend =
+    typeof env.backend.isNativeBackendAvailable === "function"
+      ? env.backend.isNativeBackendAvailable()
+      : true;
+  const ready = nativeBackend && Boolean(runtime.docAvailability?.paddleOcrReady);
 
   const [queue, setQueue] = useState<OfficeFileItem[]>([]);
   const [pdfDpi, setPdfDpi] = useState<144 | 216>(216);
@@ -152,8 +156,16 @@ export const DocOcrWorkspace: React.FC<DocOcrWorkspaceProps> = ({
           <div className="flex items-center gap-2.5">
             <Cpu className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-300" />
             <div>
-              <div className="font-semibold text-ink">尚未安装本地 PaddleOCR-json 离线引擎（约 38 MB）</div>
-              <div className="text-2xs text-ink-muted">一次拉取永久 100% 离线高精度中英日韩识字，支持扫描件 PDF 逐页识别</div>
+              <div className="font-semibold text-ink">
+                {nativeBackend
+                  ? "尚未安装本地 PaddleOCR-json 离线引擎（约 38 MB）"
+                  : "未连接本地引擎"}
+              </div>
+              <div className="text-2xs text-ink-muted">
+                {nativeBackend
+                  ? "一次拉取永久 100% 离线高精度中英日韩识字，支持扫描件 PDF 逐页识别"
+                  : "当前为纯 Web 模式，离线 OCR 需先在宿主中连接本地引擎后使用"}
+              </div>
             </div>
           </div>
           <button
@@ -161,7 +173,7 @@ export const DocOcrWorkspace: React.FC<DocOcrWorkspaceProps> = ({
             onClick={() => runtime.onOpenEngines?.("paddleocr-json")}
             className="om-btn-primary px-3.5 py-1.5 text-xs"
           >
-            前往引擎中心一键拉取
+            {nativeBackend ? "前往引擎中心一键拉取" : "连接本地引擎"}
           </button>
         </div>
       )}

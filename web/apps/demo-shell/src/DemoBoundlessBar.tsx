@@ -185,8 +185,11 @@ export const DemoBoundlessBar: React.FC<DemoBoundlessBarProps> = ({
                 disabled={isBusy}
                 title={`连接 ${endpointDraft}`}
                 onClick={onPrimaryConnect}
-                className="inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2.5 text-[11px] font-semibold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
-                style={{ backgroundColor: "var(--demo-accent)" }}
+                className="inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2.5 text-[11px] font-semibold transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+                style={{
+                  backgroundColor: "var(--demo-accent-solid-bg)",
+                  color: "var(--demo-accent-solid-fg)",
+                }}
               >
                 {isConnecting || busyAction === "connect" ? (
                   <Loader2 size={12} className="animate-spin" />
@@ -267,11 +270,14 @@ export const DemoBoundlessBar: React.FC<DemoBoundlessBarProps> = ({
                   data-testid="demo-upgrade-btn"
                   disabled={isBusy}
                   onClick={onOpenUpgradeDialog}
-                  className="inline-flex h-7 items-center gap-1 rounded-[7px] px-2.5 text-[11px] font-semibold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
-                  style={{ backgroundColor: "var(--demo-accent)" }}
+                  className="inline-flex h-7 items-center gap-1 rounded-[7px] px-2.5 text-[11px] font-semibold transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+                  style={{
+                    backgroundColor: "var(--demo-accent-solid-bg)",
+                    color: "var(--demo-accent-solid-fg)",
+                  }}
                 >
                   <ArrowDownToLine size={12} />
-                  <span>升级 v{update.latestVersion}</span>
+                  <span>发现 v{update.latestVersion}</span>
                 </button>
               ) : null}
 
@@ -281,8 +287,11 @@ export const DemoBoundlessBar: React.FC<DemoBoundlessBarProps> = ({
                   data-testid="demo-resume-btn"
                   disabled={isBusy}
                   onClick={onResume}
-                  className="inline-flex h-7 items-center gap-1 rounded-[7px] px-2.5 text-[11px] font-semibold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
-                  style={{ backgroundColor: "var(--demo-accent)" }}
+                  className="inline-flex h-7 items-center gap-1 rounded-[7px] px-2.5 text-[11px] font-semibold transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+                  style={{
+                    backgroundColor: "var(--demo-accent-solid-bg)",
+                    color: "var(--demo-accent-solid-fg)",
+                  }}
                 >
                   <Play size={11} />
                   <span>恢复</span>
@@ -320,6 +329,7 @@ export const DemoBoundlessBar: React.FC<DemoBoundlessBarProps> = ({
                             <DemoPopoverMenuItem
                               key={ws.id}
                               testId={`demo-toggle-ws-${ws.id}`}
+                              checked={checked}
                               disabled={blockedInWeb}
                               title={blockedInWeb ? "该工坊需要连接本地引擎" : ws.label}
                               onClick={() => onToggleWorkshopEnabled(ws.id)}

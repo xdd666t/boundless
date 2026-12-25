@@ -135,6 +135,7 @@ const manifest = {
       requiresNativeBackend: true,
       keywords: ["video", "audio", "ffmpeg", "yt-dlp", "whisper", "asr", "视频", "字幕", "转写"],
       entryPath: "/?workshop=media&embedded=1",
+      smartSniffPresets: ["url-media", "path-media"],
     },
     {
       id: "sysgeek",

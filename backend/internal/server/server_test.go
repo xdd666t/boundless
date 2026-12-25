@@ -4,8 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -86,5 +91,314 @@ func TestBoundlessRuntimeAlignmentAuthAndManifest(t *testing.T) {
 	okResp.Body.Close()
 	if okResp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 on valid rpc, got %d", okResp.StatusCode)
+	}
+}
+
+func TestHandleStageFileDecodesEncodedFileNameAndSanitizesPath(t *testing.T) {
+	dir := t.TempDir()
+	rt, err := NewBoundlessRuntime(RuntimeConfig{
+		CustomDataRoot: filepath.Join(dir, "boundless-data"),
+		ListenAddr:     "127.0.0.1:0",
+		SessionToken:   "stage-token",
+		RequireToken:   true,
+	})
+	if err != nil {
+		t.Fatalf("NewBoundlessRuntime failed: %v", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if shutErr := rt.Shutdown(ctx); shutErr != nil {
+			t.Errorf("Shutdown failed: %v", shutErr)
+		}
+	}()
+
+	client := &http.Client{Timeout: 3 * time.Second}
+	defer client.CloseIdleConnections()
+
+	stageURL := rt.IPCServer.BaseURL() + "/api/stage-file"
+
+	// 1. 缺令牌必须 401
+	unauthReq, _ := http.NewRequest(http.MethodPost, stageURL, bytes.NewBufferString("abc"))
+	unauthResp, err := client.Do(unauthReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unauthResp.Body.Close()
+	if unauthResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token, got %d", unauthResp.StatusCode)
+	}
+
+	// 2. X-File-Name 经过 URL 编码（含中文、空格与路径穿越）应正确解码并净化文件名
+	rawName := "../../中文 报告.pdf"
+	req, _ := http.NewRequest(http.MethodPost, stageURL, bytes.NewBufferString("%PDF-demo"))
+	req.Header.Set("X-Boundless-Token", "stage-token")
+	req.Header.Set("Content-Type", "application/pdf")
+	req.Header.Set("X-File-Name", url.PathEscape(rawName))
+
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 staging file, got %d", resp.StatusCode)
+	}
+	var payload struct {
+		OK   bool          `json:"ok"`
+		File LocalFileMeta `json:"file"`
+	}
+	if err = json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		t.Fatalf("decode stage response failed: %v", err)
+	}
+	if !payload.OK || payload.File.Name != "中文 报告.pdf" {
+		t.Fatalf("unexpected staged file meta: %+v", payload)
+	}
+	if filepath.Dir(payload.File.Path) != filepath.Join(rt.Paths.TempDir, "staged") {
+		t.Fatalf("staged file escaped stage dir: %s", payload.File.Path)
+	}
+
+	// 3. 退化文件名（%2e%2e / .. / . . / .）必须统一回退 dropped-file.bin，且与落盘文件名一致
+	for _, headerVal := range []string{"%2e%2e", "..", ". .", "."} {
+		edgeReq, _ := http.NewRequest(http.MethodPost, stageURL, bytes.NewBufferString("edge-data"))
+		edgeReq.Header.Set("X-Boundless-Token", "stage-token")
+		edgeReq.Header.Set("Content-Type", "application/octet-stream")
+		edgeReq.Header.Set("X-File-Name", headerVal)
+
+		edgeResp, edgeErr := client.Do(edgeReq)
+		if edgeErr != nil {
+			t.Fatalf("stage %q failed: %v", headerVal, edgeErr)
+		}
+		var edgePayload struct {
+			OK   bool          `json:"ok"`
+			File LocalFileMeta `json:"file"`
+		}
+		decErr := json.NewDecoder(edgeResp.Body).Decode(&edgePayload)
+		edgeResp.Body.Close()
+		if edgeResp.StatusCode != http.StatusOK || decErr != nil {
+			t.Fatalf("stage %q unexpected response: status=%d err=%v", headerVal, edgeResp.StatusCode, decErr)
+		}
+		if !edgePayload.OK || edgePayload.File.Name != "dropped-file.bin" {
+			t.Fatalf("stage %q expected name dropped-file.bin, got %q", headerVal, edgePayload.File.Name)
+		}
+		if !strings.HasSuffix(filepath.Base(edgePayload.File.Path), "-dropped-file.bin") {
+			t.Fatalf("stage %q disk filename mismatch: %s", headerVal, edgePayload.File.Path)
+		}
+	}
+}
+
+func TestStageCleanupEvictionContentLengthAndCharsetUTF8(t *testing.T) {
+	root := t.TempDir()
+	stageDir := filepath.Join(root, "staged")
+	outsideDir := filepath.Join(root, "outside")
+	if err := os.MkdirAll(stageDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(outsideDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 启动清理仅删除 stageDir 中超过 24h 的普通文件，保留新文件、子目录与外部文件
+	expiredFile := filepath.Join(stageDir, "old.tmp")
+	freshFile := filepath.Join(stageDir, "fresh.tmp")
+	subDir := filepath.Join(stageDir, "keepdir")
+	outsideOld := filepath.Join(outsideDir, "user-old.txt")
+	for _, p := range []string{expiredFile, freshFile, outsideOld} {
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldTime := time.Now().Add(-26 * time.Hour)
+	_ = os.Chtimes(expiredFile, oldTime, oldTime)
+	_ = os.Chtimes(outsideOld, oldTime, oldTime)
+
+	reg := NewLocalFileRegistry(stageDir)
+	if _, err := os.Stat(expiredFile); !os.IsNotExist(err) {
+		t.Fatalf("expected expired staged file to be removed, err=%v", err)
+	}
+	if _, err := os.Stat(freshFile); err != nil {
+		t.Fatalf("expected fresh staged file preserved, err=%v", err)
+	}
+	if _, err := os.Stat(subDir); err != nil {
+		t.Fatalf("expected subdir preserved, err=%v", err)
+	}
+	if _, err := os.Stat(outsideOld); err != nil {
+		t.Fatalf("expected outside file untouched, err=%v", err)
+	}
+
+	// 2. 超容量淘汰仅删除 stageDir 内旧文件，绝不删除外部原文件
+	firstStaged := filepath.Join(stageDir, "evict-staged.bin")
+	firstOutside := filepath.Join(outsideDir, "evict-outside.bin")
+	if err := os.WriteFile(firstStaged, []byte("s"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(firstOutside, []byte("o"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.RegisterPath(firstStaged, "http://127.0.0.1:1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.RegisterPath(firstOutside, "http://127.0.0.1:1"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < maxRegisteredLocalFiles; i++ {
+		p := filepath.Join(outsideDir, fmt.Sprintf("pad-%d.bin", i))
+		if err := os.WriteFile(p, []byte("p"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := reg.RegisterPath(p, "http://127.0.0.1:1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat(firstStaged); !os.IsNotExist(err) {
+		t.Fatalf("expected evicted staged file removed, err=%v", err)
+	}
+	if _, err := os.Stat(firstOutside); err != nil {
+		t.Fatalf("expected evicted outside file untouched, err=%v", err)
+	}
+
+	// 3. Content-Length 超限立即返回 413 且不写入临时文件，并校验所有 JSON 响应含 charset=utf-8
+	beforeEntries, _ := os.ReadDir(stageDir)
+	srv := NewIPCServer(IPCServerConfig{
+		DataDir:      filepath.Join(root, "data"),
+		StageDir:     stageDir,
+		SessionToken: "tok",
+		RequireToken: true,
+	})
+	oversizeReq := httptest.NewRequest(http.MethodPost, "/api/stage-file", bytes.NewReader([]byte("x")))
+	oversizeReq.Header.Set("X-Boundless-Token", "tok")
+	oversizeReq.ContentLength = maxStageUploadBytes + 1
+	rec := httptest.NewRecorder()
+	srv.handleStageFile(rec, oversizeReq)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413 for oversized Content-Length, got %d", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.Contains(strings.ToLower(ct), "charset=utf-8") {
+		t.Fatalf("expected utf-8 charset in stage 413 Content-Type, got %q", ct)
+	}
+	afterEntries, _ := os.ReadDir(stageDir)
+	if len(afterEntries) != len(beforeEntries) {
+		t.Fatalf("expected no temp file created on 413, before=%d after=%d", len(beforeEntries), len(afterEntries))
+	}
+
+	// 4. ipc_server JSON 响应（health / rpc 401 / rpc 400）均包含 charset=utf-8
+	for _, tc := range []struct {
+		name string
+		call func(*httptest.ResponseRecorder)
+		code int
+	}{
+		{
+			name: "health",
+			code: http.StatusOK,
+			call: func(w *httptest.ResponseRecorder) {
+				srv.handleHealth(w, httptest.NewRequest(http.MethodGet, "/api/health", nil))
+			},
+		},
+		{
+			name: "rpc-401",
+			code: http.StatusUnauthorized,
+			call: func(w *httptest.ResponseRecorder) {
+				srv.handleRPC(w, httptest.NewRequest(http.MethodPost, "/api/rpc", bytes.NewBufferString(`{}`)))
+			},
+		},
+		{
+			name: "rpc-400",
+			code: http.StatusBadRequest,
+			call: func(w *httptest.ResponseRecorder) {
+				r := httptest.NewRequest(http.MethodPost, "/api/rpc", bytes.NewBufferString(`{bad`))
+				r.Header.Set("X-Boundless-Token", "tok")
+				srv.handleRPC(w, r)
+			},
+		},
+	} {
+		w := httptest.NewRecorder()
+		tc.call(w)
+		if w.Code != tc.code {
+			t.Fatalf("%s expected %d, got %d", tc.name, tc.code, w.Code)
+		}
+		if ct := w.Header().Get("Content-Type"); !strings.Contains(strings.ToLower(ct), "charset=utf-8") {
+			t.Fatalf("%s expected utf-8 charset, got %q", tc.name, ct)
+		}
+	}
+}
+
+func TestStaticManifestAlignedWithGoManifest(t *testing.T) {
+	staticPath := filepath.Join("..", "..", "..", "web", "apps", "workshop-runtime", "public", "boundless", "manifest.json")
+	raw, err := os.ReadFile(staticPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			t.Skipf("static manifest not present at %s", staticPath)
+		}
+		t.Fatalf("read static manifest failed: %v", err)
+	}
+	var staticM BoundlessManifest
+	if err = json.Unmarshal(raw, &staticM); err != nil {
+		t.Fatalf("parse static manifest failed: %v", err)
+	}
+	goM := BuildManifest(staticM.Version, false)
+
+	if vpRaw, vpErr := os.ReadFile(filepath.Join("..", "..", "..", "version.properties")); vpErr == nil {
+		for _, line := range strings.Split(strings.ReplaceAll(string(vpRaw), "\r\n", "\n"), "\n") {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "version=") {
+				wantVer := strings.TrimSpace(strings.TrimPrefix(trimmed, "version="))
+				if wantVer != "" && staticM.Version != wantVer {
+					t.Fatalf("static manifest version drift: static=%q version.properties=%q", staticM.Version, wantVer)
+				}
+				break
+			}
+		}
+	}
+	if staticM.ProtocolVersion != goM.ProtocolVersion {
+		t.Fatalf("protocolVersion drift: static=%q go=%q", staticM.ProtocolVersion, goM.ProtocolVersion)
+	}
+	if len(staticM.Workshops) != len(goM.Workshops) {
+		t.Fatalf("workshop count drift: static=%d go=%d", len(staticM.Workshops), len(goM.Workshops))
+	}
+
+	assertSetEq := func(label string, a, b []string) {
+		t.Helper()
+		ma := make(map[string]bool, len(a))
+		mb := make(map[string]bool, len(b))
+		for _, v := range a {
+			ma[v] = true
+		}
+		for _, v := range b {
+			mb[v] = true
+		}
+		if len(ma) != len(mb) {
+			t.Fatalf("%s drift: static=%v go=%v", label, a, b)
+		}
+		for k := range ma {
+			if !mb[k] {
+				t.Fatalf("%s missing %q in go manifest (static=%v go=%v)", label, k, a, b)
+			}
+		}
+	}
+
+	for i := range goM.Workshops {
+		gw := goM.Workshops[i]
+		sw := staticM.Workshops[i]
+		if sw.ID != gw.ID {
+			t.Fatalf("workshop order/id drift at %d: static=%q go=%q", i, sw.ID, gw.ID)
+		}
+		if sw.RequiresNativeBackend != gw.RequiresNativeBackend {
+			t.Fatalf("workshop %s requiresNativeBackend drift: static=%v go=%v", gw.ID, sw.RequiresNativeBackend, gw.RequiresNativeBackend)
+		}
+		assertSetEq(gw.ID+".smartSniffPresets", sw.SmartSniffPresets, gw.SmartSniffPresets)
+
+		if gw.ID == "doc" {
+			var sIDs, gIDs []string
+			for _, c := range sw.CommandEntries {
+				sIDs = append(sIDs, c.ID)
+			}
+			for _, c := range gw.CommandEntries {
+				gIDs = append(gIDs, c.ID)
+			}
+			assertSetEq("doc.commandEntries", sIDs, gIDs)
+		}
 	}
 }

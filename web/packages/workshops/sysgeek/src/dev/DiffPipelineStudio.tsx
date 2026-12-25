@@ -235,7 +235,7 @@ export const DiffPipelineStudio: React.FC<{
                 <span
                   key={`${st}-${idx}`}
                   className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium"
-                  style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}
+                  style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent-text)" }}
                 >
                   {idx + 1}. {PIPE_OPS.find((o) => o.id === st)?.label}
                   <button

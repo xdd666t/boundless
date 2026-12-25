@@ -192,10 +192,12 @@ func (r *Runtime) SubmitConcatVideos(req ConcatRequest) (jobs.JobRecord, error) 
 			return jobs.JobRecord{}, fmt.Errorf("输出路径不能与输入片段相同: %s", outPath)
 		}
 	}
+	outPath = deduplicateMediaPath(outPath)
 	hwList := r.detectHWEncoders(ffBin)
 
 	return r.jobManager.Submit("media.concat", fmt.Sprintf("视频拼接 (%d 段)", len(cleaned)), func(ctx context.Context, report jobs.Reporter) (string, error) {
 		_ = os.MkdirAll(filepath.Dir(outPath), 0o755)
+		outPath = deduplicateMediaPath(outPath)
 		tmpRoot := r.ensureTempDir()
 		probes := make([]MediaProbeResult, len(cleaned))
 		totalDur := 0.0
@@ -238,7 +240,7 @@ func (r *Runtime) SubmitConcatVideos(req ConcatRequest) (jobs.JobRecord, error) 
 			defer func() { _ = os.Remove(listFile) }()
 
 			report(15, "无损合并分段流", fmt.Sprintf("%d 个片段", len(cleaned)))
-			args := []string{"-y", "-hide_banner", "-progress", "pipe:1", "-nostats", "-f", "concat", "-safe", "0", "-i", listFile, "-c", "copy", outPath}
+			args := []string{"-n", "-hide_banner", "-progress", "pipe:1", "-nostats", "-f", "concat", "-safe", "0", "-i", listFile, "-c", "copy", outPath}
 			out, err := runConcat(args)
 			if err != nil {
 				return "", fmt.Errorf("拼接失败（若编码参数不同请勾选「统一重编码合并」）: %w (%s)", err, tailLine(out))
@@ -284,7 +286,7 @@ func buildReencodeConcatArgs(inputs []string, probes []MediaProbeResult, outPath
 		targetW, targetH = 1280, 720
 	}
 
-	args := []string{"-y", "-hide_banner", "-progress", "pipe:1", "-nostats"}
+	args := []string{"-n", "-hide_banner", "-progress", "pipe:1", "-nostats"}
 	for _, p := range inputs {
 		args = append(args, "-i", p)
 	}
@@ -375,10 +377,12 @@ func (r *Runtime) SubmitBurnSubtitle(req BurnSubtitleRequest) (jobs.JobRecord, e
 	if isSameFilePath(vidPath, outPath) {
 		return jobs.JobRecord{}, fmt.Errorf("输出路径不能与源视频相同")
 	}
+	outPath = deduplicateMediaPath(outPath)
 	hwList := r.detectHWEncoders(ffBin)
 
 	return r.jobManager.Submit("media.burnSubtitle", "压制字幕 · "+filepath.Base(vidPath), func(ctx context.Context, report jobs.Reporter) (string, error) {
 		_ = os.MkdirAll(filepath.Dir(outPath), 0o755)
+		outPath = deduplicateMediaPath(outPath)
 		tmpRoot := r.ensureTempDir()
 		subPath := ""
 		if rawSubPath != "" {
@@ -422,7 +426,7 @@ func (r *Runtime) SubmitBurnSubtitle(req BurnSubtitleRequest) (jobs.JobRecord, e
 			if req.HardBurn {
 				vEnc := pickVideoEncoder("mp4_h264", encoderOverride, hwList)
 				args := []string{
-					"-y", "-hide_banner", "-progress", "pipe:1", "-nostats",
+					"-n", "-hide_banner", "-progress", "pipe:1", "-nostats",
 					"-i", vidPath, "-vf", "subtitles=" + burnSubName,
 					"-c:v", vEnc,
 				}
@@ -443,7 +447,7 @@ func (r *Runtime) SubmitBurnSubtitle(req BurnSubtitleRequest) (jobs.JobRecord, e
 				subCodec = "srt"
 			}
 			return []string{
-				"-y", "-hide_banner", "-progress", "pipe:1", "-nostats",
+				"-n", "-hide_banner", "-progress", "pipe:1", "-nostats",
 				"-i", vidPath, "-i", subPath,
 				"-map", "0:v?", "-map", "0:a?", "-map", "1:0",
 				"-c:v", "copy", "-c:a", "copy", "-c:s", subCodec, outPath,

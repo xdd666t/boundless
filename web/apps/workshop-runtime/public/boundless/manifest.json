@@ -389,7 +389,11 @@
         "字幕",
         "转写"
       ],
-      "entryPath": "/?workshop=media&embedded=1"
+      "entryPath": "/?workshop=media&embedded=1",
+      "smartSniffPresets": [
+        "url-media",
+        "path-media"
+      ]
     },
     {
       "id": "sysgeek",

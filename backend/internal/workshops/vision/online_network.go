@@ -17,7 +17,7 @@ import (
 
 const (
 	onlineBrowserUA     = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
-	wikimediaUA         = "MoteVisionStudio/1.0.0 (local desktop image studio; non-commercial)"
+	wikimediaUA         = "BoundlessVisionStudio/1.0.0 (local desktop image studio; non-commercial)"
 	defaultOnlineTime   = 10 * time.Second
 	maxAPIResponseBytes = 4 * 1024 * 1024
 	maxRedirectHops     = 3

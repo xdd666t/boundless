@@ -103,9 +103,11 @@ export const AiUpscaleWorkspace: React.FC<AiUpscaleWorkspaceProps> = ({ port }) 
             onClick={() => ctrl.extras?.openEngineHub('upscayl-ncnn')}
             data-testid="upscale-engine-pill"
             title={
-              ctrl.availability.upscaylReady
-                ? `Upscayl Vulkan 引擎就绪（${ctrl.models.length} 个模型可用）`
-                : '点击管理 Upscayl Vulkan GPU 引擎'
+              !ctrl.extras?.isDesktopNative
+                ? '当前为纯 Web 模式，未连接本地引擎'
+                : ctrl.availability.upscaylReady
+                  ? `Upscayl Vulkan 引擎就绪（${ctrl.models.length} 个模型可用）`
+                  : '点击管理 Upscayl Vulkan GPU 引擎'
             }
             className="inline-flex h-7 items-center gap-1.5 rounded-full border border-line bg-surface/80 px-2.5 text-[11px] font-medium text-ink-muted transition hover:border-accent/45 hover:text-ink"
           >
@@ -117,9 +119,11 @@ export const AiUpscaleWorkspace: React.FC<AiUpscaleWorkspaceProps> = ({ port }) 
             />
             <Cpu className="h-3 w-3" />
             <span className="hidden sm:inline">
-              {ctrl.availability.upscaylReady
-                ? `Vulkan 就绪 · ${ctrl.models.length} 模型`
-                : 'Upscayl 未安装'}
+              {!ctrl.extras?.isDesktopNative
+                ? '未连接本地引擎'
+                : ctrl.availability.upscaylReady
+                  ? `Vulkan 就绪 · ${ctrl.models.length} 模型`
+                  : 'Upscayl 未安装'}
             </span>
           </button>
 
@@ -147,6 +151,7 @@ export const AiUpscaleWorkspace: React.FC<AiUpscaleWorkspaceProps> = ({ port }) 
           {!ctrl.loadingAvail && !ctrl.availability.upscaylReady && activeAsset && (
             <UpscaleEngineSetupCard
               compact
+              nativeBackend={Boolean(ctrl.extras?.isDesktopNative)}
               installProgress={ctrl.installProgress}
               onInstallEngine={() => void ctrl.installEngine()}
               onBindLocalBinary={() => void ctrl.bindLocalBinary()}
@@ -218,6 +223,7 @@ export const AiUpscaleWorkspace: React.FC<AiUpscaleWorkspaceProps> = ({ port }) 
             <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 overflow-y-auto p-6">
               {!ctrl.loadingAvail && !ctrl.availability.upscaylReady && (
                 <UpscaleEngineSetupCard
+                  nativeBackend={Boolean(ctrl.extras?.isDesktopNative)}
                   installProgress={ctrl.installProgress}
                   onInstallEngine={() => void ctrl.installEngine()}
                   onBindLocalBinary={() => void ctrl.bindLocalBinary()}

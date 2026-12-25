@@ -17,7 +17,7 @@
 | **文档与 Office (`doc`)** | 13 大离线工坊：PDF 页面编排/转图/图转 PDF/水印骑缝章/QPDF 压缩/加密/发票拼版/转 Word·PPT、Word/Excel/PPT、合同比对、隐私抹除 | `PaddleOCR-json` 离线识字、`Pandoc / LibreOffice` 批转、`Typst` 实时排版 |
 | **音视频转写 (`media`)** | —（标注需本地引擎） | `FFmpeg` 可视快剪/硬件压制/调色板 GIF、`yt-dlp` 下载、`Sherpa-ONNX` 离线语音转文字 |
 | **极客开发台 (`sysgeek`)** | CodeMirror 6 全能开发台（JSON/YAML/TOML/SQL/JWT/Regex/Cron/国密/Hash/Diff 流水线） | `7-Zip` 归档浏览加密、`Ripgrep` 全文搜索、`Czkawka` 磁盘清理、`age` 流式加密、局域网 PIN 快传 |
-| **引擎中心 (`engines`)** | —（标注需本地引擎） | 12 大开源引擎与离线模型按需 SHA-256 校验拉取、复用本机 PATH 或自定义路径绑定 |
+| **引擎中心 (`engines`)** | —（标注需本地引擎） | 14 大开源引擎与离线模型按需 SHA-256 校验拉取、复用本机 PATH 或自定义路径绑定 |
 
 ## 快速体验（自带 Demo 参考壳）
 
@@ -31,7 +31,7 @@ go -C backend run ./cmd/boundless-cli build-pack
 # 2. 启动本地无界引擎守护进程（托管运行态前端 + 全部本地引擎 RPC）
 .\dist\pack\boundlessd.exe --addr 127.0.0.1:18280 --dev-no-token
 
-# 3. 启动官方 Demo 参考壳（http://localhost:5195），在界面体验挂载、固定侧栏、主题同步与一键卸载
+# 3. 启动官方 Demo 参考壳（http://127.0.0.1:5195），在界面体验挂载、固定侧栏、主题同步与一键卸载
 pnpm --dir web dev:demo
 ```
 

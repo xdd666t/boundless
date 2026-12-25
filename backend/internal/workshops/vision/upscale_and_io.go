@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/xdd666t/boundless/backend/internal/core/jobs"
 	"github.com/xdd666t/boundless/backend/internal/core/persistence"
@@ -372,7 +373,7 @@ func (r *Runtime) SaveBinaryFile(data []byte, fileName, outputDir, sourcePath st
 		}
 	}
 	if targetDir == "" {
-		targetDir = filepath.Join(os.TempDir(), "mote-vision-exports")
+		targetDir = filepath.Join(os.TempDir(), "boundless-vision-exports")
 	}
 	if err := os.MkdirAll(targetDir, 0o755); err != nil {
 		return SaveBlobResult{}, fmt.Errorf("创建导出目录失败: %w", err)
@@ -417,7 +418,7 @@ func sanitizeFileName(name string) string {
 	base := filepath.Base(strings.TrimSpace(name))
 	base = strings.NewReplacer(":", "_", "*", "_", "?", "_", "\"", "_", "<", "_", ">", "_", "|", "_").Replace(base)
 	if base == "" || base == "." || base == ".." {
-		return "mote_export.png"
+		return "boundless_export.png"
 	}
 	return base
 }
@@ -434,5 +435,5 @@ func deduplicatePath(candidate string) string {
 			return next
 		}
 	}
-	return candidate
+	return fmt.Sprintf("%s_%d%s", stem, time.Now().UnixNano(), ext)
 }

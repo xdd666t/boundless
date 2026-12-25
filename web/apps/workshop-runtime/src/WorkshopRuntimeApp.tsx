@@ -19,6 +19,7 @@ import {
   type MainRouteId,
   type NavigationContextValue,
 } from "@boundless/workshop-sdk";
+import { JobQueueDrawer } from "./JobQueueDrawer";
 
 const LazyVisionPage = lazy(() =>
   import("@boundless/workshop-vision").then((m) => ({ default: m.VisionPage })),
@@ -130,6 +131,7 @@ const WorkshopStage: React.FC<{
   const [localTray, setLocalTray] = useState<LocalFileRef[]>([]);
   const [activeRelay, setActiveRelay] = useState<FileRelayPayload | null>(null);
   const [standaloneNative, setStandaloneNative] = useState(false);
+  const [jobDrawerOpen, setJobDrawerOpen] = useState(false);
   const unmountedRef = useRef(false);
   const processedRelayIdRef = useRef<string | null>(null);
 
@@ -265,6 +267,14 @@ const WorkshopStage: React.FC<{
       activeRoute: isActive ? workshopId : "__inactive__",
       navigate: (route, opts) => {
         if (route === "settings") {
+          if (isEmbedded && bridge && !bridge.hostCapabilities.settingsRoute) {
+            bridge.emitToast("当前宿主未提供独立设置页", "info");
+            return;
+          }
+          if (!isEmbedded) {
+            showMoteToast("当前模式未提供独立设置页", { tone: "info" });
+            return;
+          }
           bridge?.emitOpenSettings();
           return;
         }
@@ -279,13 +289,10 @@ const WorkshopStage: React.FC<{
       highlightEngineId: bridge?.highlightEngineId ?? null,
       clearHighlightEngine: () => bridge?.clearHighlightEngine(),
       openJobDrawer: () => {
-        if (isEmbedded) {
-          bridge?.emitToast("后台任务正在本地无界引擎运行", "info");
-        } else {
-          showMoteToast("后台任务正在本地无界引擎运行", { tone: "info" });
-        }
+        setJobDrawerOpen(true);
       },
       openCommandPalette: () => bridge?.emitOpenCommandPalette(),
+      canOpenSettings: isEmbedded ? Boolean(bridge?.hostCapabilities.settingsRoute) : false,
       openFileTray: () => {
         if (isEmbedded) {
           bridge?.emitToast("文件已同步至宿主暂存箱", "info");
@@ -395,6 +402,12 @@ const WorkshopStage: React.FC<{
             </Suspense>
           )}
         </div>
+        <JobQueueDrawer
+          open={jobDrawerOpen}
+          onClose={() => setJobDrawerOpen(false)}
+          backend={backend}
+          nativeBackend={nativeBackend}
+        />
       </div>
     </NavigationProvider>
   );
@@ -420,8 +433,8 @@ export const WorkshopRuntimeApp: React.FC = () => {
 
   const handleBackendConfigured = useCallback(
     (cfg: { apiBaseUrl?: string; sessionToken?: string; nativeBackend: boolean }) => {
-      if (cfg.apiBaseUrl) env.backend.setHttpBaseUrl(cfg.apiBaseUrl);
-      if (cfg.sessionToken) env.backend.setSessionToken(cfg.sessionToken);
+      env.backend.setHttpBaseUrl(cfg.apiBaseUrl ?? "");
+      env.backend.setSessionToken(cfg.sessionToken ?? "");
       env.backend.setNativeBackendAvailable(cfg.nativeBackend);
       if (cfg.nativeBackend) {
         void env.traceManager.hydrateFromBackend();

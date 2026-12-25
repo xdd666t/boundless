@@ -377,7 +377,7 @@ export const CryptoIdentityStudio: React.FC = () => {
                 className="rounded-[9px] px-3 py-1.5 font-mono text-sm font-bold tabular-nums cursor-pointer disabled:opacity-60"
                 style={{
                   backgroundColor: totpCode === "INVALID" ? "var(--mote-danger-soft)" : "var(--mote-accent-soft)",
-                  color: totpCode === "INVALID" ? "var(--mote-danger)" : "var(--mote-accent)",
+                  color: totpCode === "INVALID" ? "var(--mote-danger)" : "var(--mote-accent-text)",
                 }}
               >
                 {totpCode === "INVALID" ? "密钥无效" : `${totpCode} (${totpRemain}s)`}

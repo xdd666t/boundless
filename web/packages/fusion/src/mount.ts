@@ -13,6 +13,7 @@ import {
 
 export interface BoundlessMountCallbacks {
   readonly onReady?: (workshopId: string) => void;
+  readonly onError?: (error: Error, workshopId: string) => void;
   readonly onNavigateWorkshop?: (workshopId: string, opts?: { subTab?: string; highlightEngineId?: string }) => void;
   readonly onRelayFiles?: (payload: Omit<BoundlessRelayPayload, "id">) => void;
   readonly onAddToFileTray?: (files: readonly BoundlessRelayedFile[], sourceLabel?: string) => void;
@@ -32,7 +33,9 @@ export interface MountBoundlessWorkshopOptions {
   readonly active?: boolean;
   readonly hostCapabilities?: BoundlessHostCapabilities;
   readonly initialRelay?: BoundlessRelayPayload | null;
+  readonly initialSubTab?: string | null;
   readonly highlightEngineId?: string | null;
+  readonly readyTimeoutMs?: number;
   readonly callbacks?: BoundlessMountCallbacks;
 }
 
@@ -45,6 +48,9 @@ export interface BoundlessMountedHandle {
   readonly navigateSubTab: (subTab?: string, highlightEngineId?: string | null) => void;
   readonly destroy: () => void;
 }
+
+const DEFAULT_READY_TIMEOUT_MS = 12_000;
+const SKELETON_FADE_MS = 160;
 
 function randomChannelId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -76,6 +82,27 @@ function ensureSpinnerStyle(): void {
   document.head.appendChild(style);
 }
 
+function applyRetryButtonTheme(btn: HTMLButtonElement, dark: boolean): void {
+  btn.style.backgroundColor = dark ? "#202838" : "#ffffff";
+  btn.style.borderColor = dark ? "#334155" : "#d1d5db";
+  btn.style.color = dark ? "#f8fafc" : "#111827";
+}
+
+function createWorkshopIframe(workshop: BoundlessWorkshopManifest, entryUrl: string): HTMLIFrameElement {
+  const el = document.createElement("iframe");
+  el.src = entryUrl;
+  el.title = workshop.label;
+  el.setAttribute("data-boundless-workshop", workshop.id);
+  el.style.width = "100%";
+  el.style.height = "100%";
+  el.style.border = "0";
+  el.style.display = "block";
+  el.style.opacity = "0";
+  el.style.transition = "opacity 140ms ease";
+  el.allow = "clipboard-read; clipboard-write";
+  return el;
+}
+
 /**
  * 框架无关的命令式无界工坊挂载器：React / Vue / Svelte / 原生 HTML 均可一行挂载与销毁。
  */
@@ -83,16 +110,20 @@ export function mountBoundlessWorkshop(
   container: HTMLElement,
   opts: MountBoundlessWorkshopOptions,
 ): BoundlessMountedHandle {
-  const channel = randomChannelId();
-  const entryUrl = resolveWorkshopEntryUrl(opts.endpoint, opts.workshop.entryPath, channel);
-  const expectedOrigin = new URL(entryUrl).origin;
+  let channel = randomChannelId();
+  let entryUrl = resolveWorkshopEntryUrl(opts.endpoint, opts.workshop.entryPath, channel);
+  let expectedOrigin = new URL(entryUrl).origin;
+  const readyTimeoutMs = opts.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
 
   let currentTheme = opts.theme;
   let currentActive = opts.active ?? true;
   let ready = false;
   let destroyed = false;
   let queuedRelay: BoundlessRelayPayload | null = opts.initialRelay ?? null;
+  let queuedSubTab: string | null = opts.initialSubTab ?? null;
   let queuedHighlight: string | null = opts.highlightEngineId ?? null;
+  let readyTimer: ReturnType<typeof setTimeout> | null = null;
+  let skeletonRemoveTimer: ReturnType<typeof setTimeout> | null = null;
 
   const wrapper = document.createElement("div");
   wrapper.style.position = "relative";
@@ -108,37 +139,64 @@ export function mountBoundlessWorkshop(
   skeleton.style.position = "absolute";
   skeleton.style.inset = "0";
   skeleton.style.display = "flex";
+  skeleton.style.flexDirection = "column";
   skeleton.style.alignItems = "center";
   skeleton.style.justifyContent = "center";
-  skeleton.style.gap = "8px";
+  skeleton.style.gap = "10px";
+  skeleton.style.padding = "16px";
+  skeleton.style.textAlign = "center";
   skeleton.style.fontSize = "12px";
   skeleton.style.color = currentTheme.resolvedDark ? "#9fb0c8" : "#4b5563";
   skeleton.style.backgroundColor = currentTheme.resolvedDark ? "#0f131b" : "#f6f7f9";
-  skeleton.style.transition = "opacity 160ms ease";
+  skeleton.style.transition = `opacity ${SKELETON_FADE_MS}ms ease`;
+
+  const statusRow = document.createElement("div");
+  statusRow.style.display = "inline-flex";
+  statusRow.style.alignItems = "center";
+  statusRow.style.gap = "8px";
 
   const spinner = document.createElement("span");
   spinner.className = "boundless-fusion-spinner";
   spinner.setAttribute("aria-hidden", "true");
   const label = document.createElement("span");
   label.textContent = `正在打开 ${opts.workshop.label}...`;
-  skeleton.appendChild(spinner);
-  skeleton.appendChild(label);
+  statusRow.appendChild(spinner);
+  statusRow.appendChild(label);
 
-  const iframe = document.createElement("iframe");
-  iframe.src = entryUrl;
-  iframe.title = opts.workshop.label;
-  iframe.setAttribute("data-boundless-workshop", opts.workshop.id);
-  iframe.style.width = "100%";
-  iframe.style.height = "100%";
-  iframe.style.border = "0";
-  iframe.style.display = "block";
-  iframe.style.opacity = "0";
-  iframe.style.transition = "opacity 140ms ease";
-  iframe.allow = "clipboard-read; clipboard-write";
+  const retryBtn = document.createElement("button");
+  retryBtn.type = "button";
+  retryBtn.setAttribute("data-boundless-retry", opts.workshop.id);
+  retryBtn.textContent = "重试加载";
+  retryBtn.style.display = "none";
+  retryBtn.style.alignItems = "center";
+  retryBtn.style.justifyContent = "center";
+  retryBtn.style.height = "30px";
+  retryBtn.style.padding = "0 12px";
+  retryBtn.style.borderRadius = "8px";
+  retryBtn.style.border = "1px solid transparent";
+  retryBtn.style.fontSize = "12px";
+  retryBtn.style.fontWeight = "600";
+  retryBtn.style.cursor = "pointer";
+  applyRetryButtonTheme(retryBtn, currentTheme.resolvedDark);
 
+  skeleton.appendChild(statusRow);
+  skeleton.appendChild(retryBtn);
+
+  let iframe = createWorkshopIframe(opts.workshop, entryUrl);
   wrapper.appendChild(iframe);
   wrapper.appendChild(skeleton);
   container.appendChild(wrapper);
+
+  const clearTimers = () => {
+    if (readyTimer !== null) {
+      clearTimeout(readyTimer);
+      readyTimer = null;
+    }
+    if (skeletonRemoveTimer !== null) {
+      clearTimeout(skeletonRemoveTimer);
+      skeletonRemoveTimer = null;
+    }
+  };
 
   const postToIframe = (msg: HostToWorkshopMessage, transfer?: Transferable[]) => {
     if (destroyed || !iframe.contentWindow) return;
@@ -146,9 +204,46 @@ export function mountBoundlessWorkshop(
   };
 
   const revealIframe = () => {
+    clearTimers();
     iframe.style.opacity = "1";
     skeleton.style.opacity = "0";
     skeleton.style.pointerEvents = "none";
+    skeleton.setAttribute("aria-hidden", "true");
+    skeleton.removeAttribute("role");
+    skeletonRemoveTimer = setTimeout(() => {
+      skeletonRemoveTimer = null;
+      if (!destroyed && ready) {
+        skeleton.remove();
+      }
+    }, SKELETON_FADE_MS);
+  };
+
+  const showTimeoutError = () => {
+    if (destroyed || ready) return;
+    const message = `加载「${opts.workshop.label}」超时，服务可能尚未就绪或地址不可达`;
+    spinner.style.display = "none";
+    label.textContent = message;
+    retryBtn.style.display = "inline-flex";
+    skeleton.setAttribute("role", "alert");
+    skeleton.removeAttribute("aria-hidden");
+    skeleton.style.opacity = "1";
+    skeleton.style.pointerEvents = "auto";
+    if (!skeleton.parentNode) {
+      wrapper.appendChild(skeleton);
+    }
+    opts.callbacks?.onError?.(new Error(message), opts.workshop.id);
+  };
+
+  const armReadyTimer = () => {
+    if (readyTimer !== null) {
+      clearTimeout(readyTimer);
+      readyTimer = null;
+    }
+    if (readyTimeoutMs <= 0) return;
+    readyTimer = setTimeout(() => {
+      readyTimer = null;
+      showTimeoutError();
+    }, readyTimeoutMs);
   };
 
   const onMessage = (event: MessageEvent) => {
@@ -162,7 +257,14 @@ export function mountBoundlessWorkshop(
     switch (msg.type) {
       case "boundless:ready": {
         ready = true;
-        const initTransfer = queuedRelay ? collectTransferables(queuedRelay.files) : [];
+        const resolvedRelay = queuedRelay
+          ? queuedSubTab && queuedRelay.subTab !== queuedSubTab
+            ? { ...queuedRelay, subTab: queuedSubTab }
+            : queuedRelay
+          : null;
+        const pendingSubTab = queuedSubTab;
+        const pendingHighlight = queuedHighlight;
+        const initTransfer = resolvedRelay ? collectTransferables(resolvedRelay.files) : [];
         postToIframe(
           {
             type: "boundless:init",
@@ -180,12 +282,22 @@ export function mountBoundlessWorkshop(
               settingsRoute: Boolean(opts.callbacks?.onOpenSettings),
               hostToast: Boolean(opts.callbacks?.onToast),
             },
-            initialRelay: queuedRelay,
-            highlightEngineId: queuedHighlight,
+            initialRelay: resolvedRelay,
+            initialSubTab: pendingSubTab,
+            highlightEngineId: pendingHighlight,
           },
           initTransfer,
         );
+        if (!resolvedRelay && pendingSubTab) {
+          postToIframe({
+            type: "boundless:navigate-subtab",
+            channel,
+            subTab: pendingSubTab,
+            highlightEngineId: pendingHighlight,
+          });
+        }
         queuedRelay = null;
+        queuedSubTab = null;
         queuedHighlight = null;
         revealIframe();
         opts.callbacks?.onReady?.(msg.workshopId);
@@ -210,7 +322,11 @@ export function mountBoundlessWorkshop(
         opts.callbacks?.onOpenCommandPalette?.();
         break;
       case "boundless:open-settings":
-        opts.callbacks?.onOpenSettings?.();
+        if (opts.callbacks?.onOpenSettings) {
+          opts.callbacks.onOpenSettings();
+        } else if (typeof console !== "undefined") {
+          console.warn("[boundless/fusion] 宿主未提供 onOpenSettings 回调，已忽略 boundless:open-settings");
+        }
         break;
       case "boundless:job-status":
         opts.callbacks?.onJobStatus?.(msg.activeCount);
@@ -251,16 +367,52 @@ export function mountBoundlessWorkshop(
     }
   };
 
+  const retryLoad = () => {
+    if (destroyed) return;
+    clearTimers();
+    window.removeEventListener("message", onMessage);
+    ready = false;
+
+    spinner.style.display = "";
+    label.textContent = `正在打开 ${opts.workshop.label}...`;
+    retryBtn.style.display = "none";
+    skeleton.removeAttribute("role");
+    skeleton.removeAttribute("aria-hidden");
+    skeleton.style.opacity = "1";
+    skeleton.style.pointerEvents = "auto";
+    if (!skeleton.parentNode) {
+      wrapper.appendChild(skeleton);
+    }
+
+    const prevIframe = iframe;
+    channel = randomChannelId();
+    entryUrl = resolveWorkshopEntryUrl(opts.endpoint, opts.workshop.entryPath, channel);
+    expectedOrigin = new URL(entryUrl).origin;
+    iframe = createWorkshopIframe(opts.workshop, entryUrl);
+    wrapper.insertBefore(iframe, skeleton);
+    prevIframe.remove();
+
+    window.addEventListener("message", onMessage);
+    armReadyTimer();
+  };
+
+  retryBtn.addEventListener("click", retryLoad);
   window.addEventListener("message", onMessage);
+  armReadyTimer();
 
   return {
-    channel,
-    iframe,
+    get channel() {
+      return channel;
+    },
+    get iframe() {
+      return iframe;
+    },
     updateTheme(nextTheme: BoundlessThemeTokens) {
       currentTheme = nextTheme;
       wrapper.style.backgroundColor = nextTheme.resolvedDark ? "#0f131b" : "#f6f7f9";
       skeleton.style.backgroundColor = nextTheme.resolvedDark ? "#0f131b" : "#f6f7f9";
       skeleton.style.color = nextTheme.resolvedDark ? "#9fb0c8" : "#4b5563";
+      applyRetryButtonTheme(retryBtn, nextTheme.resolvedDark);
       if (ready) {
         postToIframe({ type: "boundless:theme", channel, theme: nextTheme });
       }
@@ -283,7 +435,12 @@ export function mountBoundlessWorkshop(
     },
     navigateSubTab(subTab?: string, highlightEngineId?: string | null) {
       if (!ready) {
-        queuedHighlight = highlightEngineId ?? null;
+        if (subTab !== undefined) {
+          queuedSubTab = subTab ?? null;
+        }
+        if (highlightEngineId !== undefined) {
+          queuedHighlight = highlightEngineId ?? null;
+        }
         return;
       }
       postToIframe({ type: "boundless:navigate-subtab", channel, subTab, highlightEngineId });
@@ -291,6 +448,8 @@ export function mountBoundlessWorkshop(
     destroy() {
       if (destroyed) return;
       destroyed = true;
+      clearTimers();
+      retryBtn.removeEventListener("click", retryLoad);
       window.removeEventListener("message", onMessage);
       wrapper.remove();
     },

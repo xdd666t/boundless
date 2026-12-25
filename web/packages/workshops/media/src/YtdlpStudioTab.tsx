@@ -12,9 +12,9 @@ import {
   MoteInput,
   MoteSelect,
   MoteSwitch,
-  SplitWorkbenchLayout,
   showMoteToast,
 } from "@boundless/workshop-sdk";
+import { MediaCollapsibleWorkbench } from "./MediaParamPanel";
 import { formatMediaDuration, type MediaAvailability, type YTDLPProbe } from "./mediaTypes";
 
 type YtdlpMode = "1080p" | "best_video" | "720p" | "audio_mp3" | "audio_flac" | "custom_format";
@@ -27,9 +27,10 @@ const normalizeYtdlpMode = (raw: string): YtdlpMode =>
 const normalizeFormatFilter = (raw: string): "video" | "audio" => (raw === "audio" ? "audio" : "video");
 
 export const YtdlpStudioTab: React.FC<{
+  readonly nativeBackend?: boolean;
   readonly avail: MediaAvailability;
   readonly initialUrl?: string;
-}> = ({ avail, initialUrl }) => {
+}> = ({ nativeBackend = true, avail, initialUrl }) => {
   const env = useAppEnvironment();
   const nav = useMoteNavigation();
 
@@ -143,8 +144,10 @@ export const YtdlpStudioTab: React.FC<{
   };
 
   return (
-    <SplitWorkbenchLayout
+    <MediaCollapsibleWorkbench
       sidebarWidthClass="w-[252px] lg:w-[300px] xl:w-[320px]"
+      paramLabel="下载参数"
+      testId="ytdlp-params-toggle"
       sidebar={
         <div className="flex h-full flex-col justify-between gap-4 p-3.5 text-xs">
           <div className="flex flex-col gap-3">
@@ -226,7 +229,7 @@ export const YtdlpStudioTab: React.FC<{
                   type="button"
                   onClick={() => nav.navigate(MainRouteIds.engines, { highlightEngineId: "ffmpeg" })}
                   className="self-start font-medium cursor-pointer"
-                  style={{ color: "var(--mote-accent)" }}
+                  style={{ color: "var(--mote-accent-text)" }}
                 >
                   前往引擎中心安装 FFmpeg
                 </button>
@@ -235,7 +238,16 @@ export const YtdlpStudioTab: React.FC<{
           </div>
 
           <div className="pt-2.5" style={{ borderTop: "1px solid var(--mote-border)" }}>
-            {!avail.ytdlpReady ? (
+            {!nativeBackend ? (
+              <MoteButton
+                variant="soft"
+                className="w-full"
+                icon={<Cpu size={13} />}
+                onClick={() => nav.navigate(MainRouteIds.engines, { highlightEngineId: "yt-dlp" })}
+              >
+                未连接本地引擎
+              </MoteButton>
+            ) : !avail.ytdlpReady ? (
               <MoteButton
                 variant="soft"
                 className="w-full"
@@ -256,7 +268,7 @@ export const YtdlpStudioTab: React.FC<{
       <div className="flex flex-col gap-3.5 p-4">
         {/* 链接解析条 */}
         <MoteCard className="flex flex-wrap items-center gap-2 p-3">
-          <Globe size={15} style={{ color: "var(--mote-accent)" }} className="shrink-0" />
+          <Globe size={15} style={{ color: "var(--mote-accent-text)" }} className="shrink-0" />
           <div className="min-w-[240px] flex-1">
             <MoteInput
               value={url}
@@ -316,7 +328,7 @@ export const YtdlpStudioTab: React.FC<{
               <MoteCard className="flex flex-col gap-2 p-3.5">
                 <div className="flex items-center justify-between text-xs">
                   <span className="inline-flex items-center gap-1.5 font-semibold">
-                    <ListVideo size={14} style={{ color: "var(--mote-accent)" }} />
+                    <ListVideo size={14} style={{ color: "var(--mote-accent-text)" }} />
                     勾选要下载的播放列表分集 ({selectedEntries.size}/{probe.playlistEntries.length})
                   </span>
                   <div className="flex gap-2">
@@ -324,7 +336,7 @@ export const YtdlpStudioTab: React.FC<{
                       type="button"
                       onClick={() => setSelectedEntries(new Set(probe.playlistEntries.map((e) => e.index)))}
                       className="cursor-pointer font-medium"
-                      style={{ color: "var(--mote-accent)" }}
+                      style={{ color: "var(--mote-accent-text)" }}
                     >
                       全选
                     </button>
@@ -386,7 +398,7 @@ export const YtdlpStudioTab: React.FC<{
                       type="button"
                       onClick={() => setSelectedFormatId("")}
                       className="text-xs cursor-pointer"
-                      style={{ color: "var(--mote-accent)" }}
+                      style={{ color: "var(--mote-accent-text)" }}
                     >
                       清除指定流 ({selectedFormatId})
                     </button>
@@ -418,7 +430,7 @@ export const YtdlpStudioTab: React.FC<{
                           >
                             <td className="px-3 py-1.5 font-mono font-semibold">
                               <span className="inline-flex items-center gap-1">
-                                {active && <Check size={11} style={{ color: "var(--mote-accent)" }} />}
+                                {active && <Check size={11} style={{ color: "var(--mote-accent-text)" }} />}
                                 {f.formatId}
                               </span>
                             </td>
@@ -453,6 +465,6 @@ export const YtdlpStudioTab: React.FC<{
           </MoteCard>
         )}
       </div>
-    </SplitWorkbenchLayout>
+    </MediaCollapsibleWorkbench>
   );
 };

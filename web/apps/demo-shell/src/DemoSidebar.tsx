@@ -68,8 +68,11 @@ export const DemoSidebar: React.FC<DemoSidebarProps> = ({
       >
         <div className="flex min-w-0 items-center gap-2.5">
           <span
-            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] text-white"
-            style={{ backgroundColor: "var(--demo-accent)" }}
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px]"
+            style={{
+              backgroundColor: "var(--demo-accent-solid-bg)",
+              color: "var(--demo-accent-solid-fg)",
+            }}
           >
             <BoundlessInfinityIcon size={16} />
           </span>
@@ -166,43 +169,44 @@ export const DemoSidebar: React.FC<DemoSidebarProps> = ({
                   setDragIndex(null);
                 }}
                 onDragEnd={() => setDragIndex(null)}
-                data-testid={`demo-nav-${ws.id}`}
                 data-selected={selected ? "true" : "false"}
-                onClick={() => onSelectRoute(ws.id)}
-                className="demo-nav-row group relative flex h-9 cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 text-[13px] font-medium"
-                title={ws.label}
+                className="demo-nav-row group relative flex h-9 items-center rounded-[10px] text-[13px] font-medium"
               >
                 {selected && (
                   <span
-                    className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r"
+                    className="pointer-events-none absolute left-0 top-2 bottom-2 w-[3px] rounded-r"
                     style={{ backgroundColor: "var(--demo-accent)" }}
                   />
                 )}
-                <span className="relative inline-flex shrink-0">
-                  <BoundlessIcon iconKey={ws.iconKey} size={17} />
-                  {jobCount > 0 ? (
-                    <span
-                      className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full"
-                      style={{ backgroundColor: "var(--demo-accent)" }}
-                    />
-                  ) : null}
-                </span>
+                <button
+                  type="button"
+                  data-testid={`demo-nav-${ws.id}`}
+                  data-selected={selected ? "true" : "false"}
+                  onClick={() => onSelectRoute(ws.id)}
+                  title={ws.label}
+                  className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-[10px] bg-transparent px-2.5 text-left text-inherit"
+                >
+                  <span className="relative inline-flex shrink-0">
+                    <BoundlessIcon iconKey={ws.iconKey} size={17} />
+                    {jobCount > 0 ? (
+                      <span
+                        className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full"
+                        style={{ backgroundColor: "var(--demo-accent)" }}
+                      />
+                    ) : null}
+                  </span>
+                  {!effectiveCollapsed && <span className="min-w-0 flex-1 truncate">{ws.shortLabel}</span>}
+                </button>
                 {!effectiveCollapsed && (
-                  <>
-                    <span className="min-w-0 flex-1 truncate">{ws.shortLabel}</span>
-                    <button
-                      type="button"
-                      aria-label={`取消固定 ${ws.label}`}
-                      title="取消固定"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onUnpin(ws.id);
-                      }}
-                      className="demo-hover-btn inline-flex h-5 w-5 shrink-0 items-center justify-center rounded opacity-0 transition-opacity focus-visible:opacity-100 group-focus-within:opacity-90 group-hover:opacity-90"
-                    >
-                      <PinOff size={12} />
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    aria-label={`取消固定 ${ws.label}`}
+                    title="取消固定"
+                    onClick={() => onUnpin(ws.id)}
+                    className="demo-hover-btn mr-2 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded opacity-0 transition-opacity focus-visible:opacity-100 group-focus-within:opacity-90 group-hover:opacity-90"
+                  >
+                    <PinOff size={12} />
+                  </button>
                 )}
               </div>
             );

@@ -59,6 +59,8 @@ const EnginesPageView: React.FC = () => {
   const rescanning = useStore(store, (s) => s.rescanning);
   const busyEngineIds = useStore(store, (s) => s.busyEngineIds);
   const busyModelIds = useStore(store, (s) => s.busyModelIds);
+  const jobsById = useStore(store, (s) => s.jobsById);
+  const cancellingJobIds = useStore(store, (s) => s.cancellingJobIds);
   const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   const allEngines = snapshot?.engines ?? [];
@@ -294,6 +296,14 @@ const EnginesPageView: React.FC = () => {
             const highlighted = nav.highlightEngineId === item.spec.id;
             const isReady = item.status === "ready" || item.status === "builtin";
             const isSubmitting = busyEngineIds.has(item.spec.id);
+            const activeJob =
+              item.status === "installing" && item.installJobId
+                ? jobsById[item.installJobId]
+                : undefined;
+            const jobPct = Math.max(0, Math.min(100, Math.round(activeJob?.progress ?? 0)));
+            const isCancelling = Boolean(
+              item.installJobId && cancellingJobIds.has(item.installJobId),
+            );
 
             return (
               <div
@@ -379,6 +389,37 @@ const EnginesPageView: React.FC = () => {
                         {item.lastError}
                       </div>
                     )}
+
+                    {item.status === "installing" && (
+                      <div
+                        data-testid={`engine-progress-${item.spec.id}`}
+                        className="flex flex-col gap-1 rounded-[8px] px-2.5 py-2"
+                        style={{ backgroundColor: "var(--mote-surface-subtle)" }}
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="truncate font-medium" style={{ color: "var(--mote-text-primary)" }}>
+                            {activeJob?.stage || "准备下载"}
+                          </span>
+                          <span className="shrink-0 font-mono tabular-nums" style={{ color: "var(--mote-accent-text)" }}>
+                            {jobPct}%
+                          </span>
+                        </div>
+                        <div
+                          className="h-1.5 w-full overflow-hidden rounded-full"
+                          style={{ backgroundColor: "var(--mote-border)" }}
+                        >
+                          <div
+                            className="h-full rounded-full transition-all"
+                            style={{ width: `${jobPct}%`, backgroundColor: "var(--mote-accent)" }}
+                          />
+                        </div>
+                        {activeJob?.detail && (
+                          <span className="truncate font-mono text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                            {activeJob.detail}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <div
@@ -421,14 +462,27 @@ const EnginesPageView: React.FC = () => {
                       )}
 
                       {item.status === "installing" ? (
-                        <MoteButton
-                          size="sm"
-                          variant="secondary"
-                          icon={<Loader2 size={12} className="animate-spin" />}
-                          onClick={() => nav.openJobDrawer()}
-                        >
-                          查看进度
-                        </MoteButton>
+                        <div className="flex items-center gap-1">
+                          <MoteButton
+                            size="sm"
+                            variant="secondary"
+                            disabled={isCancelling || !item.installJobId}
+                            onClick={() => {
+                              if (item.installJobId) {
+                                void store.getState().cancelInstall(item.installJobId);
+                              }
+                            }}
+                          >
+                            {isCancelling ? "取消中" : "取消"}
+                          </MoteButton>
+                          <MoteButton
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => nav.openJobDrawer()}
+                          >
+                            队列
+                          </MoteButton>
+                        </div>
                       ) : !isReady && item.canInstallAuto ? (
                         <MoteButton
                           size="sm"
@@ -490,6 +544,12 @@ const EnginesPageView: React.FC = () => {
               const ready = m.status === "ready";
               const installing = m.status === "installing";
               const busy = busyModelIds.has(m.spec.id);
+              const modelJob =
+                installing && m.installJobId ? jobsById[m.installJobId] : undefined;
+              const modelPct = Math.max(0, Math.min(100, Math.round(modelJob?.progress ?? 0)));
+              const modelCancelling = Boolean(
+                m.installJobId && cancellingJobIds.has(m.installJobId),
+              );
               return (
                 <div key={m.spec.id} data-testid={`model-card-${m.spec.id}`}>
                   <MoteCard className="flex h-full flex-col justify-between gap-2.5 p-4">
@@ -532,6 +592,36 @@ const EnginesPageView: React.FC = () => {
                         {m.lastError}
                       </div>
                     )}
+                    {installing && (
+                      <div
+                        data-testid={`model-progress-${m.spec.id}`}
+                        className="flex flex-col gap-1 rounded-[8px] px-2.5 py-2"
+                        style={{ backgroundColor: "var(--mote-surface-subtle)" }}
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="truncate font-medium" style={{ color: "var(--mote-text-primary)" }}>
+                            {modelJob?.stage || "准备下载"}
+                          </span>
+                          <span className="shrink-0 font-mono tabular-nums" style={{ color: "var(--mote-accent-text)" }}>
+                            {modelPct}%
+                          </span>
+                        </div>
+                        <div
+                          className="h-1.5 w-full overflow-hidden rounded-full"
+                          style={{ backgroundColor: "var(--mote-border)" }}
+                        >
+                          <div
+                            className="h-full rounded-full transition-all"
+                            style={{ width: `${modelPct}%`, backgroundColor: "var(--mote-accent)" }}
+                          />
+                        </div>
+                        {modelJob?.detail && (
+                          <span className="truncate font-mono text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                            {modelJob.detail}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
                   <div className="flex items-center justify-between pt-2" style={{ borderTop: "1px solid var(--mote-border)" }}>
                     <span className="font-mono text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
@@ -556,14 +646,27 @@ const EnginesPageView: React.FC = () => {
                         </MoteIconButton>
                       )}
                       {installing ? (
-                        <MoteButton
-                          size="sm"
-                          variant="secondary"
-                          icon={<Loader2 size={12} className="animate-spin" />}
-                          onClick={() => nav.openJobDrawer()}
-                        >
-                          查看进度
-                        </MoteButton>
+                        <div className="flex items-center gap-1">
+                          <MoteButton
+                            size="sm"
+                            variant="secondary"
+                            disabled={modelCancelling || !m.installJobId}
+                            onClick={() => {
+                              if (m.installJobId) {
+                                void store.getState().cancelInstall(m.installJobId);
+                              }
+                            }}
+                          >
+                            {modelCancelling ? "取消中" : "取消"}
+                          </MoteButton>
+                          <MoteButton
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => nav.openJobDrawer()}
+                          >
+                            队列
+                          </MoteButton>
+                        </div>
                       ) : !ready ? (
                         <MoteButton
                           size="sm"
@@ -719,8 +822,8 @@ const EnginesDialogsHost: React.FC = () => {
         }
         description={
           uninstallTarget?.kind === "model"
-            ? "将删除 Mote 受管模型目录中的离线权重文件以释放磁盘空间，后续可随时重新下载。"
-            : "仅删除 Mote 受管引擎目录文件，不影响系统 PATH 中的自有程序。"
+            ? "将删除 Boundless 受管模型目录中的离线权重文件以释放磁盘空间，后续可随时重新下载。"
+            : "仅删除 Boundless 受管引擎目录文件，不影响系统 PATH 中的自有程序。"
         }
         confirmLabel={uninstalling ? "卸载中..." : "确认卸载"}
         danger

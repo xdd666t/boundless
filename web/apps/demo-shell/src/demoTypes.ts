@@ -39,6 +39,9 @@ export const BOUNDLESS_GITHUB_RELEASES_API =
   "https://api.github.com/repos/xdd666t/boundless/releases/latest";
 
 export function formatConnectionError(raw: string, target: string): string {
+  if (/访问令牌无效或缺失|unauthorized|http\s*401|http\s*403/i.test(raw)) {
+    return "访问令牌无效或缺失，请核对后重试";
+  }
   if (/请输入以 http|invalid url/i.test(raw)) {
     return "请输入以 http:// 或 https:// 开头的服务地址";
   }
@@ -218,4 +221,95 @@ export function writeStoredJson(key: string, value: unknown): void {
   } catch {
     // 隐私模式或存储受限时静默忽略
   }
+}
+
+interface RGBTuple {
+  readonly r: number;
+  readonly g: number;
+  readonly b: number;
+}
+
+function parseHexColor(hex: string): RGBTuple | null {
+  const clean = hex.trim().replace(/^#/, "");
+  const expanded =
+    clean.length === 3
+      ? clean
+          .split("")
+          .map((ch) => ch + ch)
+          .join("")
+      : clean;
+  if (!/^[0-9a-f]{6}$/i.test(expanded)) return null;
+  return {
+    r: Number.parseInt(expanded.slice(0, 2), 16),
+    g: Number.parseInt(expanded.slice(2, 4), 16),
+    b: Number.parseInt(expanded.slice(4, 6), 16),
+  };
+}
+
+function toHexColor({ r, g, b }: RGBTuple): string {
+  const clampByte = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
+  return `#${clampByte(r).toString(16).padStart(2, "0")}${clampByte(g).toString(16).padStart(2, "0")}${clampByte(b).toString(16).padStart(2, "0")}`;
+}
+
+function relativeLuminance({ r, g, b }: RGBTuple): number {
+  const channel = (v: number) => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+}
+
+/**
+ * 计算两个 #RRGGBB / #RGB 颜色之间的 WCAG 2.1 对比度。
+ */
+export function getContrastRatio(hexA: string, hexB: string): number {
+  const a = parseHexColor(hexA);
+  const b = parseHexColor(hexB);
+  if (!a || !b) return 1;
+  const la = relativeLuminance(a);
+  const lb = relativeLuminance(b);
+  const lighter = Math.max(la, lb);
+  const darker = Math.min(la, lb);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+const WHITE_HEX = "#ffffff";
+const SLATE_INK_HEX = "#0f172a";
+const MIN_AA_CONTRAST = 4.5;
+
+/**
+ * 为实心强调色按钮生成满足 WCAG AA (>= 4.5:1) 的背景与前景组合：
+ * 优先保持色相并小幅压暗以搭配清晰白字；若原色本身较浅且深字对比度更优则仍可回退或压暗。
+ */
+export function computeAccentSolidTokens(accentHex: string): {
+  readonly bg: string;
+  readonly fg: string;
+  readonly contrast: number;
+} {
+  const parsed = parseHexColor(accentHex);
+  if (!parsed) {
+    return { bg: "#2563eb", fg: WHITE_HEX, contrast: getContrastRatio("#2563eb", WHITE_HEX) };
+  }
+  const whiteContrast = getContrastRatio(accentHex, WHITE_HEX);
+  if (whiteContrast >= MIN_AA_CONTRAST) {
+    return { bg: toHexColor(parsed), fg: WHITE_HEX, contrast: whiteContrast };
+  }
+
+  // 逐级混入极少深冷灰压暗背景，保持预设色相辨识度并确保白字 >= 4.5:1
+  for (let step = 1; step <= 20; step += 1) {
+    const t = step * 0.03;
+    const darkened: RGBTuple = {
+      r: parsed.r * (1 - t) + 15 * t,
+      g: parsed.g * (1 - t) + 23 * t,
+      b: parsed.b * (1 - t) + 42 * t,
+    };
+    const hex = toHexColor(darkened);
+    const ratio = getContrastRatio(hex, WHITE_HEX);
+    if (ratio >= MIN_AA_CONTRAST) {
+      return { bg: hex, fg: WHITE_HEX, contrast: ratio };
+    }
+  }
+
+  const inkContrast = getContrastRatio(accentHex, SLATE_INK_HEX);
+  return { bg: toHexColor(parsed), fg: SLATE_INK_HEX, contrast: inkContrast };
 }

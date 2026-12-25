@@ -9,6 +9,7 @@ import {
   ScanLine,
   Wand2,
 } from 'lucide-react';
+import { MoteSelect } from '@boundless/workshop-sdk';
 import type { ImageAsset } from '../../../business';
 import { cn, extractErrorMessage, formatBytes } from '../../../shared/utils';
 import {
@@ -178,14 +179,14 @@ const QrSettingsSection: React.FC<{
           <input type="checkbox" disabled={s.assets.length === 0} checked={s.embedLogo} onChange={(e) => s.onToggleLogo(e.target.checked)} className="h-3.5 w-3.5 accent-accent" />
         </label>
         {s.embedLogo && s.assets.length > 0 && (
-          <select
+          <MoteSelect
+            compact
             aria-label="选择中心 Logo 图片"
             value={s.logoAssetId}
-            onChange={(e) => s.onChangeLogoAsset(e.target.value)}
-            className="w-full rounded-lg border border-line bg-surface px-2 py-1 text-2xs text-ink outline-none focus:border-accent"
-          >
-            {s.assets.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-          </select>
+            onValueChange={s.onChangeLogoAsset}
+            options={s.assets.map((a) => ({ value: a.id, label: a.name }))}
+            className="w-full"
+          />
         )}
       </div>
     </div>

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/xdd666t/boundless/backend/internal/core/jobs"
 	"github.com/xdd666t/boundless/backend/internal/core/process"
@@ -75,13 +77,16 @@ type YTDLPDownloadRequest struct {
 
 // ProbeYTDLP 真实解析视频封面、清晰度格式矩阵、字幕语种与播放列表分集。
 func (r *Runtime) ProbeYTDLP(ctx context.Context, req YTDLPProbeRequest) (YTDLPProbeResult, error) {
+	trimmed, err := validateYTDLPURL(req.URL)
+	if err != nil {
+		return YTDLPProbeResult{}, err
+	}
+	if err := validateYTDLPProxyURL(req.ProxyURL); err != nil {
+		return YTDLPProbeResult{}, err
+	}
 	ytBin, ok := r.lookup("yt-dlp")
 	if !ok {
 		return YTDLPProbeResult{}, fmt.Errorf("尚未安装 yt-dlp 引擎，请前往引擎中心一键拉取")
-	}
-	trimmed := strings.TrimSpace(req.URL)
-	if !strings.HasPrefix(trimmed, "http://") && !strings.HasPrefix(trimmed, "https://") {
-		return YTDLPProbeResult{}, fmt.Errorf("请输入合法的 http/https 视频链接")
 	}
 
 	// 将 info.json 写入临时目录再读取，彻底规避子进程 16KB 环形缓冲与 256KB 单行扫描截断问题。
@@ -244,17 +249,98 @@ func parseYTDLPProbeJSON(trimmed string, rawJSON []byte) (YTDLPProbeResult, erro
 	}, nil
 }
 
-var ytdlpPctRe = regexp.MustCompile(`^\[download\]\s+(\d{1,3}(?:\.\d+)?)%`)
+var (
+	ytdlpPctRe           = regexp.MustCompile(`^\[download\]\s+(\d{1,3}(?:\.\d+)?)%`)
+	ytdlpFormatIDRe      = regexp.MustCompile(`^[A-Za-z0-9_.+-]{1,48}$`)
+	ytdlpPlaylistItemsRe = regexp.MustCompile(`^[0-9,:\-\s]{1,120}$`)
+)
+
+func validateYTDLPURL(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.HasPrefix(trimmed, "-") {
+		return "", fmt.Errorf("请输入合法的 http/https 视频链接")
+	}
+	if strings.IndexFunc(trimmed, func(r rune) bool { return unicode.IsSpace(r) || r < 0x20 || r == 0x7f }) >= 0 {
+		return "", fmt.Errorf("视频链接非法：不得包含空白或控制字符")
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Host == "" {
+		return "", fmt.Errorf("请输入合法的 http/https 视频链接")
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", fmt.Errorf("视频链接协议不受支持 (%s)，仅允许 http/https", parsed.Scheme)
+	}
+	return trimmed, nil
+}
+
+func validateYTDLPProxyURL(raw string) error {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	if strings.HasPrefix(trimmed, "-") {
+		return fmt.Errorf("代理地址非法：不得以 - 开头")
+	}
+	if strings.IndexFunc(trimmed, unicode.IsSpace) >= 0 {
+		return fmt.Errorf("代理地址非法：不得包含空白字符")
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Host == "" {
+		return fmt.Errorf("代理地址格式无效，请填写如 http://127.0.0.1:7890 或 socks5://127.0.0.1:7890")
+	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "http", "https", "socks5", "socks5h":
+		return nil
+	default:
+		return fmt.Errorf("代理协议不受支持 (%s)，仅允许 http/https/socks5/socks5h", parsed.Scheme)
+	}
+}
+
+func validateYTDLPFormatID(raw string) error {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	if strings.HasPrefix(trimmed, "-") || !ytdlpFormatIDRe.MatchString(trimmed) {
+		return fmt.Errorf("清晰度格式标识 (formatId) 非法，仅允许字母、数字及 _.+-（1-48 位且不得以 - 开头）")
+	}
+	return nil
+}
+
+func validateYTDLPPlaylistItems(raw string) error {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	if strings.HasPrefix(trimmed, "-") || !ytdlpPlaylistItemsRe.MatchString(trimmed) {
+		return fmt.Errorf("分集范围 (playlistItems) 非法，仅允许数字、逗号、冒号、连字符与空格")
+	}
+	return nil
+}
+
+func validateYTDLPOptions(proxyURL, formatID, playlistItems string) error {
+	if err := validateYTDLPProxyURL(proxyURL); err != nil {
+		return err
+	}
+	if err := validateYTDLPFormatID(formatID); err != nil {
+		return err
+	}
+	return validateYTDLPPlaylistItems(playlistItems)
+}
 
 // SubmitYTDLPDownload 提交后台视频/音频/播放列表/字幕下载，支持浏览器 Cookie 与代理，自动配合 FFmpeg 合流。
 func (r *Runtime) SubmitYTDLPDownload(req YTDLPDownloadRequest) (jobs.JobRecord, error) {
+	trimmed, err := validateYTDLPURL(req.URL)
+	if err != nil {
+		return jobs.JobRecord{}, err
+	}
+	if err := validateYTDLPOptions(req.ProxyURL, req.FormatID, req.PlaylistItems); err != nil {
+		return jobs.JobRecord{}, err
+	}
 	ytBin, ok := r.lookup("yt-dlp")
 	if !ok {
 		return jobs.JobRecord{}, fmt.Errorf("尚未安装 yt-dlp 引擎，请前往引擎中心一键拉取")
-	}
-	trimmed := strings.TrimSpace(req.URL)
-	if !strings.HasPrefix(trimmed, "http://") && !strings.HasPrefix(trimmed, "https://") {
-		return jobs.JobRecord{}, fmt.Errorf("请输入合法的 http/https 链接")
 	}
 	ffBin, ffOK := r.lookup("ffmpeg")
 	if !ffOK && (req.Mode == "audio_mp3" || req.Mode == "audio_flac") {

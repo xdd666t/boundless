@@ -129,7 +129,7 @@ function uninstallBoundless() {
 
 如果你希望宿主里的无界入口直接拥有生产级交互体验（单行精简「无界扩展」控制条、更多安装/管理下拉菜单、按需勾选节点、GitHub Release 检查更新与版本对比弹窗、跳过版本、运行中任务保护提示、暂停/恢复/重连与卸载二次确认弹窗），可以直接拷贝 [`web/apps/demo-shell/src/`](../web/apps/demo-shell/src/) 下的零额外重型依赖组件：
 
-- [`DemoBoundlessBar.tsx`](../web/apps/demo-shell/src/DemoBoundlessBar.tsx)：单行扩展控制条、更多挂载方式下拉菜单、已挂载管理菜单与可展开自定义端点栏
-- [`DemoDialogs.tsx`](../web/apps/demo-shell/src/DemoDialogs.tsx)：版本升级弹窗（含版本对比、更新说明、跳过版本）与危险操作确认弹窗
+- [`DemoBoundlessBar.tsx`](../web/apps/demo-shell/src/DemoBoundlessBar.tsx)：单行扩展控制条、更多挂载方式下拉菜单与已挂载管理菜单
+- [`DemoDialogs.tsx`](../web/apps/demo-shell/src/DemoDialogs.tsx)：自定义端点与访问令牌弹窗、版本发现与重连校验弹窗（含版本对比、更新说明、跳过版本与发行页链接）及危险操作确认弹窗
 - [`DemoPopoverMenu.tsx`](../web/apps/demo-shell/src/DemoPopoverMenu.tsx) / [`DemoToastStack.tsx`](../web/apps/demo-shell/src/DemoToastStack.tsx)：轻量零依赖下拉菜单与多色调 Toast 通知栈
 - [`DemoShellApp.tsx`](../web/apps/demo-shell/src/DemoShellApp.tsx)：完整的侧边栏固定排序、Keep-Alive 多工坊实例、主题/强调色实时同步、文件拖拽投递与 Bridge `onHostRequest` / `onJobStatus` 接线范例

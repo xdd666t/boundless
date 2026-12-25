@@ -10,7 +10,7 @@ const INVALID_ENDPOINT_MSG = "请输入以 http:// 或 https:// 开头的服务�
 const INVALID_MANIFEST_MSG = "该地址未返回有效的无界扩展清单";
 
 export function normalizeBoundlessEndpoint(rawEndpoint: string): string {
-  const clean = rawEndpoint.trim().replace(/\/+$/, "");
+  const clean = rawEndpoint.trim();
   if (!clean) {
     throw new Error("Boundless 服务地址不能为空");
   }
@@ -23,7 +23,10 @@ export function normalizeBoundlessEndpoint(rawEndpoint: string): string {
   if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || !parsed.hostname) {
     throw new Error(INVALID_ENDPOINT_MSG);
   }
-  return clean;
+  // 忽略查询串与哈希，折叠重复斜杠并剥除误粘贴的 manifest.json 尾路径
+  const collapsedPath = parsed.pathname.replace(/\/+/g, "/").replace(/\/+$/, "");
+  const strippedPath = collapsedPath.replace(/\/boundless\/manifest\.json$/i, "").replace(/\/+$/, "");
+  return strippedPath ? `${parsed.origin}${strippedPath}` : parsed.origin;
 }
 
 export function resolveWorkshopEntryUrl(endpoint: string, entryPath: string, channel: string): string {

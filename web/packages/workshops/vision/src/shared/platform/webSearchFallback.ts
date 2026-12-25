@@ -297,7 +297,7 @@ export function createWebSearchOps() {
       }
       if (params.provider === 'wikimedia') return queryWikimediaDirect(params);
       if (params.provider === 'openverse') return queryOpenverseDirect(params);
-      throw new Error('当前静态 Web 模式仅支持直连 Wikimedia 与 Openverse，完整多源搜图请在 Mote 桌面端内使用');
+      throw new Error('当前静态 Web 模式仅支持直连 Wikimedia 与 Openverse，完整多源搜图请在 Boundless 本地引擎/桌面端内使用');
     },
     async fetchSearchSuggestions(params: { query: string }): Promise<string[]> {
       if (!params.query.trim()) return [];

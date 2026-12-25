@@ -4,6 +4,7 @@ import type { EngineInstallProgress } from '../types';
 
 export interface UpscaleEngineSetupCardProps {
   compact?: boolean;
+  nativeBackend?: boolean;
   installProgress: EngineInstallProgress | null;
   onInstallEngine: () => void;
   onBindLocalBinary: () => void;
@@ -12,12 +13,56 @@ export interface UpscaleEngineSetupCardProps {
 
 export const UpscaleEngineSetupCard: React.FC<UpscaleEngineSetupCardProps> = ({
   compact = false,
+  nativeBackend = true,
   installProgress,
   onInstallEngine,
   onBindLocalBinary,
   onOpenEngineHub,
 }) => {
   const installing = Boolean(installProgress);
+
+  if (!nativeBackend) {
+    return (
+      <div
+        data-testid={compact ? 'upscale-engine-setup-banner' : 'upscale-engine-setup-card'}
+        className={
+          compact
+            ? 'mx-3 mt-2.5 flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-xl border border-warning/40 bg-warning-soft/45 px-3 py-2 text-xs'
+            : 'mx-auto w-full max-w-[560px] rounded-2xl border border-line bg-surface/90 p-5 shadow-soft'
+        }
+      >
+        <div className={compact ? 'flex min-w-[220px] flex-1 items-center gap-2' : 'flex items-start gap-3.5'}>
+          <div
+            className={
+              compact
+                ? 'flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-warning-soft text-warning'
+                : 'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-warning-soft text-warning'
+            }
+          >
+            <Cpu className={compact ? 'h-3.5 w-3.5' : 'h-5 w-5'} />
+          </div>
+          <div className="min-w-0 flex-1">
+            <h3 className={compact ? 'truncate text-[11.5px] font-semibold text-ink' : 'text-sm font-bold text-ink'}>
+              未连接本地引擎
+            </h3>
+            <p className={compact ? 'mt-0.5 line-clamp-1 text-[10.5px] text-ink-muted' : 'mt-1 text-xs leading-relaxed text-ink-muted'}>
+              当前为纯 Web 模式，GPU 超分需连接本地引擎后使用。请先在宿主中连接本地引擎，再管理超分内核与模型。
+            </p>
+          </div>
+        </div>
+        <div className={compact ? 'flex shrink-0 items-center gap-1.5' : 'mt-4 flex flex-wrap items-center gap-2'}>
+          <button
+            type="button"
+            onClick={onOpenEngineHub}
+            data-testid="upscale-open-engine-hub-btn"
+            className={compact ? 'upm-btn-secondary h-7 whitespace-nowrap px-2.5 py-0 text-[11px]' : 'upm-btn-secondary shrink-0 whitespace-nowrap py-2 text-xs'}
+          >
+            引擎中心
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (compact) {
     return (

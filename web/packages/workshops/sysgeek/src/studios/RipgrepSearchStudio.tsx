@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Cpu, FolderOpen, Search } from "lucide-react";
+import { AlertCircle, Cpu, FolderOpen, Search } from "lucide-react";
 import { useAppEnvironment, useTraceBool, useTraceString } from "@boundless/workshop-sdk";
 import { SysGeekTraceKeys } from "../generated/traceKeys";
 import { MainRouteIds, useMoteNavigation } from "@boundless/workshop-sdk";
@@ -28,7 +28,7 @@ function renderHighlightedLine(lineText: string, matchText: string): React.React
       {lineText.slice(0, idx)}
       <mark
         className="rounded px-0.5"
-        style={{ backgroundColor: "var(--mote-accent-soft-strong)", color: "var(--mote-accent)" }}
+        style={{ backgroundColor: "var(--mote-accent-soft-strong)", color: "var(--mote-accent-text)" }}
       >
         {matchText}
       </mark>
@@ -37,9 +37,17 @@ function renderHighlightedLine(lineText: string, matchText: string): React.React
   );
 }
 
-export const RipgrepSearchStudio: React.FC<{ readonly ripgrepReady: boolean }> = ({ ripgrepReady }) => {
+export const RipgrepSearchStudio: React.FC<{
+  readonly ripgrepReady: boolean;
+  readonly nativeAvailable?: boolean;
+}> = ({ ripgrepReady, nativeAvailable }) => {
   const env = useAppEnvironment();
   const nav = useMoteNavigation();
+  const isNative =
+    nativeAvailable ??
+    (typeof env.backend.isNativeBackendAvailable === "function"
+      ? env.backend.isNativeBackendAvailable()
+      : true);
 
   const [rootDir, setRootDir] = useTraceString(SysGeekTraceKeys.sysgeekRipgrepDir);
   const [pattern, setPattern] = useTraceString(SysGeekTraceKeys.sysgeekRipgrepPattern);
@@ -79,9 +87,23 @@ export const RipgrepSearchStudio: React.FC<{ readonly ripgrepReady: boolean }> =
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 p-4">
+      {!isNative && (
+        <div
+          data-testid="ripgrep-native-unavailable"
+          className="flex items-center gap-2 rounded-[10px] px-3.5 py-2 text-xs"
+          style={{
+            backgroundColor: "var(--mote-warning-soft)",
+            color: "var(--mote-text-primary)",
+            border: "1px solid var(--mote-border)",
+          }}
+        >
+          <AlertCircle size={14} className="shrink-0" />
+          <span>未连接本地引擎，本地全文搜索需连接本地引擎后使用。</span>
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-xs font-semibold">
-          <Search size={14} style={{ color: "var(--mote-accent)" }} />
+          <Search size={14} style={{ color: "var(--mote-accent-text)" }} />
           <span>本地全文搜索</span>
           <MoteBadge tone={ripgrepReady ? "success" : "neutral"} dot>
             {ripgrepReady ? "增强引擎就绪" : "当前：基础检索"}
@@ -99,6 +121,7 @@ export const RipgrepSearchStudio: React.FC<{ readonly ripgrepReady: boolean }> =
           <MoteButton
             size="sm"
             variant="secondary"
+            disabled={!isNative}
             onClick={async () => {
               try {
                 const r = await env.backend.call("host.pickDirectory", { title: "选择待检索目录" });
@@ -129,7 +152,7 @@ export const RipgrepSearchStudio: React.FC<{ readonly ripgrepReady: boolean }> =
             <span>区分大小写</span>
             <MoteSwitch checked={caseSensitive} onChange={setCaseSensitive} ariaLabel="区分大小写" />
           </label>
-          <MoteButton variant="primary" size="sm" icon={<Search size={13} />} disabled={busy} onClick={() => void handleSearch()}>
+          <MoteButton variant="primary" size="sm" icon={<Search size={13} />} disabled={!isNative || busy} onClick={() => void handleSearch()}>
             {busy ? "检索中..." : "立即检索"}
           </MoteButton>
         </div>
@@ -150,7 +173,7 @@ export const RipgrepSearchStudio: React.FC<{ readonly ripgrepReady: boolean }> =
               <div key={`${m.filePath}-${m.lineNumber}-${i}`} className="flex items-start justify-between gap-3 px-3.5 py-2 text-xs hover:bg-[var(--mote-surface-subtle)]">
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 font-mono text-[11px]">
-                    <span className="truncate font-semibold" style={{ color: "var(--mote-accent)" }}>
+                    <span className="truncate font-semibold" style={{ color: "var(--mote-accent-text)" }}>
                       {m.filePath}
                     </span>
                     <span style={{ color: "var(--mote-text-tertiary)" }}>

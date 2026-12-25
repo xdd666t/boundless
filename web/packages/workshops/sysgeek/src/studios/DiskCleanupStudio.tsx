@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { Cpu, FolderOpen, HardDrive, Trash2 } from "lucide-react";
+import React, { useMemo, useState } from "react";
+import { AlertCircle, Cpu, FolderOpen, HardDrive, Trash2 } from "lucide-react";
 import { useAppEnvironment, useTraceState, useTraceString } from "@boundless/workshop-sdk";
 import { SysGeekTraceKeys } from "../generated/traceKeys";
 import { formatBytes } from "@boundless/workshop-sdk";
@@ -25,9 +25,17 @@ type CleanupMode = "duplicates" | "big_files" | "empty_dirs" | "similar_images";
 const normalizeCleanupMode = (raw: string): CleanupMode =>
   raw === "big_files" || raw === "empty_dirs" || raw === "similar_images" ? raw : "duplicates";
 
-export const DiskCleanupStudio: React.FC<{ readonly czkawkaReady: boolean }> = ({ czkawkaReady }) => {
+export const DiskCleanupStudio: React.FC<{
+  readonly czkawkaReady: boolean;
+  readonly nativeAvailable?: boolean;
+}> = ({ czkawkaReady, nativeAvailable }) => {
   const env = useAppEnvironment();
   const nav = useMoteNavigation();
+  const isNative =
+    nativeAvailable ??
+    (typeof env.backend.isNativeBackendAvailable === "function"
+      ? env.backend.isNativeBackendAvailable()
+      : true);
 
   const [mode, setMode] = useTraceState<CleanupMode>(
     SysGeekTraceKeys.sysgeekCleanupMode,
@@ -125,7 +133,7 @@ export const DiskCleanupStudio: React.FC<{ readonly czkawkaReady: boolean }> = (
         return remaining;
       });
       setSelected(new Set());
-      showMoteToast(`已将 ${res.trashed} 项安全移入 Windows 回收站（随时可还原）`);
+      showMoteToast(`已将 ${res.trashed} 项安全移入系统回收站（随时可还原）`);
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : "移入回收站失败");
     } finally {
@@ -133,8 +141,40 @@ export const DiskCleanupStudio: React.FC<{ readonly czkawkaReady: boolean }> = (
     }
   };
 
+  const fullySelectedDupGroups = useMemo(() => {
+    if (mode !== "duplicates" && mode !== "similar_images") return 0;
+    const grouped = new Map<string, string[]>();
+    for (const it of items) {
+      if (!it.groupId) continue;
+      const list = grouped.get(it.groupId);
+      if (list) list.push(it.path);
+      else grouped.set(it.groupId, [it.path]);
+    }
+    let count = 0;
+    for (const paths of grouped.values()) {
+      if (paths.length > 0 && paths.every((p) => selected.has(p))) {
+        count++;
+      }
+    }
+    return count;
+  }, [items, mode, selected]);
+
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 p-4">
+      {!isNative && (
+        <div
+          data-testid="cleanup-native-unavailable"
+          className="flex items-center gap-2 rounded-[10px] px-3.5 py-2 text-xs"
+          style={{
+            backgroundColor: "var(--mote-warning-soft)",
+            color: "var(--mote-text-primary)",
+            border: "1px solid var(--mote-border)",
+          }}
+        >
+          <AlertCircle size={14} className="shrink-0" />
+          <span>未连接本地引擎，磁盘扫描与安全清理需连接本地引擎后使用。</span>
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
           <HardDrive size={14} style={{ color: "var(--mote-accent)" }} />
@@ -170,6 +210,7 @@ export const DiskCleanupStudio: React.FC<{ readonly czkawkaReady: boolean }> = (
         <MoteButton
           size="sm"
           variant="secondary"
+          disabled={!isNative}
           onClick={async () => {
             try {
               const r = await env.backend.call("host.pickDirectory", { title: "选择待扫描清理的文件夹" });
@@ -195,7 +236,7 @@ export const DiskCleanupStudio: React.FC<{ readonly czkawkaReady: boolean }> = (
             <span>MB</span>
           </div>
         )}
-        <MoteButton size="sm" variant="primary" disabled={busy} onClick={() => void handleScan()}>
+        <MoteButton size="sm" variant="primary" disabled={!isNative || busy} onClick={() => void handleScan()}>
           {busy ? "扫描中..." : "开始扫描"}
         </MoteButton>
         {(mode === "duplicates" || mode === "similar_images") && items.length > 0 && (
@@ -281,7 +322,11 @@ export const DiskCleanupStudio: React.FC<{ readonly czkawkaReady: boolean }> = (
         open={confirmTrash}
         danger
         title={`将选中的 ${selected.size} 项移入系统回收站？`}
-        description="严禁执行不可逆永久删除，所选文件将进入 Windows 回收站，随时可从回收站恢复。"
+        description={
+          fullySelectedDupGroups > 0
+            ? `其中 ${fullySelectedDupGroups} 组已勾选全部副本，移入回收站后将不保留任何一份。所选文件将进入系统回收站，仍可从回收站恢复。`
+            : "严禁执行不可逆永久删除，所选文件将进入系统回收站，随时可从回收站恢复。"
+        }
         confirmLabel="确认移入回收站"
         onCancel={() => setConfirmTrash(false)}
         onConfirm={() => void executeMoveToTrash()}

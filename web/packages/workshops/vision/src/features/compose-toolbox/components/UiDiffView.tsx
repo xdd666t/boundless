@@ -9,6 +9,7 @@ import {
   Save,
   SlidersHorizontal,
 } from 'lucide-react';
+import { MoteSelect } from '@boundless/workshop-sdk';
 import type { ImageAsset } from '../../../business';
 import { EmptyDropState } from '../../../shared/ui';
 import { cn, extractErrorMessage } from '../../../shared/utils';
@@ -409,15 +410,25 @@ export const UiDiffView: React.FC<UiDiffViewProps> = (p) => {
             </div>
             <label className="block space-y-1 text-3xs text-ink-muted">
               <span>基准图 A</span>
-              <select aria-label="基准图 A" value={assetAId} onChange={(e) => setAssetAId(e.target.value)} className="w-full rounded-lg border border-line bg-canvas px-2 py-1.5 text-2xs text-ink outline-none focus:border-accent">
-                {p.assets.map((a) => <option key={a.id} value={a.id}>{a.name} ({a.width}×{a.height})</option>)}
-              </select>
+              <MoteSelect
+                compact
+                aria-label="基准图 A"
+                value={assetAId}
+                onValueChange={setAssetAId}
+                options={p.assets.map((a) => ({ value: a.id, label: `${a.name} (${a.width}×${a.height})` }))}
+                className="w-full"
+              />
             </label>
             <label className="block space-y-1 text-3xs text-ink-muted">
               <span>对比图 B</span>
-              <select aria-label="对比图 B" value={assetBId} onChange={(e) => setAssetBId(e.target.value)} className="w-full rounded-lg border border-line bg-canvas px-2 py-1.5 text-2xs text-ink outline-none focus:border-accent">
-                {p.assets.map((a) => <option key={a.id} value={a.id}>{a.name} ({a.width}×{a.height})</option>)}
-              </select>
+              <MoteSelect
+                compact
+                aria-label="对比图 B"
+                value={assetBId}
+                onValueChange={setAssetBId}
+                options={p.assets.map((a) => ({ value: a.id, label: `${a.name} (${a.width}×${a.height})` }))}
+                className="w-full"
+              />
             </label>
             {cannotCompare && (
               <div data-testid="diff-guard-tip" className="rounded-lg border border-warning/40 bg-warning/10 px-2.5 py-1.5 text-3xs font-medium text-warning">

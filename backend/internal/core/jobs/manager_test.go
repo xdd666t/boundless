@@ -61,3 +61,56 @@ func TestJobManagerLifecycleAndCancel(t *testing.T) {
 		}
 	}
 }
+
+func TestJobManagerTrimPreservesActiveJobs(t *testing.T) {
+	mgr := NewManager(nil, 4, nil)
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = mgr.Shutdown(ctx)
+	}()
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	activeRec := mgr.Submit("test.active", "常驻活跃任务", func(ctx context.Context, report Reporter) (string, error) {
+		close(started)
+		<-release
+		report(90, "收尾中", "即将完成")
+		return "/tmp/done.bin", nil
+	})
+	<-started
+
+	// 追加 105 个已完成任务，验证裁剪不会误删仍在 running 的 activeRec。
+	doneCount := 0
+	for i := 0; i < 105; i++ {
+		doneCh := make(chan struct{})
+		mgr.Submit("test.fast", "已完成任务", func(ctx context.Context, report Reporter) (string, error) {
+			close(doneCh)
+			return "", nil
+		})
+		<-doneCh
+		doneCount++
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if mgr.ActiveCount() == 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := mgr.ActiveCount(); got != 1 {
+		t.Fatalf("expected ActiveCount()==1 after adding %d completed jobs, got %d", doneCount, got)
+	}
+
+	close(release)
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, rec := range mgr.Snapshot() {
+			if rec.ID == activeRec.ID && rec.Status == StatusSucceeded {
+				return
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("expected active job %s to still transition to succeeded after trimming", activeRec.ID)
+}

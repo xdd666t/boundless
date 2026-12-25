@@ -241,7 +241,7 @@ export const MediaPlayerTimeline: React.FC<MediaPlayerTimelineProps> = ({
           </MoteButton>
           <span
             className="rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums"
-            style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}
+            style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent-text)" }}
           >
             选区 {formatPreciseTime(Math.max(0, safeEnd - safeStart))}
           </span>

@@ -333,4 +333,34 @@ describe("MediaPage & 音视频工坊核心流程", () => {
     fireEvent.click(removeBtns[0]!);
     expect(screen.getAllByText("intro.mp4")).toHaveLength(1);
   });
+
+  it("窄窗 (<880px) 顶栏保持单行且参数面板默认折叠为可开关抽屉", async () => {
+    const prevWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { value: 800, configurable: true, writable: true });
+    try {
+      renderMediaPage();
+      act(() => {
+        window.dispatchEvent(new Event("resize"));
+      });
+
+      const topbar = screen.getByTestId("media-topbar");
+      expect(topbar.className).toContain("flex-nowrap");
+      expect(topbar.className).toContain("h-12");
+
+      const toggle = await screen.findByTestId("ffmpeg-params-toggle");
+      expect(toggle).toHaveAttribute("aria-expanded", "false");
+      expect(screen.queryByTestId("media-params-drawer")).not.toBeInTheDocument();
+
+      fireEvent.click(toggle);
+      expect(toggle).toHaveAttribute("aria-expanded", "true");
+      expect(screen.getByTestId("media-params-drawer")).toBeInTheDocument();
+
+      fireEvent.keyDown(document, { key: "Escape" });
+      await waitFor(() => {
+        expect(screen.queryByTestId("media-params-drawer")).not.toBeInTheDocument();
+      });
+    } finally {
+      Object.defineProperty(window, "innerWidth", { value: prevWidth, configurable: true, writable: true });
+    }
+  });
 });

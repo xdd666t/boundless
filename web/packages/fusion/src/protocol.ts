@@ -127,6 +127,7 @@ export type HostToWorkshopMessage =
       readonly active: boolean;
       readonly hostCapabilities: BoundlessHostCapabilities;
       readonly initialRelay?: BoundlessRelayPayload | null;
+      readonly initialSubTab?: string | null;
       readonly highlightEngineId?: string | null;
     }
   | {

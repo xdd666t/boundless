@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import {
+  AlertCircle,
   Copy,
+  Eye,
+  EyeOff,
   Files,
   FolderOpen,
   Lock,
@@ -21,6 +24,8 @@ import {
   MoteCard,
   MoteFilterPills,
   MoteInput,
+  MoteSegmentedTabs,
+  MoteSelect,
   MoteSwitch,
   showMoteToast,
 } from "@boundless/workshop-sdk";
@@ -64,8 +69,14 @@ export const FilesAndLanTab: React.FC<{
   readonly initialSub?: FileSubTab;
   readonly initialAgePath?: string;
   readonly relaySeq?: number;
-}> = ({ initialSub, initialAgePath, relaySeq }) => {
+  readonly nativeAvailable?: boolean;
+}> = ({ initialSub, initialAgePath, relaySeq, nativeAvailable }) => {
   const env = useAppEnvironment();
+  const isNative =
+    nativeAvailable ??
+    (typeof env.backend.isNativeBackendAvailable === "function"
+      ? env.backend.isNativeBackendAvailable()
+      : true);
   const [sub, setSub] = useTraceState<FileSubTab>(SysGeekTraceKeys.sysgeekFilesSubtab, normalizeFileSubTab);
 
   const [lanDir, setLanDir] = useTraceString(SysGeekTraceKeys.sysgeekLanDir);
@@ -77,8 +88,11 @@ export const FilesAndLanTab: React.FC<{
   const [lanQR, setLanQR] = useState("");
   const [busy, setBusy] = useState(false);
 
+  const [ageMode, setAgeMode] = useState<"encrypt" | "decrypt">("encrypt");
   const [agePath, setAgePath] = useState(initialAgePath ?? "");
   const [agePass, setAgePass] = useState("");
+  const [agePassConfirm, setAgePassConfirm] = useState("");
+  const [showAgePass, setShowAgePass] = useState(false);
   const [ageResult, setAgeResult] = useState("");
 
   const [renDir, setRenDir] = useTraceString(SysGeekTraceKeys.sysgeekRenameDir);
@@ -118,6 +132,7 @@ export const FilesAndLanTab: React.FC<{
   }, [initialSub, initialAgePath, relaySeq, setSub]);
 
   useEffect(() => {
+    if (!isNative) return;
     void env.backend
       .call("sys.lanShareStatus", {})
       .then((res) => {
@@ -126,7 +141,7 @@ export const FilesAndLanTab: React.FC<{
         if (typeof st.sharedText === "string") setLanSharedText(st.sharedText);
       })
       .catch(() => {});
-  }, [env]);
+  }, [env, isNative]);
 
   useEffect(() => {
     if (!lanStatus?.running || !lanStatus.url) {
@@ -187,9 +202,24 @@ export const FilesAndLanTab: React.FC<{
     }
   };
 
+  const ageMismatch = ageMode === "encrypt" && agePassConfirm.length > 0 && agePass !== agePassConfirm;
+  const ageSubmitDisabled =
+    !isNative ||
+    busy ||
+    !agePass ||
+    (ageMode === "encrypt" && agePass !== agePassConfirm);
+
   const runAge = async (mode: "encrypt" | "decrypt") => {
+    if (!isNative) {
+      showMoteToast("未连接本地引擎，无法执行本地加解密");
+      return;
+    }
     if (!agePath.trim() || !agePass) {
       showMoteToast("请选择目标文件并输入口令");
+      return;
+    }
+    if (mode === "encrypt" && agePass !== agePassConfirm) {
+      showMoteToast("两次口令不一致，请重新核对");
       return;
     }
     setBusy(true);
@@ -310,6 +340,20 @@ export const FilesAndLanTab: React.FC<{
 
   return (
     <div className="flex flex-col gap-3.5">
+      {!isNative && (
+        <div
+          data-testid="files-lan-native-unavailable"
+          className="flex items-center gap-2 rounded-[10px] px-3.5 py-2 text-xs"
+          style={{
+            backgroundColor: "var(--mote-warning-soft)",
+            color: "var(--mote-text-primary)",
+            border: "1px solid var(--mote-border)",
+          }}
+        >
+          <AlertCircle size={14} className="shrink-0" />
+          <span>未连接本地引擎，快传、流式加密、批量重命名与 SHA-256 查重需连接本地引擎后使用。</span>
+        </div>
+      )}
       <div>
         <MoteFilterPills
           value={sub}
@@ -331,6 +375,7 @@ export const FilesAndLanTab: React.FC<{
               <MoteInput value={lanDir} onChange={(e) => setLanDir(e.target.value)} placeholder="选择共享给手机/平板的本地目录..." />
               <MoteButton
                 variant="secondary"
+                disabled={!isNative}
                 icon={<FolderOpen size={14} />}
                 onClick={() => void pickDirectory("选择共享目录", setLanDir)}
               >
@@ -363,16 +408,19 @@ export const FilesAndLanTab: React.FC<{
                 </div>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2.5">
               {lanStatus?.running ? (
-                <MoteButton variant="danger" icon={<Square size={12} />} disabled={busy} onClick={() => void stopLan()}>
+                <MoteButton variant="danger" icon={<Square size={12} />} disabled={!isNative || busy} onClick={() => void stopLan()}>
                   停止服务
                 </MoteButton>
               ) : (
-                <MoteButton variant="primary" icon={<Radio size={14} />} disabled={busy} onClick={() => void startLan()}>
+                <MoteButton variant="primary" icon={<Radio size={14} />} disabled={!isNative || busy} onClick={() => void startLan()}>
                   开启扫码快传
                 </MoteButton>
               )}
+              <span className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                局域网内设备凭 PIN 可访问/上传
+              </span>
               {lanStatus?.running && (
                 <MoteButton
                   variant="secondary"
@@ -395,7 +443,7 @@ export const FilesAndLanTab: React.FC<{
               >
                 <div>访问地址：<code className="font-mono font-semibold">{lanStatus.url}</code></div>
                 <div>
-                  PIN：<strong className="font-mono text-sm" style={{ color: "var(--mote-accent)" }}>{lanStatus.pinCode}</strong> · 共享 {lanStatus.fileCount} 项
+                  PIN：<strong className="font-mono text-sm" style={{ color: "var(--mote-accent-text)" }}>{lanStatus.pinCode}</strong> · 共享 {lanStatus.fileCount} 项
                 </div>
                 <div className="mt-1 flex gap-2">
                   <MoteInput
@@ -459,7 +507,22 @@ export const FilesAndLanTab: React.FC<{
 
       {sub === "age" && (
         <MoteCard className="flex flex-col gap-3.5 p-5">
-          <div className="text-[13px] font-semibold">age 零信任流式加解密（开源标准）</div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-[13px] font-semibold">age 零信任流式加解密（开源标准）</div>
+            <MoteSegmentedTabs
+              variant="subtle"
+              value={ageMode}
+              onChange={(m) => {
+                setAgeMode(m);
+                setAgePassConfirm("");
+                setAgeResult("");
+              }}
+              items={[
+                { id: "encrypt", label: "加密模式" },
+                { id: "decrypt", label: "解密模式" },
+              ]}
+            />
+          </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="flex gap-2">
               <MoteInput
@@ -468,11 +531,13 @@ export const FilesAndLanTab: React.FC<{
                   setAgePath(e.target.value);
                   setAgeResult("");
                 }}
-                placeholder="选择待加密文件或 .age 密文..."
+                placeholder={ageMode === "encrypt" ? "选择待加密文件..." : "选择待解密 .age 密文..."}
               />
               <MoteButton
                 variant="secondary"
+                disabled={!isNative}
                 icon={<FolderOpen size={14} />}
+                aria-label="选择目标文件"
                 onClick={async () => {
                   try {
                     const res = await env.backend.call("host.pickFile", { title: "选择文件" });
@@ -486,15 +551,70 @@ export const FilesAndLanTab: React.FC<{
                 }}
               />
             </div>
-            <MoteInput type="password" value={agePass} onChange={(e) => setAgePass(e.target.value)} placeholder="输入加解密强口令..." />
+            <div className="flex items-center gap-1.5">
+              <MoteInput
+                type={showAgePass ? "text" : "password"}
+                value={agePass}
+                onChange={(e) => setAgePass(e.target.value)}
+                placeholder={ageMode === "encrypt" ? "输入加密强口令..." : "输入解密口令..."}
+                aria-label="age 口令"
+                autoComplete={ageMode === "encrypt" ? "new-password" : "current-password"}
+              />
+              <MoteButton
+                size="sm"
+                variant="ghost"
+                aria-label={showAgePass ? "隐藏口令" : "显示口令"}
+                title={showAgePass ? "隐藏口令" : "显示口令"}
+                onClick={() => setShowAgePass((v) => !v)}
+              >
+                {showAgePass ? <EyeOff size={14} /> : <Eye size={14} />}
+              </MoteButton>
+            </div>
           </div>
+          {ageMode === "encrypt" && (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="hidden sm:block" />
+              <div className="flex flex-col gap-1">
+                <MoteInput
+                  type={showAgePass ? "text" : "password"}
+                  value={agePassConfirm}
+                  onChange={(e) => setAgePassConfirm(e.target.value)}
+                  placeholder="确认加密口令..."
+                  aria-label="确认口令"
+                  autoComplete="new-password"
+                />
+                {ageMismatch && (
+                  <span
+                    data-testid="age-pass-mismatch"
+                    className="text-[11px] font-medium"
+                    style={{ color: "var(--mote-danger)" }}
+                  >
+                    两次口令不一致
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
           <div className="flex items-center gap-2">
-            <MoteButton variant="primary" icon={<Lock size={13} />} disabled={busy} onClick={() => void runAge("encrypt")}>
-              加密为 .age
-            </MoteButton>
-            <MoteButton variant="secondary" icon={<Unlock size={13} />} disabled={busy} onClick={() => void runAge("decrypt")}>
-              解密 .age
-            </MoteButton>
+            {ageMode === "encrypt" ? (
+              <MoteButton
+                variant="primary"
+                icon={<Lock size={13} />}
+                disabled={ageSubmitDisabled}
+                onClick={() => void runAge("encrypt")}
+              >
+                加密为 .age
+              </MoteButton>
+            ) : (
+              <MoteButton
+                variant="primary"
+                icon={<Unlock size={13} />}
+                disabled={ageSubmitDisabled}
+                onClick={() => void runAge("decrypt")}
+              >
+                解密 .age
+              </MoteButton>
+            )}
           </div>
           {ageResult && (
             <div
@@ -518,20 +638,21 @@ export const FilesAndLanTab: React.FC<{
             </div>
             <MoteButton
               variant="secondary"
+              disabled={!isNative}
               icon={<FolderOpen size={13} />}
               onClick={() => void pickDirectory("选择目录", setRenDir)}
             >
               选目录
             </MoteButton>
-            <MoteButton variant="secondary" onClick={() => void previewRename()}>预览</MoteButton>
+            <MoteButton variant="secondary" disabled={!isNative} onClick={() => void previewRename()}>预览</MoteButton>
             <MoteButton
               variant="primary"
-              disabled={busy || renItems.length === 0 || renameChangedCount === 0 || renameConflictCount > 0 || renamePreviewStale}
+              disabled={!isNative || busy || renItems.length === 0 || renameChangedCount === 0 || renameConflictCount > 0 || renamePreviewStale}
               onClick={() => void executeRename()}
             >
               执行
             </MoteButton>
-            <MoteButton variant="secondary" icon={<RotateCcw size={13} />} disabled={busy} onClick={() => void undoRename()}>
+            <MoteButton variant="secondary" icon={<RotateCcw size={13} />} disabled={!isNative || busy} onClick={() => void undoRename()}>
               撤销
             </MoteButton>
           </div>
@@ -552,15 +673,17 @@ export const FilesAndLanTab: React.FC<{
             </div>
             <div className="flex items-center gap-1.5">
               <span>大小写:</span>
-              <select
+              <MoteSelect
+                compact
+                aria-label="文件名大小写转换"
                 value={caseMode}
-                onChange={(e) => setCaseMode(e.target.value as "keep" | "lower" | "upper")}
-                className="h-7 rounded border border-[var(--mote-border)] bg-[var(--mote-surface)] px-2 text-xs"
-              >
-                <option value="keep">保持</option>
-                <option value="lower">全小写</option>
-                <option value="upper">全大写</option>
-              </select>
+                onValueChange={(v) => setCaseMode(v as "keep" | "lower" | "upper")}
+                options={[
+                  { value: "keep", label: "保持" },
+                  { value: "lower", label: "全小写" },
+                  { value: "upper", label: "全大写" },
+                ]}
+              />
             </div>
             <MoteInput value={replaceExt} onChange={(e) => setReplaceExt(e.target.value)} placeholder="改扩展名 (.jpg)" className="h-7 w-32 text-xs font-mono" />
           </div>
@@ -589,7 +712,7 @@ export const FilesAndLanTab: React.FC<{
                     {renItems.slice(0, 80).map((it) => (
                       <tr key={it.oldPath} style={{ borderBottom: "1px solid var(--mote-border)" }}>
                         <td className="px-3.5 py-1.5 font-mono">{it.oldName}</td>
-                        <td className="px-3.5 py-1.5 font-mono font-medium" style={{ color: it.conflict ? "var(--mote-danger)" : it.changed ? "var(--mote-accent)" : "var(--mote-text-tertiary)" }}>
+                        <td className="px-3.5 py-1.5 font-mono font-medium" style={{ color: it.conflict ? "var(--mote-danger)" : it.changed ? "var(--mote-accent-text)" : "var(--mote-text-tertiary)" }}>
                           {it.newName}
                         </td>
                         <td className="px-3.5 py-1.5">
@@ -629,12 +752,13 @@ export const FilesAndLanTab: React.FC<{
             </div>
             <MoteButton
               variant="secondary"
+              disabled={!isNative}
               icon={<FolderOpen size={13} />}
               onClick={() => void pickDirectory("选择查重目录", setDedupDir)}
             >
               选目录
             </MoteButton>
-            <MoteButton variant="primary" icon={<Search size={13} />} disabled={busy} onClick={() => void scanDuplicates()}>
+            <MoteButton variant="primary" icon={<Search size={13} />} disabled={!isNative || busy} onClick={() => void scanDuplicates()}>
               {busy ? "扫描中..." : "闪电查重"}
             </MoteButton>
           </div>
@@ -665,7 +789,7 @@ export const FilesAndLanTab: React.FC<{
                         type="button"
                         onClick={() => showInFolder(p)}
                         className="shrink-0 text-[11px] font-semibold cursor-pointer"
-                        style={{ color: "var(--mote-accent)" }}
+                        style={{ color: "var(--mote-accent-text)" }}
                       >
                         定位
                       </button>

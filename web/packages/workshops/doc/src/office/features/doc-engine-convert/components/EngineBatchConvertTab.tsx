@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { ArrowRightLeft, CheckCircle2, Cpu, Play, Trash2 } from "lucide-react";
-import { useAppEnvironment } from "@boundless/workshop-sdk";
+import { MoteSelect, useAppEnvironment } from "@boundless/workshop-sdk";
 import {
   createOfficeFileFromBytes,
   FileDropZone,
@@ -178,16 +178,18 @@ export const EngineBatchConvertTab: React.FC<{
 
             <div className="flex items-center gap-1.5 text-2xs">
               <span className="text-ink-muted">引擎：</span>
-              <select
+              <MoteSelect
+                compact
+                aria-label="文档转换引擎"
                 value={engineHint}
-                onChange={(e) => setEngineHint(e.target.value as EngineHint)}
-                className="om-input h-7 w-auto py-0 text-2xs"
-              >
-                <option value="auto">智能自动路由</option>
-                <option value="libreoffice">强制 LibreOffice</option>
-                <option value="pandoc">强制 Pandoc</option>
-                <option value="typst">强制 Typst</option>
-              </select>
+                onValueChange={(v) => setEngineHint(v as EngineHint)}
+                options={[
+                  { value: "auto", label: "智能自动路由" },
+                  { value: "libreoffice", label: "强制 LibreOffice" },
+                  { value: "pandoc", label: "强制 Pandoc" },
+                  { value: "typst", label: "强制 Typst" },
+                ]}
+              />
             </div>
           </div>
 

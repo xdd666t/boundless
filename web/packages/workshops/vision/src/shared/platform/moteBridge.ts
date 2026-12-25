@@ -109,7 +109,10 @@ export function createMotePlatformBridge(
   nav: NavigationContextValue,
 ): { bridge: PlatformBridge; extras: MoteVisionExtras } {
   const webFallback = createWebPlatformBridge();
-  const isNative = env.backend.isUsingNativeIPC();
+  const isNative =
+    typeof env.backend.isNativeBackendAvailable === 'function'
+      ? env.backend.isNativeBackendAvailable()
+      : env.backend.isUsingNativeIPC();
 
   const readLocalFileBytes = async (absPath: string) => {
     const regs = await env.backend.registerLocalFiles([absPath]);
@@ -379,6 +382,7 @@ export function createMotePlatformBridge(
 
   const extras: MoteVisionExtras = {
     isDesktopNative: isNative,
+    canOpenSettings: nav.canOpenSettings ?? true,
 
     async getAvailability(): Promise<VisionEngineAvailability> {
       const raw = (await env.backend.call('vision.availability', {})) as Partial<VisionEngineAvailability>;

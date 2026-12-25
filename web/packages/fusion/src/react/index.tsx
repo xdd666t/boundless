@@ -54,7 +54,10 @@ export interface BoundlessWorkshopSurfaceProps {
   readonly active?: boolean;
   readonly hostCapabilities?: BoundlessHostCapabilities;
   readonly pendingRelay?: BoundlessRelayPayload | null;
+  readonly subTab?: string | null;
   readonly highlightEngineId?: string | null;
+  readonly readyTimeoutMs?: number;
+  readonly onError?: (error: Error, workshopId: string) => void;
   readonly callbacks?: BoundlessMountCallbacks;
   readonly className?: string;
 }
@@ -68,18 +71,25 @@ export const BoundlessWorkshopSurface: React.FC<BoundlessWorkshopSurfaceProps> =
   active = true,
   hostCapabilities,
   pendingRelay,
+  subTab,
   highlightEngineId,
+  readyTimeoutMs,
+  onError,
   callbacks,
   className,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const handleRef = useRef<BoundlessMountedHandle | null>(null);
   const callbacksRef = useRef(callbacks);
+  const onErrorRef = useRef(onError);
+  const skipInitialNavRef = useRef(true);
   callbacksRef.current = callbacks;
+  onErrorRef.current = onError;
 
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
+    skipInitialNavRef.current = true;
     const handle = mountBoundlessWorkshop(el, {
       endpoint,
       workshop,
@@ -89,9 +99,15 @@ export const BoundlessWorkshopSurface: React.FC<BoundlessWorkshopSurfaceProps> =
       active,
       hostCapabilities,
       initialRelay: pendingRelay ?? null,
+      initialSubTab: subTab ?? null,
       highlightEngineId: highlightEngineId ?? null,
+      readyTimeoutMs,
       callbacks: {
         onReady: (id) => callbacksRef.current?.onReady?.(id),
+        onError: (err, id) => {
+          onErrorRef.current?.(err, id);
+          callbacksRef.current?.onError?.(err, id);
+        },
         onNavigateWorkshop: (id, opts) => callbacksRef.current?.onNavigateWorkshop?.(id, opts),
         onRelayFiles: (payload) => callbacksRef.current?.onRelayFiles?.(payload),
         onAddToFileTray: (files, src) => callbacksRef.current?.onAddToFileTray?.(files, src),
@@ -111,9 +127,9 @@ export const BoundlessWorkshopSurface: React.FC<BoundlessWorkshopSurfaceProps> =
       handle.destroy();
       handleRef.current = null;
     };
-    // 仅在端点 / 工坊 ID / 令牌变化时重建 iframe，主题与可见性通过实时 Bridge 同步
+    // 仅在端点 / 工坊 ID / 令牌 / 超时变化时重建 iframe，主题与可见性通过实时 Bridge 同步
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [endpoint, workshop.id, workshop.entryPath, sessionToken, nativeBackend]);
+  }, [endpoint, workshop.id, workshop.entryPath, sessionToken, nativeBackend, readyTimeoutMs]);
 
   useEffect(() => {
     handleRef.current?.updateTheme(theme);
@@ -130,10 +146,14 @@ export const BoundlessWorkshopSurface: React.FC<BoundlessWorkshopSurfaceProps> =
   }, [pendingRelay, workshop.id]);
 
   useEffect(() => {
-    if (highlightEngineId) {
-      handleRef.current?.navigateSubTab(undefined, highlightEngineId);
+    if (skipInitialNavRef.current) {
+      skipInitialNavRef.current = false;
+      return;
     }
-  }, [highlightEngineId]);
+    if (subTab || highlightEngineId) {
+      handleRef.current?.navigateSubTab(subTab ?? undefined, highlightEngineId);
+    }
+  }, [subTab, highlightEngineId]);
 
   return (
     <div

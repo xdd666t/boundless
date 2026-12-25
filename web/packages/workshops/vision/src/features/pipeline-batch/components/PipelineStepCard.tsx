@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight, GripVertical, Trash2 } from 'lucide-react';
+import { MoteSelect } from '@boundless/workshop-sdk';
 import type { ColorPreset, PipelineStep } from '../../../business';
 import { cn } from '../../../shared/utils';
 import { FILM_STYLE_PRESETS } from '../../../shared/webgl';
@@ -197,17 +198,19 @@ const StepParamFields: React.FC<{
 
   if (kind === 'color-preset') {
     const effectivePresetId = resolveEffectiveColorPresetId(p.presetId, colorPresets);
+    const presetOptions = [
+      ...FILM_STYLE_PRESETS.map((pr) => ({ value: pr.id, label: pr.name })),
+      ...colorPresets.map((pr) => ({ value: pr.id, label: `收藏 · ${pr.name}` })),
+    ];
     return (
-      <select value={effectivePresetId} onChange={(e) => onUpdate({ presetId: e.target.value })} className="w-full rounded-lg border border-line bg-canvas px-2 py-1 text-2xs text-ink">
-        <optgroup label="内置大师胶片预设">
-          {FILM_STYLE_PRESETS.map((pr) => <option key={pr.id} value={pr.id}>{pr.name}</option>)}
-        </optgroup>
-        {colorPresets.length > 0 && (
-          <optgroup label="收藏预设库">
-            {colorPresets.map((pr) => <option key={pr.id} value={pr.id}>{pr.name}</option>)}
-          </optgroup>
-        )}
-      </select>
+      <MoteSelect
+        compact
+        aria-label="调色预设"
+        value={effectivePresetId}
+        onValueChange={(val) => onUpdate({ presetId: val })}
+        options={presetOptions}
+        className="w-full"
+      />
     );
   }
 
@@ -238,14 +241,21 @@ const StepParamFields: React.FC<{
     const isLosslessPng = String(p.format || 'keep') === 'png';
     return (
       <div className="space-y-2 text-3xs text-ink-muted">
-        <select value={String(p.format || 'keep')} onChange={(e) => onUpdate({ format: e.target.value })} className="w-full rounded border border-line bg-canvas px-2 py-1 text-2xs text-ink">
-          <option value="keep">保持原格式</option>
-          <option value="jpg">JPEG 通用兼容</option>
-          <option value="webp">WebP 现代高效</option>
-          <option value="avif">AVIF 高效压缩</option>
-          <option value="png-lossy">PNG 高效有损</option>
-          <option value="png">PNG 无损优化</option>
-        </select>
+        <MoteSelect
+          compact
+          aria-label="输出格式"
+          value={String(p.format || 'keep')}
+          onValueChange={(val) => onUpdate({ format: val })}
+          options={[
+            { value: 'keep', label: '保持原格式' },
+            { value: 'jpg', label: 'JPEG 通用兼容' },
+            { value: 'webp', label: 'WebP 现代高效' },
+            { value: 'avif', label: 'AVIF 高效压缩' },
+            { value: 'png-lossy', label: 'PNG 高效有损' },
+            { value: 'png', label: 'PNG 无损优化' },
+          ]}
+          className="w-full"
+        />
         {!isLosslessPng && (
           <label className="block space-y-0.5">
             <div className="flex justify-between"><span>画质等级</span><span className="font-mono font-semibold text-accent-ink">{Number(p.quality ?? 82)}</span></div>

@@ -25,9 +25,9 @@ import {
   MoteSelect,
   MoteSwitch,
   OutputActionBar,
-  SplitWorkbenchLayout,
   showMoteToast,
 } from "@boundless/workshop-sdk";
+import { MediaCollapsibleWorkbench } from "./MediaParamPanel";
 import {
   formatPreciseTime,
   isAudioOnlyExt,
@@ -37,13 +37,14 @@ import {
 } from "./mediaTypes";
 
 export const SherpaStudioTab: React.FC<{
+  readonly nativeBackend?: boolean;
   readonly avail: MediaAvailability;
   readonly activeFile: LocalFileRef | null;
   readonly latestSrtEvent?: { readonly path: string; readonly jobId: string } | null;
   readonly lastOutput: LocalFileRef | null;
   readonly onOutputReady: (path: string) => void;
   readonly onPickMedia: () => void;
-}> = ({ avail, activeFile, latestSrtEvent, lastOutput, onOutputReady, onPickMedia }) => {
+}> = ({ nativeBackend = true, avail, activeFile, latestSrtEvent, lastOutput, onOutputReady, onPickMedia }) => {
   const env = useAppEnvironment();
   const nav = useMoteNavigation();
   const playerRef = useRef<HTMLVideoElement | null>(null);
@@ -193,8 +194,10 @@ export const SherpaStudioTab: React.FC<{
     .filter(({ seg }) => !searchQuery.trim() || seg.text.toLowerCase().includes(searchQuery.trim().toLowerCase()));
 
   return (
-    <SplitWorkbenchLayout
+    <MediaCollapsibleWorkbench
       sidebarWidthClass="w-[252px] lg:w-[300px] xl:w-[320px]"
+      paramLabel="转写参数"
+      testId="sherpa-params-toggle"
       sidebar={
         <div className="flex h-full flex-col justify-between gap-4 p-3.5 text-xs">
           <div className="flex flex-col gap-3">
@@ -212,7 +215,17 @@ export const SherpaStudioTab: React.FC<{
                   {avail.senseVoiceReady ? "就绪" : "待下载"}
                 </MoteBadge>
               </div>
-              {!avail.sherpaReady && (
+              {!nativeBackend ? (
+                <MoteButton
+                  size="sm"
+                  variant="secondary"
+                  className="w-full"
+                  icon={<Cpu size={12} />}
+                  onClick={() => nav.navigate(MainRouteIds.engines, { highlightEngineId: "sherpa-onnx" })}
+                >
+                  未连接本地引擎
+                </MoteButton>
+              ) : !avail.sherpaReady && (
                 <MoteButton
                   size="sm"
                   variant="primary"
@@ -223,7 +236,7 @@ export const SherpaStudioTab: React.FC<{
                   安装 Sherpa-ONNX 引擎
                 </MoteButton>
               )}
-              {!avail.senseVoiceReady && (
+              {nativeBackend && !avail.senseVoiceReady && (
                 <MoteButton
                   size="sm"
                   variant={avail.sherpaReady ? "primary" : "secondary"}
@@ -248,7 +261,7 @@ export const SherpaStudioTab: React.FC<{
                 >
                   {activeFile ? activeFile.name : "未选择媒体文件"}
                 </div>
-                <MoteButton size="sm" variant="secondary" icon={<FolderOpen size={12} />} onClick={onPickMedia}>
+                <MoteButton size="sm" variant="secondary" disabled={!nativeBackend} icon={<FolderOpen size={12} />} onClick={onPickMedia}>
                   选择
                 </MoteButton>
               </div>
@@ -328,7 +341,7 @@ export const SherpaStudioTab: React.FC<{
               onClick={async () => {
                 try {
                   const r = await env.backend.call("host.pickFiles", {
-                    title: "打开已有 .srt / .vtt 或 .mote-transcript.json",
+                    title: "打开已有 .srt / .vtt / .transcript.json（兼容旧 .mote-transcript.json）",
                     extensions: ["srt", "vtt", "json"],
                   });
                   if (r.paths[0]) void loadTranscriptFile(r.paths[0]);
@@ -455,7 +468,7 @@ export const SherpaStudioTab: React.FC<{
                         title="点击跳转播放器至此时间点"
                         onClick={() => jumpPlay(seg.startSec)}
                         className="inline-flex shrink-0 items-center gap-1 rounded-[7px] px-2 py-1 font-mono text-[11px] font-semibold cursor-pointer transition-colors hover:brightness-95"
-                        style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}
+                        style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent-text)" }}
                       >
                         <Play size={10} />
                         <span>{formatPreciseTime(seg.startSec)}</span>
@@ -482,6 +495,6 @@ export const SherpaStudioTab: React.FC<{
           </div>
         </MoteCard>
       </div>
-    </SplitWorkbenchLayout>
+    </MediaCollapsibleWorkbench>
   );
 };

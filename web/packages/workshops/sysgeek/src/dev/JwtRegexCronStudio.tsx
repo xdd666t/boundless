@@ -558,7 +558,7 @@ export const JwtRegexCronStudio: React.FC<{
             </div>
             {cronEval.ok ? (
               <>
-                <div className="rounded-[9px] px-3 py-2 text-xs font-medium" style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}>
+                <div className="rounded-[9px] px-3 py-2 text-xs font-medium" style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent-text)" }}>
                   {cronEval.desc}
                 </div>
                 <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px]">

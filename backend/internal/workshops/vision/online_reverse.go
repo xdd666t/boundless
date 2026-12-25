@@ -42,7 +42,7 @@ func (s *OnlineSearchService) ReverseSearchByImage(ctx context.Context, imageByt
 
 	var rnd [8]byte
 	_, _ = rand.Read(rnd[:])
-	boundary := "----MoteVisualSearch" + hex.EncodeToString(rnd[:])
+	boundary := "----BoundlessVisualSearch" + hex.EncodeToString(rnd[:])
 	var body bytes.Buffer
 	body.WriteString("--" + boundary + "\r\n")
 	body.WriteString("Content-Disposition: form-data; name=\"knowledgeRequest\"\r\n")

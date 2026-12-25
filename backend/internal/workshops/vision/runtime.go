@@ -46,7 +46,7 @@ type BatchProcessRequest struct {
 	MaxWidth      int      `json:"maxWidth"`      // 0 = 不缩放
 	MaxHeight     int      `json:"maxHeight"`     // 0 = 不缩放
 	StripMetadata bool     `json:"stripMetadata"` // 剥离 EXIF / GPS / 拍摄设备信息
-	Suffix        string   `json:"suffix"`        // 默认 "_mote"
+	Suffix        string   `json:"suffix"`        // 默认 "_boundless"
 }
 
 type ProcessedImageItem struct {
@@ -262,7 +262,7 @@ func (r *Runtime) ProcessBatch(ctx context.Context, req BatchProcessRequest) (Ba
 	}
 	suffix := strings.TrimSpace(req.Suffix)
 	if suffix == "" {
-		suffix = "_mote"
+		suffix = "_boundless"
 	}
 
 	items := make([]ProcessedImageItem, 0, len(req.InputPaths))

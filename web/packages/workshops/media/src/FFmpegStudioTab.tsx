@@ -22,9 +22,9 @@ import {
   MoteSelect,
   MoteSwitch,
   OutputActionBar,
-  SplitWorkbenchLayout,
   showMoteToast,
 } from "@boundless/workshop-sdk";
+import { MediaCollapsibleWorkbench } from "./MediaParamPanel";
 import { MediaPlayerTimeline } from "./MediaPlayerTimeline";
 import {
   formatMediaDuration,
@@ -40,6 +40,7 @@ const normalizeStudioMode = (raw: string): StudioMode =>
   raw === "transcode" || raw === "subtitle" ? raw : "trim";
 
 export const FFmpegStudioTab: React.FC<{
+  readonly nativeBackend?: boolean;
   readonly avail: MediaAvailability;
   readonly files: readonly LocalFileRef[];
   readonly activeIndex: number;
@@ -47,7 +48,7 @@ export const FFmpegStudioTab: React.FC<{
   readonly onSelectIndex: (idx: number) => void;
   readonly onAddFiles: () => void;
   readonly onRemoveFile: (token: string) => void;
-}> = ({ avail, files, activeIndex, lastOutput, onSelectIndex, onAddFiles, onRemoveFile }) => {
+}> = ({ nativeBackend = true, avail, files, activeIndex, lastOutput, onSelectIndex, onAddFiles, onRemoveFile }) => {
   const env = useAppEnvironment();
   const nav = useMoteNavigation();
 
@@ -205,8 +206,10 @@ export const FFmpegStudioTab: React.FC<{
       : 0;
 
   return (
-    <SplitWorkbenchLayout
+    <MediaCollapsibleWorkbench
       sidebarWidthClass="w-[260px] lg:w-[300px] xl:w-[330px]"
+      paramLabel="剪辑参数"
+      testId="ffmpeg-params-toggle"
       sidebar={
         <div className="flex h-full flex-col justify-between gap-4 p-2.5 lg:p-3.5 text-xs">
           <div className="flex flex-col gap-3.5">
@@ -227,7 +230,7 @@ export const FFmpegStudioTab: React.FC<{
                 <span className="font-semibold" style={{ color: "var(--mote-text-secondary)" }}>
                   媒体队列 ({files.length})
                 </span>
-                <MoteButton size="sm" variant="secondary" icon={<Plus size={12} />} onClick={onAddFiles}>
+                <MoteButton size="sm" variant="secondary" disabled={!nativeBackend} icon={<Plus size={12} />} onClick={onAddFiles}>
                   添加文件
                 </MoteButton>
               </div>
@@ -236,7 +239,11 @@ export const FFmpegStudioTab: React.FC<{
                   className="rounded-[10px] px-3 py-3 text-center text-[11px] leading-relaxed"
                   style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px dashed var(--mote-border)", color: "var(--mote-text-tertiary)" }}
                 >
-                  {avail.ffmpegReady ? "拖入或点击右上角「添加文件」" : "安装 FFmpeg 后即可添加处理"}
+                  {!nativeBackend
+                    ? "未连接本地引擎，连接后即可添加处理"
+                    : avail.ffmpegReady
+                      ? "拖入或点击右上角「添加文件」"
+                      : "安装 FFmpeg 后即可添加处理"}
                 </div>
               ) : (
                 <div className="flex max-h-[124px] flex-col gap-1 overflow-y-auto">
@@ -516,7 +523,14 @@ export const FFmpegStudioTab: React.FC<{
           </div>
 
           <div className="pt-2.5" style={{ borderTop: "1px solid var(--mote-border)" }}>
-            {!avail.ffmpegReady ? (
+            {!nativeBackend ? (
+              <div
+                className="rounded-[9px] px-2.5 py-2 text-center text-[11px]"
+                style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-tertiary)" }}
+              >
+                未连接本地引擎，请先在宿主中连接后使用
+              </div>
+            ) : !avail.ffmpegReady ? (
               <div
                 className="rounded-[9px] px-2.5 py-2 text-center text-[11px]"
                 style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-tertiary)" }}
@@ -609,11 +623,28 @@ export const FFmpegStudioTab: React.FC<{
             <div className="flex h-12 w-12 items-center justify-center rounded-[14px]" style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent-text)" }}>
               <Film size={22} />
             </div>
-            <div className="text-sm font-semibold">拖入或选择本地视频 / 音频开始剪辑</div>
+            <div className="text-sm font-semibold">
+              {nativeBackend ? "拖入或选择本地视频 / 音频开始剪辑" : "未连接本地引擎"}
+            </div>
             <p className="max-w-[380px] text-xs leading-5" style={{ color: "var(--mote-text-tertiary)" }}>
-              支持本地流畅预览、缩略图胶片与波形双柄裁剪、硬件加速批量压制、目标体积反推码率与字幕烧录。
+              {nativeBackend
+                ? "支持本地流畅预览、缩略图胶片与波形双柄裁剪、硬件加速批量压制、目标体积反推码率与字幕烧录。"
+                : "当前为纯 Web 模式，音视频剪辑、压制与转写需连接本地引擎后使用。"}
             </p>
-            {!avail.ffmpegReady ? (
+            {!nativeBackend ? (
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <MoteButton
+                  variant="secondary"
+                  icon={<Cpu size={14} />}
+                  onClick={() => nav.navigate(MainRouteIds.engines, { highlightEngineId: "ffmpeg" })}
+                >
+                  连接本地引擎后启用
+                </MoteButton>
+                <MoteButton variant="secondary" disabled icon={<Plus size={14} />} onClick={onAddFiles}>
+                  选择本地文件
+                </MoteButton>
+              </div>
+            ) : !avail.ffmpegReady ? (
               <div className="flex flex-wrap items-center justify-center gap-2">
                 <MoteButton
                   variant="primary"
@@ -634,6 +665,6 @@ export const FFmpegStudioTab: React.FC<{
           </div>
         )}
       </div>
-    </SplitWorkbenchLayout>
+    </MediaCollapsibleWorkbench>
   );
 };

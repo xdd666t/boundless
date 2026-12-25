@@ -1,6 +1,7 @@
 package media
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -342,5 +343,128 @@ func TestSubmitValidationsAndSamePathGuard(t *testing.T) {
 	)
 	if _, err := rtNoFFmpeg.SubmitYTDLPDownload(YTDLPDownloadRequest{URL: "https://example.com/v", Mode: "audio_mp3"}); err == nil {
 		t.Fatalf("expected ffmpeg required error for audio_mp3 download")
+	}
+}
+
+func TestDeduplicateMediaPathAndOver999Fallback(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"clip.mp4", "clip.gif", "clip.srt", "clip.transcript.json"} {
+		target := filepath.Join(dir, name)
+		if err := os.WriteFile(target, []byte("original"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got := deduplicateMediaPath(target)
+		if got == target {
+			t.Fatalf("expected deduplicated path for %s, got same path", target)
+		}
+		if !strings.Contains(filepath.Base(got), "_1") {
+			t.Fatalf("expected _1 suffix for %s, got %s", name, got)
+		}
+		raw, _ := os.ReadFile(target)
+		if string(raw) != "original" {
+			t.Fatalf("original file %s should remain untouched", target)
+		}
+	}
+
+	// 制造 1000 个重名文件（base + _1.._999），验证超限后追加纳秒短码且绝不退回原路径
+	base := filepath.Join(dir, "crowd.mp4")
+	_ = os.WriteFile(base, []byte("0"), 0o600)
+	for i := 1; i <= 999; i++ {
+		p := filepath.Join(dir, fmt.Sprintf("crowd_%d.mp4", i))
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fallback := deduplicateMediaPath(base)
+	if fallback == base {
+		t.Fatalf("expected timestamp fallback after 999 collisions, got %s", fallback)
+	}
+	if _, err := os.Stat(fallback); !os.IsNotExist(err) {
+		t.Fatalf("expected fallback path %s not to exist yet", fallback)
+	}
+}
+
+func TestYTDLPParameterWhitelists(t *testing.T) {
+	validCases := [][3]string{
+		{"", "", ""},
+		{"http://127.0.0.1:7890", "137", "1,3-5"},
+		{"https://proxy.example.com:8443", "bestvideo+bestaudio", "1:10:2"},
+		{"socks5://127.0.0.1:1080", "251_dash-0.mp4", "1, 2, 4-6"},
+		{"socks5h://user:pass@127.0.0.1:1080", "hls-1080p", ""},
+	}
+	for _, tc := range validCases {
+		if err := validateYTDLPOptions(tc[0], tc[1], tc[2]); err != nil {
+			t.Fatalf("expected valid options %v, got error: %v", tc, err)
+		}
+	}
+
+	badProxies := []string{"-x", "file:///etc/passwd", "http://127.0.0.1:7890 bad", "ftp://127.0.0.1:21", "http://"}
+	for _, p := range badProxies {
+		if err := validateYTDLPProxyURL(p); err == nil {
+			t.Fatalf("expected invalid proxy %q to be rejected", p)
+		}
+	}
+	badFormats := []string{"-bad", "137;rm -rf", "137 best", strings.Repeat("a", 49)}
+	for _, f := range badFormats {
+		if err := validateYTDLPFormatID(f); err == nil {
+			t.Fatalf("expected invalid formatId %q to be rejected", f)
+		}
+	}
+	badItems := []string{"-1", "1;2", "abc", strings.Repeat("1,", 65)}
+	for _, it := range badItems {
+		if err := validateYTDLPPlaylistItems(it); err == nil {
+			t.Fatalf("expected invalid playlistItems %q to be rejected", it)
+		}
+	}
+
+	tmp := t.TempDir()
+	jm := jobs.NewManager(nil, 1, nil)
+	rt := NewRuntime(func(id string) (string, bool) {
+		if id == "yt-dlp" {
+			return filepath.Join(tmp, "yt-dlp"), true
+		}
+		return "", false
+	}, nil, jm, nil, tmp)
+	if _, err := rt.SubmitYTDLPDownload(YTDLPDownloadRequest{
+		URL:      "https://example.com/v",
+		ProxyURL: "--exec",
+	}); err == nil {
+		t.Fatal("expected SubmitYTDLPDownload to reject malicious proxyUrl")
+	}
+
+	// 未安装 yt-dlp 时，非法参数必须优先于“尚未安装”检查被拦截
+	rtMissing := NewRuntime(nil, nil, jm, nil, tmp)
+	probeBad := []YTDLPProbeRequest{
+		{URL: "https://example.com/video", ProxyURL: "file:///etc/passwd"},
+		{URL: "https://example.com/video", ProxyURL: "--exec=calc"},
+		{URL: "javascript:alert(1)"},
+	}
+	for _, tc := range probeBad {
+		_, err := rtMissing.ProbeYTDLP(context.Background(), tc)
+		if err == nil || strings.Contains(err.Error(), "尚未安装") {
+			t.Fatalf("ProbeYTDLP(%+v) should fail validation before engine lookup, got: %v", tc, err)
+		}
+	}
+
+	downloadBad := []YTDLPDownloadRequest{
+		{URL: "https://example.com/video", FormatID: "--exec"},
+		{URL: "https://example.com/video", PlaylistItems: "--version"},
+		{URL: "https://example.com/video", ProxyURL: "file:///etc/passwd"},
+		{URL: "javascript:alert(1)"},
+		{URL: "https://example.com/a b"},
+	}
+	for _, tc := range downloadBad {
+		_, err := rtMissing.SubmitYTDLPDownload(tc)
+		if err == nil || strings.Contains(err.Error(), "尚未安装") {
+			t.Fatalf("SubmitYTDLPDownload(%+v) should fail validation before engine lookup, got: %v", tc, err)
+		}
+	}
+
+	// 参数完全合法且未安装 yt-dlp 时，才返回“尚未安装 yt-dlp 引擎”
+	if _, err := rtMissing.ProbeYTDLP(context.Background(), YTDLPProbeRequest{URL: "https://example.com/video"}); err == nil || !strings.Contains(err.Error(), "尚未安装 yt-dlp") {
+		t.Fatalf("expected missing yt-dlp error for valid probe URL, got: %v", err)
+	}
+	if _, err := rtMissing.SubmitYTDLPDownload(YTDLPDownloadRequest{URL: "https://example.com/video"}); err == nil || !strings.Contains(err.Error(), "尚未安装 yt-dlp") {
+		t.Fatalf("expected missing yt-dlp error for valid download URL, got: %v", err)
 	}
 }

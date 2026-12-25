@@ -1,5 +1,5 @@
-import React, { useEffect } from "react";
-import { ArrowDownToLine, ArrowRight, ExternalLink, ShieldCheck } from "lucide-react";
+import React, { useEffect, useRef } from "react";
+import { ArrowRight, Copy, ExternalLink, RefreshCw, ShieldCheck } from "lucide-react";
 import {
   formatBytes,
   formatDateLabel,
@@ -7,11 +7,15 @@ import {
   type DemoUpdateStatus,
 } from "./demoTypes";
 
+// 模块级 LIFO 弹窗栈：确保多层叠加时每次 Escape 仅关闭最顶层弹窗
+const modalStack: symbol[] = [];
+
 export interface ModalFrameProps {
   readonly width: number;
   readonly testId?: string;
   readonly ariaLabel: string;
   readonly clickMaskDismiss?: boolean;
+  readonly onSubmit?: React.FormEventHandler<HTMLFormElement>;
   readonly onClose: () => void;
   readonly header: React.ReactNode;
   readonly footer: React.ReactNode;
@@ -22,22 +26,52 @@ export const DemoModalFrame: React.FC<ModalFrameProps> = ({
   width,
   testId,
   ariaLabel,
-  clickMaskDismiss = true,
+  clickMaskDismiss = false,
+  onSubmit,
   onClose,
   header,
   footer,
   children,
 }) => {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
+    const id = Symbol("demo-modal");
+    modalStack.push(id);
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key !== "Escape") return;
+      if (modalStack[modalStack.length - 1] !== id) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onCloseRef.current();
     };
     document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      const idx = modalStack.lastIndexOf(id);
+      if (idx >= 0) modalStack.splice(idx, 1);
+    };
+  }, []);
+
+  const bodyAndFooter = (
+    <>
+      <div className="overflow-y-auto px-5 py-4">{children}</div>
+      <div
+        className="border-t px-5 py-3"
+        style={{
+          borderColor: "var(--demo-divider)",
+          backgroundColor: "var(--demo-surface-subtle)",
+        }}
+      >
+        {footer}
+      </div>
+    </>
+  );
 
   return (
     <div
+      data-testid={testId ? `${testId}-backdrop` : undefined}
       className="demo-fade-in fixed inset-0 z-[1500] flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
       onClick={() => {
         if (clickMaskDismiss) onClose();
@@ -63,16 +97,13 @@ export const DemoModalFrame: React.FC<ModalFrameProps> = ({
         >
           {header}
         </div>
-        <div className="overflow-y-auto px-5 py-4">{children}</div>
-        <div
-          className="border-t px-5 py-3"
-          style={{
-            borderColor: "var(--demo-divider)",
-            backgroundColor: "var(--demo-surface-subtle)",
-          }}
-        >
-          {footer}
-        </div>
+        {onSubmit ? (
+          <form onSubmit={onSubmit} className="flex min-h-0 flex-1 flex-col">
+            {bodyAndFooter}
+          </form>
+        ) : (
+          bodyAndFooter
+        )}
       </div>
     </div>
   );
@@ -109,6 +140,11 @@ export const DemoRemoteEndpointDialog: React.FC<DemoRemoteEndpointDialogProps> =
       width={440}
       testId="demo-remote-form"
       ariaLabel="连接自定义地址与令牌"
+      clickMaskDismiss={false}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (canConnect) onConnect();
+      }}
       onClose={onClose}
       header={
         <div>
@@ -133,27 +169,21 @@ export const DemoRemoteEndpointDialog: React.FC<DemoRemoteEndpointDialogProps> =
             取消
           </button>
           <button
-            type="button"
+            type="submit"
             data-testid="demo-remote-connect-btn"
             disabled={!canConnect}
-            onClick={onConnect}
-            className="box-border inline-flex h-8 items-center justify-center rounded-[8px] border border-transparent px-3.5 text-[12px] font-semibold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-            style={{ backgroundColor: "var(--demo-accent)" }}
+            className="box-border inline-flex h-8 items-center justify-center rounded-[8px] border border-transparent px-3.5 text-[12px] font-semibold transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+            style={{
+              backgroundColor: "var(--demo-accent-solid-bg)",
+              color: "var(--demo-accent-solid-fg)",
+            }}
           >
             {busy ? "连接中..." : "连接"}
           </button>
         </div>
       }
     >
-      <div
-        className="flex flex-col gap-3"
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && canConnect) {
-            e.preventDefault();
-            onConnect();
-          }
-        }}
-      >
+      <div className="flex flex-col gap-3">
         <div className="flex flex-col gap-1.5">
           <label
             htmlFor="demo-remote-url-field"
@@ -189,6 +219,7 @@ export const DemoRemoteEndpointDialog: React.FC<DemoRemoteEndpointDialogProps> =
           <input
             id="demo-remote-token-field"
             type="password"
+            autoComplete="current-password"
             data-testid="demo-remote-token-input"
             value={tokenDraft}
             onChange={(e) => onTokenDraftChange(e.target.value)}
@@ -249,7 +280,7 @@ export const DemoConfirmDialog: React.FC<DemoConfirmDialogProps> = ({
   confirmLabel,
   cancelLabel = "取消",
   danger = false,
-  clickMaskDismiss = true,
+  clickMaskDismiss = false,
   onCancel,
   onConfirm,
 }) => {
@@ -280,10 +311,19 @@ export const DemoConfirmDialog: React.FC<DemoConfirmDialogProps> = ({
             type="button"
             data-testid={testId ? `${testId}-confirm` : undefined}
             onClick={onConfirm}
-            className="box-border inline-flex h-8 items-center justify-center rounded-[8px] border border-transparent px-3.5 text-[12px] font-semibold text-white transition-opacity hover:opacity-90"
-            style={{
-              backgroundColor: danger ? "var(--demo-danger-fg)" : "var(--demo-accent)",
-            }}
+            className={
+              danger
+                ? "demo-danger-solid-btn box-border inline-flex h-8 items-center justify-center rounded-[8px] border border-transparent px-3.5 text-[12px] font-semibold"
+                : "box-border inline-flex h-8 items-center justify-center rounded-[8px] border border-transparent px-3.5 text-[12px] font-semibold transition-opacity hover:opacity-90"
+            }
+            style={
+              danger
+                ? undefined
+                : {
+                    backgroundColor: "var(--demo-accent-solid-bg)",
+                    color: "var(--demo-accent-solid-fg)",
+                  }
+            }
           >
             {confirmLabel}
           </button>
@@ -305,6 +345,7 @@ export interface DemoUpgradeDialogProps {
   readonly onClose: () => void;
   readonly onConfirmUpgrade: () => void;
   readonly onSkipVersion: (version: string) => void;
+  readonly onCopyReleaseUrl?: (url: string) => void;
 }
 
 export const DemoUpgradeDialog: React.FC<DemoUpgradeDialogProps> = ({
@@ -315,6 +356,7 @@ export const DemoUpgradeDialog: React.FC<DemoUpgradeDialogProps> = ({
   onClose,
   onConfirmUpgrade,
   onSkipVersion,
+  onCopyReleaseUrl,
 }) => {
   if (!open || !update) return null;
 
@@ -323,13 +365,14 @@ export const DemoUpgradeDialog: React.FC<DemoUpgradeDialogProps> = ({
   const isLocalRebuild = mode === "local-daemon" && update.updateSource === "local-rebuild";
   const sizeText = formatBytes(update.assetSizeBytes);
   const dateText = formatDateLabel(update.publishedAt);
-  const primaryLabel = isLocalRebuild ? "立即重载新版本" : "立即升级";
+  const primaryLabel = "重新校验版本";
 
   return (
     <DemoModalFrame
-      width={460}
+      width={560}
       testId="demo-upgrade-dialog"
-      ariaLabel="无界扩展有新版本可用"
+      ariaLabel="发现无界扩展新版本"
+      clickMaskDismiss={false}
       onClose={onClose}
       header={
         <div className="flex items-center gap-2.5">
@@ -340,38 +383,50 @@ export const DemoUpgradeDialog: React.FC<DemoUpgradeDialogProps> = ({
               color: "var(--demo-accent-text)",
             }}
           >
-            <ArrowDownToLine size={16} />
+            <RefreshCw size={15} />
           </span>
           <div className="min-w-0">
-            <div className="text-[15px] font-bold">无界扩展有新版本可用</div>
+            <div className="text-[15px] font-bold">发现无界扩展新版本</div>
             <div className="mt-0.5 text-[11px]" style={{ color: "var(--demo-tertiary)" }}>
               {isLocalRebuild
-                ? "本地构建目录已产出更新版本"
-                : "安全校验 · 失败自动回滚 · 保留侧栏固定与本地引擎"}
+                ? "本地构建目录检测到新版本，重启后可重新校验"
+                : "参考壳不执行包体覆盖，请下载最新扩展包后重新校验"}
             </div>
           </div>
         </div>
       }
       footer={
-        <div className="flex items-center justify-between gap-2">
-          <div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex shrink-0 items-center gap-1 whitespace-nowrap">
             {toVer && !isLocalRebuild ? (
               <button
                 type="button"
                 data-testid="demo-skip-update-btn"
                 onClick={() => onSkipVersion(toVer)}
-                className="demo-hover-btn box-border inline-flex h-8 items-center justify-center rounded-[8px] px-2 text-[12px] font-medium"
+                className="demo-hover-btn box-border inline-flex h-8 items-center justify-center whitespace-nowrap rounded-[8px] px-2 text-[12px] font-medium"
                 style={{ color: "var(--demo-tertiary)" }}
               >
                 跳过 v{toVer}
               </button>
             ) : null}
+            {update.releaseUrl && onCopyReleaseUrl ? (
+              <button
+                type="button"
+                data-testid="demo-copy-release-url-btn"
+                onClick={() => onCopyReleaseUrl(update.releaseUrl!)}
+                className="demo-hover-btn box-border inline-flex h-8 items-center justify-center gap-1 whitespace-nowrap rounded-[8px] px-2 text-[12px] font-medium"
+                style={{ color: "var(--demo-muted)" }}
+              >
+                <Copy size={12} />
+                <span>复制发行页链接</span>
+              </button>
+            ) : null}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap">
             <button
               type="button"
               onClick={onClose}
-              className="demo-hover-btn box-border inline-flex h-8 items-center justify-center rounded-[8px] border px-3.5 text-[12px] font-medium"
+              className="demo-hover-btn box-border inline-flex h-8 items-center justify-center whitespace-nowrap rounded-[8px] border px-3.5 text-[12px] font-medium"
               style={{
                 borderColor: "var(--demo-border)",
                 backgroundColor: "var(--demo-surface)",
@@ -380,14 +435,34 @@ export const DemoUpgradeDialog: React.FC<DemoUpgradeDialogProps> = ({
             >
               稍后
             </button>
+            {update.releaseUrl ? (
+              <a
+                href={update.releaseUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="demo-open-release-link"
+                className="demo-hover-btn box-border inline-flex h-8 items-center justify-center gap-1 whitespace-nowrap rounded-[8px] border px-3 text-[12px] font-medium"
+                style={{
+                  borderColor: "var(--demo-border)",
+                  backgroundColor: "var(--demo-surface)",
+                  color: "var(--demo-accent-text)",
+                }}
+              >
+                <span>前往发行页</span>
+                <ExternalLink size={12} />
+              </a>
+            ) : null}
             <button
               type="button"
               data-testid="demo-confirm-upgrade-btn"
               onClick={onConfirmUpgrade}
-              className="box-border inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] border border-transparent px-3.5 text-[12px] font-semibold text-white transition-opacity hover:opacity-90"
-              style={{ backgroundColor: "var(--demo-accent)" }}
+              className="box-border inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-[8px] border border-transparent px-3.5 text-[12px] font-semibold transition-opacity hover:opacity-90"
+              style={{
+                backgroundColor: "var(--demo-accent-solid-bg)",
+                color: "var(--demo-accent-solid-fg)",
+              }}
             >
-              <ArrowDownToLine size={13} />
+              <RefreshCw size={13} />
               <span>{primaryLabel}</span>
             </button>
           </div>
@@ -434,7 +509,7 @@ export const DemoUpgradeDialog: React.FC<DemoUpgradeDialogProps> = ({
               <a
                 href={update.releaseUrl}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="inline-flex items-center gap-0.5 font-semibold hover:underline"
                 style={{ color: "var(--demo-accent-text)" }}
               >
@@ -460,8 +535,8 @@ export const DemoUpgradeDialog: React.FC<DemoUpgradeDialogProps> = ({
           />
           <span>
             {isLocalRebuild
-              ? "将重新连接无界服务以加载本地最新构建产物，已固定的侧栏入口与当前会话配置保持不变。"
-              : "升级校验期间旧版本保持可用；若新版本启动失败将自动回滚至原版本，侧栏固定与本地引擎不受影响。"}
+              ? "点击「重新校验版本」将重新连接当前无界服务并读取最新版本号，已固定的侧栏入口保持不变。"
+              : "参考壳不执行本地包体覆盖写盘。请先前往发行页下载最新扩展包并重启服务，再点击「重新校验版本」核对当前运行版本。"}
           </span>
         </div>
 

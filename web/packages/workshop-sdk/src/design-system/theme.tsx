@@ -68,9 +68,18 @@ function relativeLuminance(r: number, g: number, b: number): number {
   return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
 }
 
+function contrastRatio(lumA: number, lumB: number): number {
+  const lighter = Math.max(lumA, lumB);
+  const darker = Math.min(lumA, lumB);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
 export function computeOnAccentColor(hex: string): string {
   const [r, g, b] = parseHexRgb(hex);
-  return relativeLuminance(r, g, b) > 0.44 ? "#0F172A" : "#FFFFFF";
+  const bgLum = relativeLuminance(r, g, b);
+  const whiteContrast = contrastRatio(bgLum, 1);
+  const inkContrast = contrastRatio(bgLum, relativeLuminance(15, 23, 42));
+  return inkContrast >= whiteContrast ? "#0F172A" : "#FFFFFF";
 }
 
 export function adjustHexBrightness(hex: string, factor: number): string {

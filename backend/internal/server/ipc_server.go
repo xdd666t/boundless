@@ -383,7 +383,7 @@ func (s *IPCServer) handleHealth(w http.ResponseWriter, _ *http.Request) {
 			body[k] = v
 		}
 	}
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Type", jsonContentTypeUTF8)
 	_ = json.NewEncoder(w).Encode(body)
 }
 
@@ -407,7 +407,7 @@ func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.checkAuth(r) {
-		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Type", jsonContentTypeUTF8)
 		w.WriteHeader(http.StatusUnauthorized)
 		_ = json.NewEncoder(w).Encode(rpcResponse{
 			OK:    false,
@@ -422,7 +422,7 @@ func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request) {
 	}
 	var req rpcRequest
 	if err = json.Unmarshal(raw, &req); err != nil || strings.TrimSpace(req.Method) == "" {
-		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Type", jsonContentTypeUTF8)
 		w.WriteHeader(http.StatusBadRequest)
 		_ = json.NewEncoder(w).Encode(rpcResponse{
 			OK:    false,
@@ -431,7 +431,7 @@ func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, err := s.Dispatch(r.Context(), strings.TrimSpace(req.Method), req.Params)
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Type", jsonContentTypeUTF8)
 	if err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		_ = json.NewEncoder(w).Encode(rpcResponse{

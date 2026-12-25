@@ -8,6 +8,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -397,6 +398,189 @@ func TestSysGeekHardeningRegressions(t *testing.T) {
 		}
 		if _, err := rt.TrashCleanupFiles([]string{rootPath}); err == nil {
 			t.Fatalf("expected root path %s to be blocked by TrashCleanupFiles", rootPath)
+		}
+	})
+
+	t.Run("Round3LANPinLockoutUploadLimitAndBranding", func(t *testing.T) {
+		lanDir := filepath.Join(dir, "lan_r3")
+		_ = os.MkdirAll(lanDir, 0o755)
+		st, err := rt.StartLANShare(lanDir, 0, true)
+		if err != nil || !st.Running {
+			t.Fatalf("StartLANShare failed: %v", err)
+		}
+		defer rt.StopLANShare(context.Background())
+
+		portPart := st.URL[strings.LastIndex(st.URL, ":"):]
+		portNum := portPart[1:strings.Index(portPart, "/")]
+		base := "http://127.0.0.1:" + portNum
+		client := &http.Client{Timeout: 3 * time.Second}
+
+		// 验证页面品牌已更新为 Boundless 且无 Mote 残留
+		idxResp, err := client.Get(base + "/?pin=" + st.PinCode)
+		if err != nil || idxResp.StatusCode != http.StatusOK {
+			t.Fatalf("index GET failed: %v %v", idxResp, err)
+		}
+		idxBody, _ := io.ReadAll(idxResp.Body)
+		idxResp.Body.Close()
+		if !strings.Contains(string(idxBody), "Boundless 局域网快传") {
+			t.Fatalf("expected Boundless branding in LAN page, got %s", string(idxBody))
+		}
+		if strings.Contains(string(idxBody), "Mote") {
+			t.Fatalf("unexpected Mote branding left in LAN page: %s", string(idxBody))
+		}
+
+		// 验证超限 Content-Length 上传直接返回 413（httptest 直调以精确携带声明的 Content-Length 而不实际传输 513MB）
+		req413 := httptest.NewRequest(http.MethodPost, "/upload?pin="+st.PinCode, http.NoBody)
+		req413.RemoteAddr = "198.51.100.10:54321"
+		req413.Header.Set("Content-Type", "multipart/form-data; boundary=boundless")
+		req413.ContentLength = maxLANUploadBytes + maxLANMultipartOverhead + 1024
+		rec413 := httptest.NewRecorder()
+		rt.lanServer.handleUpload(rec413, req413)
+		if rec413.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("expected 413 for oversized upload, got %d (%s)", rec413.Code, rec413.Body.String())
+		}
+
+		// 验证错误 4 次后输入正确 PIN 可清零计数
+		for i := 0; i < 4; i++ {
+			r, err := client.Get(base + "/?pin=999999")
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.Body.Close()
+			if r.StatusCode != http.StatusUnauthorized {
+				t.Fatalf("attempt %d expected 401, got %d", i+1, r.StatusCode)
+			}
+		}
+		rReset, err := client.Get(base + "/?pin=" + st.PinCode)
+		if err != nil || rReset.StatusCode != http.StatusOK {
+			t.Fatalf("expected valid PIN to succeed and reset counter, got %v %v", rReset, err)
+		}
+		rReset.Body.Close()
+
+		// 连续错误 5 次后第 6 次触发 429 锁定
+		for i := 0; i < 5; i++ {
+			r, err := client.Get(base + "/?pin=888888")
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ := io.ReadAll(r.Body)
+			r.Body.Close()
+			if r.StatusCode != http.StatusUnauthorized {
+				t.Fatalf("fail %d expected 401, got %d", i+1, r.StatusCode)
+			}
+			if strings.Contains(string(body), "Mote") {
+				t.Fatalf("unexpected Mote copy in 401 body: %q", string(body))
+			}
+		}
+		r429, err := client.Get(base + "/?pin=888888")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r429.Body.Close()
+		if r429.StatusCode != http.StatusTooManyRequests {
+			t.Fatalf("6th attempt expected 429, got %d", r429.StatusCode)
+		}
+
+		// 模拟锁定期满 60s 后正确 PIN 恢复可用
+		rt.lanServer.mu.Lock()
+		baseTime := time.Now().Add(61 * time.Second)
+		rt.lanServer.nowFunc = func() time.Time { return baseTime }
+		rt.lanServer.mu.Unlock()
+		rAfter, err := client.Get(base + "/?pin=" + st.PinCode)
+		if err != nil || rAfter.StatusCode != http.StatusOK {
+			t.Fatalf("expected valid PIN after lock expiry, got %v %v", rAfter, err)
+		}
+		rAfter.Body.Close()
+	})
+
+	t.Run("Round3ArchiveNoOverwriteAndBombLimits", func(t *testing.T) {
+		arcDir := filepath.Join(dir, "arc_r3")
+		_ = os.MkdirAll(arcDir, 0o755)
+		src := filepath.Join(arcDir, "hello.txt")
+		_ = os.WriteFile(src, []byte("zip-payload-12345"), 0o644)
+
+		// 默认归档文件名应使用 _boundless.zip
+		created, err := rt.CreateArchive(context.Background(), ArchiveCreateRequest{
+			InputPaths: []string{src},
+			Format:     "zip",
+		})
+		if err != nil {
+			t.Fatalf("CreateArchive failed: %v", err)
+		}
+		if !strings.HasSuffix(created.OutputPath, "_boundless.zip") {
+			t.Fatalf("expected default archive suffix _boundless.zip, got %s", created.OutputPath)
+		}
+
+		// 解压到已有同名文件目录默认拒绝覆盖
+		outDir := filepath.Join(arcDir, "out")
+		_ = os.MkdirAll(outDir, 0o755)
+		existing := filepath.Join(outDir, "hello.txt")
+		_ = os.WriteFile(existing, []byte("keep-original"), 0o644)
+		if _, err := rt.ExtractArchive(context.Background(), ArchiveExtractRequest{
+			ArchivePath: created.OutputPath,
+			OutputDir:   outDir,
+		}); err == nil {
+			t.Fatal("expected ExtractArchive to refuse overwriting existing file by default")
+		}
+		got, _ := os.ReadFile(existing)
+		if string(got) != "keep-original" {
+			t.Fatalf("existing file was modified: %q", string(got))
+		}
+
+		// 直接测试 extractZipEntries 文件数与总字节上限拦截
+		zr, err := zip.OpenReader(created.OutputPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer zr.Close()
+		if err := extractZipEntries(zr.File, filepath.Join(arcDir, "limit_files"), false, 1024, 0, 1024); err != nil {
+			t.Fatalf("maxFiles=0 should disable cap check, got %v", err)
+		}
+		multiZip := filepath.Join(arcDir, "multi.zip")
+		mf, _ := os.Create(multiZip)
+		mw := zip.NewWriter(mf)
+		w1, _ := mw.Create("a.txt")
+		_, _ = w1.Write([]byte("123456"))
+		w2, _ := mw.Create("b.txt")
+		_, _ = w2.Write([]byte("789012"))
+		_ = mw.Close()
+		_ = mf.Close()
+
+		mzr, err := zip.OpenReader(multiZip)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer mzr.Close()
+		if err := extractZipEntries(mzr.File, filepath.Join(arcDir, "cap_files"), false, 1024, 1, 1024); err == nil {
+			t.Fatal("expected file-count limit error")
+		}
+		if err := extractZipEntries(mzr.File, filepath.Join(arcDir, "cap_bytes"), false, 1024, 10, 8); err == nil {
+			t.Fatal("expected total-bytes limit error")
+		}
+	})
+
+	t.Run("Round3DiskCleanupPropagatesCzkawkaError", func(t *testing.T) {
+		var failingBin string
+		if runtime.GOOS == "windows" {
+			failingBin = filepath.Join(os.Getenv("SystemRoot"), "System32", "findstr.exe")
+		} else {
+			failingBin = "/bin/sh"
+		}
+		_, err := runCzkawkaScan(context.Background(), failingBin, dir, "duplicates", 0, time.Now())
+		if err == nil {
+			t.Fatal("expected runCzkawkaScan to propagate process error")
+		}
+		if !strings.Contains(err.Error(), "czkawka-cli 扫描失败") {
+			t.Fatalf("expected failure context in error, got: %v", err)
+		}
+		if !strings.Contains(err.Error(), "exit status") {
+			t.Fatalf("expected exit status in error, got: %v", err)
+		}
+		if runtime.GOOS == "windows" && !strings.Contains(strings.ToUpper(err.Error()), "FINDSTR") {
+			t.Fatalf("expected stderr summary from findstr in error, got: %v", err)
+		}
+		if summary := summarizeCLIOutput(strings.Repeat("错", 300)); !strings.HasSuffix(summary, "…") {
+			t.Fatalf("expected long CLI output to be truncated with ellipsis, got %q", summary)
 		}
 	})
 }

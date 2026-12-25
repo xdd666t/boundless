@@ -107,6 +107,15 @@ export const WorkshopBridgeProvider: React.FC<WorkshopBridgeProviderProps> = ({
           if (msg.initialRelay) {
             pendingRelayRef.current = msg.initialRelay;
             setPendingRelay(msg.initialRelay);
+          } else if (msg.initialSubTab) {
+            const initRelay: BoundlessRelayPayload = {
+              id: `init-subtab-${Date.now()}`,
+              targetWorkshopId: workshopId,
+              subTab: msg.initialSubTab,
+              files: [],
+            };
+            pendingRelayRef.current = initRelay;
+            setPendingRelay(initRelay);
           }
           if (msg.highlightEngineId) setHighlightEngineId(msg.highlightEngineId);
           onBackendConfiguredRef.current?.({

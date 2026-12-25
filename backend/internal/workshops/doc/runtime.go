@@ -121,8 +121,14 @@ func (r *Runtime) MergePDFs(ctx context.Context, inputPaths []string, outputPath
 	}
 	out := strings.TrimSpace(outputPath)
 	if out == "" {
-		out = filepath.Join(filepath.Dir(cleaned[0]), "merged_mote.pdf")
+		out = filepath.Join(filepath.Dir(cleaned[0]), "merged_boundless.pdf")
 	}
+	for _, p := range cleaned {
+		if isSameFilePath(p, out) {
+			return PDFActionResult{}, fmt.Errorf("输出路径不能与输入 PDF 相同: %s", out)
+		}
+	}
+	out = deduplicateDocPath(out)
 	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
 		return PDFActionResult{}, err
 	}
@@ -394,6 +400,10 @@ func (r *Runtime) DecryptPDF(ctx context.Context, inputPath, outputPath, passwor
 	if out == "" {
 		out = strings.TrimSuffix(clean, filepath.Ext(clean)) + "_decrypted.pdf"
 	}
+	if isSameFilePath(clean, out) {
+		return PDFActionResult{}, fmt.Errorf("输出路径不能与源 PDF 相同: %s", out)
+	}
+	out = deduplicateDocPath(out)
 	if err = os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
 		return PDFActionResult{}, err
 	}
@@ -414,6 +424,10 @@ func (r *Runtime) OptimizePDF(ctx context.Context, inputPath, outputPath string)
 	if out == "" {
 		out = strings.TrimSuffix(clean, filepath.Ext(clean)) + "_optimized.pdf"
 	}
+	if isSameFilePath(clean, out) {
+		return PDFActionResult{}, fmt.Errorf("输出路径不能与源 PDF 相同: %s", out)
+	}
+	out = deduplicateDocPath(out)
 	if err = os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
 		return PDFActionResult{}, err
 	}
@@ -440,8 +454,14 @@ func (r *Runtime) ImagesToPDF(ctx context.Context, imagePaths []string, outputPa
 	}
 	out := strings.TrimSpace(outputPath)
 	if out == "" {
-		out = filepath.Join(filepath.Dir(cleaned[0]), "images_mote.pdf")
+		out = filepath.Join(filepath.Dir(cleaned[0]), "images_boundless.pdf")
 	}
+	for _, p := range cleaned {
+		if isSameFilePath(p, out) {
+			return PDFActionResult{}, fmt.Errorf("输出路径不能与输入图片相同: %s", out)
+		}
+	}
+	out = deduplicateDocPath(out)
 	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
 		return PDFActionResult{}, err
 	}

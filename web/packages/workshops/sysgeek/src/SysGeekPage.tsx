@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useState } from "react";
+import React, { Suspense, lazy, useEffect, useState, useSyncExternalStore } from "react";
 import {
   Archive,
   ArrowLeftRight,
@@ -12,7 +12,7 @@ import {
   Search,
   ShieldCheck,
 } from "lucide-react";
-import { useAvailabilityQuery, useTraceState } from "@boundless/workshop-sdk";
+import { useAppEnvironment, useAvailabilityQuery, useTraceState } from "@boundless/workshop-sdk";
 import { SysGeekTraceKeys } from "./generated/traceKeys";
 import { MainRouteIds, useMoteNavigation } from "@boundless/workshop-sdk";
 import { MoteBadge, SplitWorkbenchLayout } from "@boundless/workshop-sdk";
@@ -101,7 +101,20 @@ const checkNarrow = () =>
   typeof window !== "undefined" && window.innerWidth > 0 && window.innerWidth < NARROW_VIEWPORT_PX;
 
 export const SysGeekPage: React.FC = () => {
+  const env = useAppEnvironment();
   const nav = useMoteNavigation();
+
+  const nativeAvailable = useSyncExternalStore(
+    (onStoreChange) =>
+      typeof env.backend.subscribeNativeState === "function"
+        ? env.backend.subscribeNativeState(onStoreChange)
+        : () => {},
+    () =>
+      typeof env.backend.isNativeBackendAvailable === "function"
+        ? env.backend.isNativeBackendAvailable()
+        : true,
+    () => true,
+  );
 
   const [tool, setTool] = useTraceState<SysToolId>(SysGeekTraceKeys.sysgeekActiveTool, normalizeSysTool);
   const availQuery = useAvailabilityQuery("sys.availability");
@@ -262,11 +275,20 @@ export const SysGeekPage: React.FC = () => {
           {tool === "archive" && (
             <ArchiveStudio sevenZipReady={avail.sevenZipReady} initialPath={relayedArchivePath} relaySeq={relaySeq} />
           )}
-          {tool === "search" && <RipgrepSearchStudio ripgrepReady={avail.ripgrepReady} />}
-          {tool === "cleanup" && <DiskCleanupStudio czkawkaReady={avail.czkawkaReady} />}
+          {tool === "search" && (
+            <RipgrepSearchStudio ripgrepReady={avail.ripgrepReady} nativeAvailable={nativeAvailable} />
+          )}
+          {tool === "cleanup" && (
+            <DiskCleanupStudio czkawkaReady={avail.czkawkaReady} nativeAvailable={nativeAvailable} />
+          )}
           {tool === "files" && (
             <div className="h-full min-h-0 overflow-y-auto p-4">
-              <FilesAndLanTab initialSub={filesInitialSub} initialAgePath={relayedAgePath} relaySeq={relaySeq} />
+              <FilesAndLanTab
+                initialSub={filesInitialSub}
+                initialAgePath={relayedAgePath}
+                relaySeq={relaySeq}
+                nativeAvailable={nativeAvailable}
+              />
             </div>
           )}
           {tool === "dev-json" && <JsonStudioPro initialText={relayedText} relaySeq={relaySeq} />}

@@ -107,9 +107,7 @@ func (m *Manager) Submit(kind, title string, runner Runner) JobRecord {
 
 	m.mu.Lock()
 	m.records = append([]JobRecord{rec}, m.records...)
-	if len(m.records) > 100 {
-		m.records = m.records[:100]
-	}
+	m.trimRecordsLocked(100)
 	m.cancels[rec.ID] = cancel
 	m.mu.Unlock()
 
@@ -288,6 +286,22 @@ func (m *Manager) persistRecord(r JobRecord) {
 		 ON CONFLICT(id) DO UPDATE SET status=excluded.status, progress=excluded.progress, stage=excluded.stage, detail=excluded.detail, output_path=excluded.output_path, error_message=excluded.error_message, updated_at=excluded.updated_at`,
 		r.ID, r.Kind, r.Title, r.Status, r.Progress, r.Stage, r.Detail, r.OutputPath, r.ErrorMessage, r.CreatedAt, r.UpdatedAt,
 	)
+}
+
+func (m *Manager) trimRecordsLocked(max int) {
+	if len(m.records) <= max {
+		return
+	}
+	// records 按创建时间倒序排列（新任务在头部），优先从尾部淘汰已终结记录，保留全部 queued/running 任务。
+	overflow := len(m.records) - max
+	for i := len(m.records) - 1; i >= 0 && overflow > 0; i-- {
+		st := m.records[i].Status
+		if st == StatusQueued || st == StatusRunning {
+			continue
+		}
+		m.records = append(m.records[:i], m.records[i+1:]...)
+		overflow--
+	}
 }
 
 func (m *Manager) emitUpdate(r JobRecord) {

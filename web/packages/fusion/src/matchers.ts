@@ -259,6 +259,21 @@ export function sniffBoundlessSmartText(
     });
   }
 
+  const colorWs = presets.get("color");
+  if (colorWs && /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(text)) {
+    const upper = text.toUpperCase();
+    hits.push({
+      id: "sniff-color",
+      kind: "color",
+      label: "HEX 色彩代码",
+      confidence: 95,
+      preview: `色值 ${upper}`,
+      copyValue: upper,
+      targetWorkshopId: colorWs,
+      targetSubTab: "devtools:crypto",
+    });
+  }
+
   if (/^[a-zA-Z]:\\[^\n<>|"?*]+$/.test(text)) {
     const kind = classifyBoundlessFileExt(text);
     const targetWs =
@@ -278,6 +293,36 @@ export function sniffBoundlessSmartText(
         preview: `已识别为本机文件路径`,
         targetWorkshopId: targetWs,
       });
+    }
+  }
+
+  const base64Ws = presets.get("base64");
+  if (
+    hits.length === 0 &&
+    base64Ws &&
+    text.length >= 16 &&
+    text.length <= 4096 &&
+    text.length % 4 === 0 &&
+    /^[A-Za-z0-9+/]+=*$/.test(text)
+  ) {
+    try {
+      const bin = atob(text);
+      const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+      const decoded = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      if (/^[\x20-\x7E\r\n\t\u4e00-\u9fff]+$/.test(decoded)) {
+        hits.push({
+          id: "sniff-base64",
+          kind: "base64",
+          label: "Base64 编码文本",
+          confidence: 86,
+          preview: decoded.slice(0, 96),
+          copyValue: decoded,
+          targetWorkshopId: base64Ws,
+          targetSubTab: "devtools:pipeline",
+        });
+      }
+    } catch {
+      // ignore non-UTF8 or invalid base64
     }
   }
 

@@ -12,7 +12,11 @@ import (
 	"time"
 )
 
-const maxRingBufferBytes = 16 * 1024
+const (
+	maxRingBufferBytes = 16 * 1024
+	maxPipeLineBytes   = 256 * 1024
+	pipeReadBufBytes   = 64 * 1024
+)
 
 type ringBuffer struct {
 	mu  sync.Mutex
@@ -106,14 +110,65 @@ func StartProcess(opts StartOptions) (*ManagedProcess, error) {
 	pipeWG.Add(2)
 	consumePipe := func(r io.Reader) {
 		defer pipeWG.Done()
-		scanner := bufio.NewScanner(r)
-		scanner.Buffer(make([]byte, 4096), 256*1024)
-		for scanner.Scan() {
-			line := scanner.Text()
-			_, _ = ring.Write([]byte(line + "\n"))
-			if opts.OnLine != nil {
-				opts.OnLine(line)
+		reader := bufio.NewReaderSize(r, pipeReadBufBytes)
+		var lineBuf []byte
+		truncated := false
+		emit := func() {
+			// Trim trailing \r\n or \n while preserving empty lines only when not at EOF.
+			trimmed := strings.TrimRight(string(lineBuf), "\r\n")
+			if truncated {
+				trimmed += " ... [truncated]"
 			}
+			_, _ = ring.Write([]byte(trimmed + "\n"))
+			if opts.OnLine != nil {
+				opts.OnLine(trimmed)
+			}
+			lineBuf = lineBuf[:0]
+			truncated = false
+		}
+		for {
+			frag, readErr := reader.ReadSlice('\n')
+			if readErr == bufio.ErrBufferFull {
+				if !truncated {
+					remaining := maxPipeLineBytes - len(lineBuf)
+					if remaining > 0 {
+						if len(frag) <= remaining {
+							lineBuf = append(lineBuf, frag...)
+						} else {
+							lineBuf = append(lineBuf, frag[:remaining]...)
+							truncated = true
+						}
+					} else {
+						truncated = true
+					}
+				}
+				continue
+			}
+			if len(frag) > 0 && !truncated {
+				remaining := maxPipeLineBytes - len(lineBuf)
+				if len(frag) <= remaining {
+					lineBuf = append(lineBuf, frag...)
+				} else {
+					if remaining > 0 {
+						lineBuf = append(lineBuf, frag[:remaining]...)
+					}
+					truncated = true
+				}
+			}
+			if readErr == nil {
+				emit()
+				continue
+			}
+			if readErr == io.EOF {
+				if len(lineBuf) > 0 || truncated {
+					emit()
+				}
+				return
+			}
+			if len(lineBuf) > 0 || truncated {
+				emit()
+			}
+			return
 		}
 	}
 	go consumePipe(stdoutPipe)

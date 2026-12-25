@@ -181,7 +181,7 @@ func (r *Runtime) resolveLatestExifToolWindows(ctx context.Context) (string, str
 	if err != nil {
 		return "", "", err
 	}
-	req.Header.Set("User-Agent", "Mote-Desktop-EngineHub/0.1")
+	req.Header.Set("User-Agent", "Boundless-EngineHub/0.1")
 	resp, err := r.httpClient.HTTPClient().Do(req)
 	if err != nil {
 		return "", "", err
@@ -325,6 +325,15 @@ func validate7zListing(output string) error {
 			if strings.TrimSpace(strings.TrimPrefix(line, "Symbolic Link = ")) != "" {
 				return errors.New("拒绝解压包含符号链接的 .7z 归档")
 			}
+		} else if strings.HasPrefix(line, "Hard Link = ") {
+			if strings.TrimSpace(strings.TrimPrefix(line, "Hard Link = ")) != "" {
+				return errors.New("拒绝解压包含硬链接的 .7z 归档")
+			}
+		} else if strings.HasPrefix(line, "Alternate Stream = ") {
+			val := strings.TrimSpace(strings.TrimPrefix(line, "Alternate Stream = "))
+			if val != "" && val != "-" && !strings.EqualFold(val, "false") {
+				return errors.New("拒绝解压包含备用数据流的 .7z 归档")
+			}
 		}
 	}
 	return nil
@@ -462,7 +471,7 @@ func (r *Runtime) resolveLatestGitHubAsset(ctx context.Context, repo, pattern st
 		return "", "", "", err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "Mote-Desktop-EngineHub/0.1")
+	req.Header.Set("User-Agent", "Boundless-EngineHub/0.1")
 
 	resp, err := r.httpClient.HTTPClient().Do(req)
 	if err != nil {

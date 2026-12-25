@@ -23,9 +23,9 @@ import {
   MoteSelect,
   MoteSwitch,
   OutputActionBar,
-  SplitWorkbenchLayout,
   showMoteToast,
 } from "@boundless/workshop-sdk";
+import { MediaCollapsibleWorkbench } from "./MediaParamPanel";
 import { MediaPlayerTimeline } from "./MediaPlayerTimeline";
 import { isAudioOnlyExt, type MediaProbe, type TimelinePreview } from "./mediaTypes";
 
@@ -54,7 +54,7 @@ const SortableClipRow: React.FC<{
       }}
     >
       <div className="flex min-w-0 items-center gap-2">
-        <span className="font-mono text-[11px] font-bold" style={{ color: "var(--mote-accent)" }}>#{index + 1}</span>
+        <span className="font-mono text-[11px] font-bold" style={{ color: "var(--mote-accent-text)" }}>#{index + 1}</span>
         <span className="truncate font-mono" title={entry.file.path}>{entry.file.name}</span>
         <span className="shrink-0 font-mono text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>{formatBytes(entry.file.sizeBytes)}</span>
       </div>
@@ -70,13 +70,14 @@ const SortableClipRow: React.FC<{
 const normalizeConcatMode = (raw: string): "gif" | "concat" => (raw === "concat" ? "concat" : "gif");
 
 export const ConcatGifTab: React.FC<{
+  readonly nativeBackend?: boolean;
   readonly ffmpegReady: boolean;
   readonly files: readonly LocalFileRef[];
   readonly activeIndex: number;
   readonly lastOutput: LocalFileRef | null;
   readonly onSelectIndex: (idx: number) => void;
   readonly onAddFiles: () => void;
-}> = ({ ffmpegReady, files, activeIndex, lastOutput, onSelectIndex, onAddFiles }) => {
+}> = ({ nativeBackend = true, ffmpegReady, files, activeIndex, lastOutput, onSelectIndex, onAddFiles }) => {
   const env = useAppEnvironment();
   const nav = useMoteNavigation();
   const clipSeqRef = useRef(1);
@@ -237,8 +238,10 @@ export const ConcatGifTab: React.FC<{
   };
 
   return (
-    <SplitWorkbenchLayout
+    <MediaCollapsibleWorkbench
       sidebarWidthClass="w-[252px] lg:w-[290px]"
+      paramLabel="拼接与动图参数"
+      testId="concat-params-toggle"
       sidebar={
         <div className="flex h-full flex-col justify-between gap-4 p-3.5 text-xs">
           <div className="flex flex-col gap-3.5">
@@ -357,7 +360,16 @@ export const ConcatGifTab: React.FC<{
           </div>
 
           <div className="pt-2.5" style={{ borderTop: "1px solid var(--mote-border)" }}>
-            {!ffmpegReady ? (
+            {!nativeBackend ? (
+              <MoteButton
+                variant="soft"
+                className="w-full"
+                icon={<Cpu size={13} />}
+                onClick={() => nav.navigate(MainRouteIds.engines, { highlightEngineId: "ffmpeg" })}
+              >
+                未连接本地引擎
+              </MoteButton>
+            ) : !ffmpegReady ? (
               <MoteButton
                 variant="soft"
                 className="w-full"
@@ -425,8 +437,10 @@ export const ConcatGifTab: React.FC<{
           ) : (
             <MoteCard className="flex h-[340px] flex-col items-center justify-center gap-3 text-center">
               <Film size={24} style={{ color: "var(--mote-text-tertiary)" }} />
-              <div className="text-xs font-semibold">添加视频后即可拖动时间轴精确截取 GIF</div>
-              <MoteButton size="sm" variant="primary" icon={<Plus size={12} />} onClick={onAddFiles}>
+              <div className="text-xs font-semibold">
+                {nativeBackend ? "添加视频后即可拖动时间轴精确截取 GIF" : "未连接本地引擎，连接后即可制作动图"}
+              </div>
+              <MoteButton size="sm" variant="primary" disabled={!nativeBackend} icon={<Plus size={12} />} onClick={onAddFiles}>
                 选择视频文件
               </MoteButton>
             </MoteCard>
@@ -469,6 +483,6 @@ export const ConcatGifTab: React.FC<{
           </MoteCard>
         )}
       </div>
-    </SplitWorkbenchLayout>
+    </MediaCollapsibleWorkbench>
   );
 };

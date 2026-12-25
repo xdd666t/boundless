@@ -505,7 +505,7 @@ html body [data-sonner-toaster][dir] [data-sonner-toast][data-styled="true"] [da
   color: var(--mote-text-secondary);
 }
 .mote-markdown a {
-  color: var(--mote-accent);
+  color: var(--mote-accent-text);
   text-decoration: underline;
   text-underline-offset: 2px;
 }

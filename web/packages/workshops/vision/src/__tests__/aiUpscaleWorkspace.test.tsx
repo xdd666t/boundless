@@ -391,4 +391,27 @@ describe('AiUpscaleWorkspace', () => {
       expect(port.onPushToast).toHaveBeenCalledWith('Vulkan 显存不足 (OOM)', 'error');
     });
   });
+
+  it('shows disconnected local engine state without install/bind buttons in pure-web mode', async () => {
+    const { extras } = makeExtras({
+      upscaylReady: false,
+      upscaylModels: [],
+      upscaylModelInfo: [],
+      exifToolReady: false,
+    });
+    const webExtras: MoteVisionExtras = { ...extras, isDesktopNative: false };
+    const port = makePort({ assets: [], activeAsset: null });
+
+    render(
+      <PlatformProvider extras={webExtras}>
+        <AiUpscaleWorkspace port={port} />
+      </PlatformProvider>,
+    );
+
+    const card = await screen.findByTestId('upscale-engine-setup-card');
+    expect(card.textContent).toContain('未连接本地引擎');
+    expect(screen.queryByTestId('upscale-install-btn')).toBeNull();
+    expect(screen.queryByText(/绑定本地程序/)).toBeNull();
+    expect(webExtras.getAvailability).not.toHaveBeenCalled();
+  });
 });

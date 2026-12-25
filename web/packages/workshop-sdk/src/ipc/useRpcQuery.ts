@@ -1,3 +1,4 @@
+import { useCallback, useSyncExternalStore } from "react";
 import {
   keepPreviousData,
   QueryClient,
@@ -58,10 +59,21 @@ export function useAvailabilityQuery<
 ): UseQueryResult<TData, Error> {
   const env = useAppEnvironment();
   const { queryKey, staleTime = 60_000, enabled, ...rest } = options ?? {};
-  const nativeReady =
-    typeof env.backend.isNativeBackendAvailable === "function"
-      ? env.backend.isNativeBackendAvailable()
-      : true;
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      typeof env.backend.subscribeNativeState === "function"
+        ? env.backend.subscribeNativeState(listener)
+        : () => {},
+    [env.backend],
+  );
+  const getSnapshot = useCallback(
+    () =>
+      typeof env.backend.isNativeBackendAvailable === "function"
+        ? env.backend.isNativeBackendAvailable()
+        : true,
+    [env.backend],
+  );
+  const nativeReady = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   return useRpcQuery(method, {} as RpcMethodMap[M]["req"], {
     queryKey: queryKey ?? MoteQueryKeys.availability(method),
     staleTime,

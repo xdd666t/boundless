@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Scissors } from 'lucide-react';
+import { MoteSelect } from '@boundless/workshop-sdk';
 import { OutputActionBar, type OfficeFileItem, type ToolId } from '../../../business';
 import { cn, stripFileExtension } from '../../../shared/utils';
 import { reSliceSheetWithHeaderRow } from '../services/excelTableParser';
@@ -135,22 +136,23 @@ export const ExcelSplitTab: React.FC<ExcelSplitTabProps> = ({
             <label htmlFor="excel-split-header-row" className="shrink-0 whitespace-nowrap text-2xs font-medium text-ink-subtle">
               表头行
             </label>
-            <select
+            <MoteSelect
               id="excel-split-header-row"
+              compact
+              aria-label="表头行"
               disabled={splitting}
-              value={headerRow}
-              onChange={(e) => {
-                setHeaderRow(Number(e.target.value));
+              value={String(headerRow)}
+              onValueChange={(val) => {
+                setHeaderRow(Number(val));
                 setColIdx(0);
                 setExcludedGroups(new Set());
                 setOutputs([]);
               }}
-              className="om-input w-auto py-1 text-2xs"
-            >
-              {Array.from({ length: maxHeaderRow }, (_, idx) => idx + 1).map((n) => (
-                <option key={n} value={n}>第 {n} 行</option>
-              ))}
-            </select>
+              options={Array.from({ length: maxHeaderRow }, (_, idx) => idx + 1).map((n) => ({
+                value: String(n),
+                label: `第 ${n} 行`,
+              }))}
+            />
           </div>
         </div>
 
@@ -158,21 +160,19 @@ export const ExcelSplitTab: React.FC<ExcelSplitTabProps> = ({
           <label htmlFor="excel-split-col" className="mb-1 block text-xs font-semibold text-ink">
             拆分依据列（如：部门 / 区域 / 负责人）
           </label>
-          <select
+          <MoteSelect
             id="excel-split-col"
+            aria-label="拆分依据列"
             disabled={splitting}
-            value={safeColIdx}
-            onChange={(e) => {
-              setColIdx(Number(e.target.value));
+            value={String(safeColIdx)}
+            onValueChange={(val) => {
+              setColIdx(Number(val));
               setExcludedGroups(new Set());
               setOutputs([]);
             }}
-            className="om-input text-xs"
-          >
-            {slicedSheet.headers.map((h, i) => (
-              <option key={`${h}-${i}`} value={i}>{h}</option>
-            ))}
-          </select>
+            options={slicedSheet.headers.map((h, i) => ({ value: String(i), label: h }))}
+            className="w-full"
+          />
         </div>
       </div>
 

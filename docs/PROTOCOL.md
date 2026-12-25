@@ -11,12 +11,29 @@
   - `capabilities`：`{ nativeBackend, fileStream, engineHub }`
   - `workshops[]`：每个工坊节点的 `id`、`label`、`shortLabel`、`description`、`iconKey`、`order`、`requiresNativeBackend`、`entryPath`、`commandEntries`、`dropRules`、`fileTrayRules`、`smartSniffPresets`
 
-## 2. 安全内存握手（禁止 URL 传 Token）
+## 2. 安全内存握手与入口 URL 合并
 
-1. 宿主生成随机 `channel` 标识，挂载 iframe：`<endpoint><entryPath>&embedded=1&channel=<channel>`。
-2. 画布就绪后向父窗口发送 `{ type: "boundless:ready", channel, workshopId }`。
-3. 宿主验证 `event.source === iframe.contentWindow && event.origin === expectedOrigin && data.channel === channel`，随后通过 `postMessage` 回传 `boundless:init`（含 `sessionToken`、`apiBaseUrl`、`nativeBackend`、`theme`、`hostCapabilities`）。
-4. 后续所有后端 HTTP/RPC 请求使用 `X-Boundless-Token` 请求头鉴权。
+1. 宿主规范化端点时去除 `?query`、`#hash`、重复斜杠及误粘贴的 `/boundless/manifest.json` 尾路径；使用 `new URL(entryPath.startsWith("/") ? base + entryPath : entryPath, base + "/")` 并通过 `url.searchParams.set("embedded", "1")` 与 `url.searchParams.set("channel", channel)` 合并参数，严禁直接拼接 `&`（避免 `entryPath` 不含 `?` 时 URL 畸形）。
+2. 当 `manifest.capabilities.nativeBackend === true` 时，宿主默认发起一次轻量只读鉴权预校验：`POST <endpoint>/api/rpc`，请求头携带 `X-Boundless-Token`（若有），请求体 `{"requestId":"boundless-auth-check","method":"host.status","params":{}}`。若返回 `401`/`403`（或 `UNAUTHORIZED`），拒绝将连接状态置为 `mounted`。
+3. 画布就绪后向父窗口发送 `{ type: "boundless:ready", channel, workshopId }`。
+4. 宿主验证 `event.source === iframe.contentWindow && event.origin === expectedOrigin && data.channel === channel`，随后通过 `postMessage` 回传 `boundless:init`（完整字段如下）：
+   - `type`: `"boundless:init"`
+   - `protocolVersion`: `"1.0"`
+   - `channel`: 随机握手频道 ID
+   - `apiBaseUrl?`: 规范化后的服务端点
+   - `sessionToken?`: 本地会话令牌（仅经 `postMessage` 内存传递，禁止出现在 iframe URL）
+   - `nativeBackend`: 布尔值，标识是否连接 `boundlessd` 本地原生引擎
+   - `theme`: `{ themeMode, resolvedDark, accentColor, fontSize, uiScale }`
+   - `active`: 布尔值，当前画布是否处于激活可见态
+   - `hostCapabilities`: `{ nativeDialogs?, commandPalette?, fileTray?, settingsRoute?, hostToast? }`
+   - `initialRelay?`: 可选初始跨工坊文件接力载荷（含 Transferable `ArrayBuffer` 或流式暂存句柄）
+   - `initialSubTab?`: 可选初始子工具标签页标识（兼容同时下发 `boundless:navigate-subtab`）
+   - `highlightEngineId?`: 可选需在引擎中心高亮的引擎 ID
+5. 后续所有后端 HTTP/RPC 请求（`POST /api/rpc`、`POST /api/stage-file` 等）使用 `X-Boundless-Token` 请求头鉴权。
+
+### 浏览器 SSE 鉴权限制说明
+
+标准浏览器 `EventSource` API 不支持自定义 HTTP 请求头（无法附带 `X-Boundless-Token`），因此 `workshop-sdk` 的 `BackendClient` 订阅 `/api/events` 时通过查询参数 `?token=<sessionToken>` 传递本地会话令牌。该机制仅面向本机回环（`127.0.0.1`）且依赖服务端 `RequireToken` 常量时间比对；若需在非回环网络或更高隔离场景使用，宿主应改用带请求头鉴权的自定义 `fetch` 流代理。
 
 ## 3. 双向事件集
 

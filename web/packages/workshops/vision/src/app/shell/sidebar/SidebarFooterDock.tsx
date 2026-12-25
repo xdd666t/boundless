@@ -78,25 +78,29 @@ export const SidebarFooterDock: React.FC = () => {
           <ChartLine className="h-[15px] w-[15px]" strokeWidth={1.85} />
         </button>
 
-        <button
-          type="button"
-          onClick={() => extras?.openEngineHub('upscayl-ncnn')}
-          className="flex h-7 flex-1 items-center justify-center rounded-lg text-ink-muted transition-colors duration-150 hover:bg-surface-hover hover:text-ink active:scale-95"
-          title="引擎中心（管理 Upscayl Vulkan GPU / ExifTool）"
-          aria-label="引擎中心"
-        >
-          <Cpu className="h-[15px] w-[15px]" strokeWidth={1.85} />
-        </button>
+        {extras && (
+          <button
+            type="button"
+            onClick={() => extras.openEngineHub('upscayl-ncnn')}
+            className="flex h-7 flex-1 items-center justify-center rounded-lg text-ink-muted transition-colors duration-150 hover:bg-surface-hover hover:text-ink active:scale-95"
+            title={extras.isDesktopNative ? '引擎中心（管理 Upscayl Vulkan GPU / ExifTool）' : '引擎中心（需连接本地引擎后使用）'}
+            aria-label="引擎中心"
+          >
+            <Cpu className="h-[15px] w-[15px]" strokeWidth={1.85} />
+          </button>
+        )}
 
-        <button
-          type="button"
-          onClick={() => extras?.openMoteSettings()}
-          className="flex h-7 flex-1 items-center justify-center rounded-lg text-ink-muted transition-colors duration-150 hover:bg-surface-hover hover:text-ink active:scale-95"
-          title="外观与系统设置"
-          aria-label="系统设置"
-        >
-          <Settings className="h-[15px] w-[15px]" strokeWidth={1.85} />
-        </button>
+        {extras && extras.canOpenSettings !== false && (
+          <button
+            type="button"
+            onClick={() => extras.openMoteSettings()}
+            className="flex h-7 flex-1 items-center justify-center rounded-lg text-ink-muted transition-colors duration-150 hover:bg-surface-hover hover:text-ink active:scale-95"
+            title="外观与系统设置"
+            aria-label="系统设置"
+          >
+            <Settings className="h-[15px] w-[15px]" strokeWidth={1.85} />
+          </button>
+        )}
       </div>
     </div>
   );

@@ -286,9 +286,9 @@ func (r *Runtime) probeSingle(spec EngineSpec, platKey, customPath, installJobID
 	return snap
 }
 
-func (r *Runtime) probeVersionQuick(binPath string, args []string) string {
+func (r *Runtime) probeVersion(binPath string, args []string) (string, error) {
 	if len(args) == 0 {
-		return "已就绪"
+		return "已就绪", nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -297,16 +297,33 @@ func (r *Runtime) probeVersionQuick(binPath string, args []string) string {
 		Executable: binPath,
 		Args:       args,
 	})
-	if err != nil && strings.TrimSpace(out) == "" {
-		return "已就绪"
+	if err != nil {
+		return "", err
 	}
 	for _, line := range strings.Split(out, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed != "" {
-			return truncateRunes(trimmed, 72)
+			return truncateRunes(trimmed, 72), nil
 		}
 	}
-	return "已就绪"
+	return "已就绪", nil
+}
+
+func (r *Runtime) probeVersionQuick(binPath string, args []string) string {
+	ver, err := r.probeVersion(binPath, args)
+	if err != nil {
+		return "已就绪"
+	}
+	return ver
+}
+
+func isDisallowedEngineExt(filePath string) bool {
+	switch strings.ToLower(filepath.Ext(filePath)) {
+	case ".txt", ".md", ".json", ".yaml", ".yml", ".log", ".csv":
+		return true
+	default:
+		return false
+	}
 }
 
 func truncateRunes(s string, maxRunes int) string {
@@ -383,6 +400,13 @@ func (r *Runtime) BindCustomPath(ctx context.Context, engineID, binaryPath strin
 		info, err := os.Stat(trimmed)
 		if err != nil || info.IsDir() {
 			return r.Snapshot(), fmt.Errorf("指定的引擎可执行文件不存在: %s", trimmed)
+		}
+		if len(spec.HealthArgs) > 0 {
+			if _, probeErr := r.probeVersion(trimmed, spec.HealthArgs); probeErr != nil {
+				return r.Snapshot(), fmt.Errorf("无法执行该文件或版本探测失败，请确认选择的是正确的 %s 程序: %w", spec.Name, probeErr)
+			}
+		} else if isDisallowedEngineExt(trimmed) {
+			return r.Snapshot(), fmt.Errorf("所选文件类型不是可执行程序，请确认选择的是正确的 %s 程序", spec.Name)
 		}
 	}
 	r.mu.Lock()

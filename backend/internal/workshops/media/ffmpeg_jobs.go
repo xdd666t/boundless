@@ -101,6 +101,7 @@ func (r *Runtime) SubmitTrimLossless(req TrimRequest) (jobs.JobRecord, error) {
 	if isSameFilePath(inPath, outPath) {
 		return jobs.JobRecord{}, fmt.Errorf("输出路径不能与源文件相同，避免覆盖原始媒体")
 	}
+	outPath = deduplicateMediaPath(outPath)
 
 	title := "无损快剪 · " + filepath.Base(inPath)
 	if req.Accurate {
@@ -110,13 +111,14 @@ func (r *Runtime) SubmitTrimLossless(req TrimRequest) (jobs.JobRecord, error) {
 
 	return r.jobManager.Submit("media.trim", title, func(ctx context.Context, report jobs.Reporter) (string, error) {
 		_ = os.MkdirAll(filepath.Dir(outPath), 0o755)
+		outPath = deduplicateMediaPath(outPath)
 		report(5, "准备截取音视频", fmt.Sprintf("%.2fs -> %.2fs", req.StartSec, req.EndSec))
 		probe, _ := r.ProbeMedia(ctx, inPath)
 		isAudioOnly := isAudioOnlyInput(inPath, probe)
 
 		buildArgs := func(encoderOverride string) []string {
 			args := []string{
-				"-y", "-hide_banner", "-progress", "pipe:1", "-nostats",
+				"-n", "-hide_banner", "-progress", "pipe:1", "-nostats",
 				"-ss", fmt.Sprintf("%.3f", req.StartSec),
 				"-i", inPath,
 				"-t", fmt.Sprintf("%.3f", clipDur),
@@ -239,6 +241,7 @@ func (r *Runtime) SubmitTranscode(req TranscodeRequest) (jobs.JobRecord, error) 
 			if isSameFilePath(inPath, outPath) {
 				return "", fmt.Errorf("输出路径不能与源文件相同: %s", outPath)
 			}
+			outPath = deduplicateMediaPath(outPath)
 			lastOut = outPath
 
 			basePct := idx * 100 / len(cleaned)
@@ -251,7 +254,7 @@ func (r *Runtime) SubmitTranscode(req TranscodeRequest) (jobs.JobRecord, error) 
 			}
 
 			runTranscode := func(cArgs []string) (string, error) {
-				args := append([]string{"-y", "-hide_banner", "-progress", "pipe:1", "-nostats", "-i", inPath}, cArgs...)
+				args := append([]string{"-n", "-hide_banner", "-progress", "pipe:1", "-nostats", "-i", inPath}, cArgs...)
 				args = append(args, outPath)
 				var lineMu sync.Mutex
 				speed := ""
@@ -542,6 +545,7 @@ func (r *Runtime) SubmitMakeGIF(req GIFRequest) (jobs.JobRecord, error) {
 	if isSameFilePath(inPath, outPath) {
 		return jobs.JobRecord{}, fmt.Errorf("输出路径不能与源文件相同")
 	}
+	outPath = deduplicateMediaPath(outPath)
 	clipDur := 0.0
 	if req.EndSec > req.StartSec {
 		clipDur = req.EndSec - req.StartSec
@@ -549,6 +553,7 @@ func (r *Runtime) SubmitMakeGIF(req GIFRequest) (jobs.JobRecord, error) {
 
 	return r.jobManager.Submit("media.gif", "调色板 GIF · "+filepath.Base(inPath), func(ctx context.Context, report jobs.Reporter) (string, error) {
 		_ = os.MkdirAll(filepath.Dir(outPath), 0o755)
+		outPath = deduplicateMediaPath(outPath)
 		probe, _ := r.ProbeMedia(ctx, inPath)
 		if probe.FormatName != "" && probe.VideoCodec == "" {
 			return "", fmt.Errorf("纯音频文件不包含视频画面，无法导出 GIF")
@@ -560,7 +565,7 @@ func (r *Runtime) SubmitMakeGIF(req GIFRequest) (jobs.JobRecord, error) {
 
 		report(12, "生成最优调色板", fmt.Sprintf("%d fps · %dpx", fps, width))
 		filter := fmt.Sprintf("fps=%d,scale=%d:-1:flags=lanczos,split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3", fps, width)
-		args := []string{"-y", "-hide_banner", "-progress", "pipe:1", "-nostats"}
+		args := []string{"-n", "-hide_banner", "-progress", "pipe:1", "-nostats"}
 		if req.StartSec > 0 {
 			args = append(args, "-ss", fmt.Sprintf("%.3f", req.StartSec))
 		}

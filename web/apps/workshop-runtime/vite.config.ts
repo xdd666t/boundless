@@ -77,11 +77,18 @@ export default defineConfig({
     port: 5190,
     strictPort: true,
     cors: true,
-    proxy: {
-      "/api": {
-        target: "http://127.0.0.1:18280",
-        changeOrigin: true,
-      },
-    },
+    proxy:
+      process.env.BOUNDLESS_DEV_PROXY === "1"
+        ? {
+            "/api": {
+              target: "http://127.0.0.1:18280",
+              changeOrigin: true,
+            },
+            "/boundless": {
+              target: "http://127.0.0.1:18280",
+              changeOrigin: true,
+            },
+          }
+        : undefined,
   },
 });

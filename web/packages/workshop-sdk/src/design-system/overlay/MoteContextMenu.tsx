@@ -1,9 +1,30 @@
-import React from "react";
+import React, { createContext, useCallback, useContext, useState } from "react";
 import * as ContextMenu from "@radix-ui/react-context-menu";
 import { cn } from "../cn";
-import { MOTE_OVERLAY_Z } from "./overlayStack";
+import { MOTE_OVERLAY_Z, useMoteEscapeLayer } from "./overlayStack";
 
-export const MoteContextMenu = ContextMenu.Root;
+const ContextMenuCloseContext = createContext<(() => void) | null>(null);
+
+export const MoteContextMenu: React.FC<React.ComponentPropsWithoutRef<typeof ContextMenu.Root>> = ({
+  onOpenChange,
+  ...props
+}) => {
+  const [open, setOpen] = useState(false);
+  const handleOpenChange = useCallback(
+    (next: boolean) => {
+      setOpen(next);
+      onOpenChange?.(next);
+    },
+    [onOpenChange],
+  );
+  const close = useCallback(() => handleOpenChange(false), [handleOpenChange]);
+
+  return (
+    <ContextMenuCloseContext.Provider value={open ? close : null}>
+      <ContextMenu.Root onOpenChange={handleOpenChange} {...props} />
+    </ContextMenuCloseContext.Provider>
+  );
+};
 export const MoteContextMenuTrigger = ContextMenu.Trigger;
 export const MoteContextMenuGroup = ContextMenu.Group;
 
@@ -15,27 +36,32 @@ export interface MoteContextMenuContentProps
 export const MoteContextMenuContent = React.forwardRef<
   React.ComponentRef<typeof ContextMenu.Content>,
   MoteContextMenuContentProps
->(({ className, style, collisionPadding = 8, insideModal = false, ...props }, ref) => (
-  <ContextMenu.Portal>
-    <ContextMenu.Content
-      ref={ref}
-      collisionPadding={collisionPadding}
-      className={cn(
-        "mote-animate-panel flex min-w-[168px] flex-col gap-0.5 rounded-[12px] p-1.5 outline-none",
-        insideModal ? MOTE_OVERLAY_Z.modalPopover : MOTE_OVERLAY_Z.popover,
-        className,
-      )}
-      style={{
-        backgroundColor: "var(--mote-surface)",
-        border: "1px solid var(--mote-border)",
-        boxShadow: "var(--mote-shadow-float)",
-        color: "var(--mote-text-primary)",
-        ...style,
-      }}
-      {...props}
-    />
-  </ContextMenu.Portal>
-));
+>(({ className, style, collisionPadding = 8, insideModal = false, ...props }, ref) => {
+  const close = useContext(ContextMenuCloseContext);
+  useMoteEscapeLayer(Boolean(close), () => close?.());
+
+  return (
+    <ContextMenu.Portal>
+      <ContextMenu.Content
+        ref={ref}
+        collisionPadding={collisionPadding}
+        className={cn(
+          "mote-animate-panel flex min-w-[168px] flex-col gap-0.5 rounded-[12px] p-1.5 outline-none",
+          insideModal ? MOTE_OVERLAY_Z.modalPopover : MOTE_OVERLAY_Z.popover,
+          className,
+        )}
+        style={{
+          backgroundColor: "var(--mote-surface)",
+          border: "1px solid var(--mote-border)",
+          boxShadow: "var(--mote-shadow-float)",
+          color: "var(--mote-text-primary)",
+          ...style,
+        }}
+        {...props}
+      />
+    </ContextMenu.Portal>
+  );
+});
 MoteContextMenuContent.displayName = "MoteContextMenuContent";
 
 export interface MoteContextMenuItemProps

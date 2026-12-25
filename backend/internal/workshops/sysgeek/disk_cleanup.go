@@ -117,13 +117,20 @@ func runCzkawkaScan(ctx context.Context, bin, root, mode string, minSize int64, 
 	}
 	c, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	_, _ = process.RunOneShot(c, process.StartOptions{
+	out, runErr := process.RunOneShot(c, process.StartOptions{
 		Name:       "czkawka-cli",
 		Executable: bin,
 		Args:       args,
 	})
 	raw, readErr := os.ReadFile(jsonPath)
-	if readErr != nil || len(strings.TrimSpace(string(raw))) == 0 {
+	if readErr != nil || len(strings.TrimSpace(string(raw))) == 0 || !json.Valid(raw) {
+		if runErr != nil {
+			summary := summarizeCLIOutput(out)
+			if summary != "" {
+				return CleanupScanResult{}, fmt.Errorf("czkawka-cli 扫描失败: %w (%s)", runErr, summary)
+			}
+			return CleanupScanResult{}, fmt.Errorf("czkawka-cli 扫描失败: %w", runErr)
+		}
 		return CleanupScanResult{}, fmt.Errorf("czkawka 未输出有效 JSON 结果")
 	}
 
@@ -162,6 +169,19 @@ func runCzkawkaScan(ctx context.Context, bin, root, mode string, minSize int64, 
 		ReclaimableBytes: reclaim,
 		ElapsedMs:        time.Since(t0).Milliseconds(),
 	}, nil
+}
+
+func summarizeCLIOutput(out string) string {
+	trimmed := strings.TrimSpace(out)
+	if trimmed == "" {
+		return ""
+	}
+	const maxRunes = 240
+	runes := []rune(trimmed)
+	if len(runes) <= maxRunes {
+		return trimmed
+	}
+	return string(runes[:maxRunes]) + "…"
 }
 
 func parseCzkawkaGenericJSON(raw []byte, mode string) []CleanupFileItem {
