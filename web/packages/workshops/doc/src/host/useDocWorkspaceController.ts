@@ -195,13 +195,40 @@ export function useDocWorkspaceController() {
     (files: OfficeFileItem[], silent = false) => {
       if (files.length === 0) return;
       docStore.getState().prependLocalTrayItems(files);
-      void stageItemsToRefs(files)
-        .then((valid) => {
-          for (const r of valid) loadedGlobalTokensRef.current.add(r.token);
-          if (valid.length > 0) nav.addToFileTray(valid, "文档与 Office 工坊");
-        })
-        .catch(() => {});
-      if (!silent) showMoteToast(`已将 ${files.length} 个文件存入暂存箱`);
+      const hasGlobalTray = nav.canOpenFileTray !== false;
+      if (hasGlobalTray) {
+        void stageItemsToRefs(files)
+          .then((valid) => {
+            for (const r of valid) loadedGlobalTokensRef.current.add(r.token);
+            if (valid.length === files.length) {
+              nav.addToFileTray(valid, "文档与 Office 工坊");
+              if (!silent) showMoteToast(`已将 ${files.length} 个文件存入暂存箱`);
+            } else if (valid.length > 0) {
+              nav.addToFileTray(valid, "文档与 Office 工坊");
+              if (!silent) {
+                showMoteToast(
+                  `已保留在本工坊暂存，部分文件同步至宿主暂存箱失败（${valid.length}/${files.length}）`,
+                  { tone: "warning" },
+                );
+              }
+            } else if (!silent) {
+              showMoteToast("已保留在本工坊暂存，同步至宿主暂存箱失败", {
+                tone: "warning",
+              });
+            }
+          })
+          .catch((err) => {
+            if (!silent) {
+              const reason =
+                err instanceof Error && err.message.trim() ? `：${err.message.trim()}` : "";
+              showMoteToast(`已保留在本工坊暂存，同步至宿主暂存箱失败${reason}`, {
+                tone: "warning",
+              });
+            }
+          });
+      } else if (!silent) {
+        showMoteToast(`已将 ${files.length} 个文件保留在本工坊暂存`);
+      }
     },
     [docStore, stageItemsToRefs, nav],
   );
@@ -209,16 +236,24 @@ export function useDocWorkspaceController() {
   const relayToExternalAge = useCallback(
     (files: OfficeFileItem[]) => {
       if (files.length === 0) return;
-      void stageItemsToRefs(files).then((valid) => {
-        if (valid.length > 0) {
-          nav.relayToWorkshop({
-            targetRoute: "sysgeek",
-            subTab: "files:age",
-            files: valid,
-            sourceLabel: "文档与 Office 工坊",
+      void stageItemsToRefs(files)
+        .then((valid) => {
+          if (valid.length > 0) {
+            nav.relayToWorkshop({
+              targetRoute: "sysgeek",
+              subTab: "files:age",
+              files: valid,
+              sourceLabel: "文档与 Office 工坊",
+            });
+          } else {
+            showMoteToast("跨工坊投递失败：未生成有效文件引用", { tone: "error" });
+          }
+        })
+        .catch((err) => {
+          showMoteToast(err instanceof Error ? err.message : "跨工坊投递失败，请重试", {
+            tone: "error",
           });
-        }
-      });
+        });
     },
     [stageItemsToRefs, nav],
   );
@@ -413,7 +448,10 @@ export function useDocWorkspaceController() {
       onSmartRouteFiles: triggerSmartRoute,
       docAvailability: avail,
       onOpenEngines: (engineId) => nav.navigate(MainRouteIds.engines, { highlightEngineId: engineId }),
-      onShowInFolder: (p) => void env.backend.call("host.showInFolder", { path: p }),
+      onShowInFolder: (p) =>
+        void env.backend.call("host.showInFolder", { path: p }).catch((err) => {
+          showMoteToast(err instanceof Error ? err.message : "定位输出目录失败", { tone: "error" });
+        }),
       onRelayToExternalAge: relayToExternalAge,
     }),
     [

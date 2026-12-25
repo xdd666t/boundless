@@ -114,8 +114,8 @@ export const ConcatGifTab: React.FC<{
   }, [files]);
 
   useEffect(() => {
-    if (!activeVideo || subMode !== "gif") {
-      if (!activeVideo) {
+    if (!activeVideo || subMode !== "gif" || !ffmpegReady) {
+      if (!activeVideo || !ffmpegReady) {
         setProbe(null);
         setTimeline(null);
         setLoadingTimeline(false);
@@ -136,20 +136,16 @@ export const ConcatGifTab: React.FC<{
       .catch(() => {
         if (!dead) setProbe(null);
       });
-    if (ffmpegReady) {
-      setLoadingTimeline(true);
-      void env.backend
-        .call("media.extractTimeline", { path: activeVideo.path })
-        .then((res) => {
-          if (!dead) setTimeline(res as unknown as TimelinePreview);
-        })
-        .catch(() => {})
-        .finally(() => {
-          if (!dead) setLoadingTimeline(false);
-        });
-    } else {
-      setLoadingTimeline(false);
-    }
+    setLoadingTimeline(true);
+    void env.backend
+      .call("media.extractTimeline", { path: activeVideo.path })
+      .then((res) => {
+        if (!dead) setTimeline(res as unknown as TimelinePreview);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!dead) setLoadingTimeline(false);
+      });
     return () => {
       dead = true;
     };
@@ -407,12 +403,31 @@ export const ConcatGifTab: React.FC<{
           <OutputActionBar
             file={lastOutput}
             summary="最近音视频处理产物已就绪"
-            onShowInFolder={() => void env.backend.call("host.showInFolder", { path: lastOutput.path })}
-            onSaveAs={() => void env.backend.call("host.saveFileAs", { sourcePath: lastOutput.path, title: "另存产物" })}
-            onPinToTray={() => {
-              nav.addToFileTray([lastOutput], "音视频工坊");
-              showMoteToast("已存入跨工坊暂存箱");
-            }}
+            onShowInFolder={() =>
+              void env.backend.call("host.showInFolder", { path: lastOutput.path }).catch((err) => {
+                showMoteToast(err instanceof Error ? err.message : "定位输出目录失败", { tone: "error" });
+              })
+            }
+            onSaveAs={() =>
+              void env.backend
+                .call("host.saveFileAs", { sourcePath: lastOutput.path, title: "另存产物" })
+                .then((res) => {
+                  if (res?.savedPath) {
+                    showMoteToast(`已另存至 ${res.savedPath}`, { tone: "success" });
+                  }
+                })
+                .catch((err) => {
+                  showMoteToast(err instanceof Error ? err.message : "另存产物失败", { tone: "error" });
+                })
+            }
+            onPinToTray={
+              nav.canOpenFileTray !== false
+                ? () => {
+                    nav.addToFileTray([lastOutput], "音视频工坊");
+                    showMoteToast("已存入跨工坊暂存箱");
+                  }
+                : undefined
+            }
           />
         ) : undefined
       }

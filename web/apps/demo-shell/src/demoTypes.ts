@@ -38,6 +38,10 @@ export const DEFAULT_WEB_DEV_ENDPOINT = "http://127.0.0.1:5190";
 export const BOUNDLESS_GITHUB_RELEASES_API =
   "https://api.github.com/repos/xdd666t/boundless/releases/latest";
 
+export function isAuthConnectionError(raw: string): boolean {
+  return /(?:访问令牌无效或缺失|令牌|unauthorized|forbidden|http\s*40[13]|\b40[13]\b)/i.test(raw);
+}
+
 export function formatConnectionError(raw: string, target: string): string {
   if (/访问令牌无效或缺失|unauthorized|http\s*401|http\s*403/i.test(raw)) {
     return "访问令牌无效或缺失，请核对后重试";

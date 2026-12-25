@@ -301,7 +301,11 @@ export const DiskCleanupStudio: React.FC<{
                       icon={<FolderOpen size={12} />}
                       onClick={(e) => {
                         e.preventDefault();
-                        void env.backend.call("host.showInFolder", { path: it.path }).catch(() => {});
+                        void env.backend.call("host.showInFolder", { path: it.path }).catch((err) => {
+                          showMoteToast(err instanceof Error ? err.message : "定位文件失败", {
+                            tone: "error",
+                          });
+                        });
                       }}
                     >
                       定位

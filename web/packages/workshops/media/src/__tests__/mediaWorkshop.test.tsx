@@ -9,10 +9,13 @@ const mockTraceStore = new Map<string, string>();
 const mockTraceListeners = new Set<() => void>();
 const mockBackendCall = vi.fn();
 const mockRegisterLocalFiles = vi.fn();
+const mockStageFile = vi.fn();
+let mockNativeAvailable = true;
 const mockSubscribers = new Map<string, Set<(payload: unknown) => void>>();
 const mockNavigate = vi.fn();
 const mockOpenJobDrawer = vi.fn();
 const mockAddToFileTray = vi.fn();
+let mockCanOpenFileTray = true;
 const mockConsumeRelay = vi.fn();
 const mockToast = vi.fn();
 
@@ -21,6 +24,9 @@ function createMockEnv(): AppEnvironment {
     backend: {
       call: mockBackendCall,
       registerLocalFiles: mockRegisterLocalFiles,
+      stageFile: mockStageFile,
+      isNativeBackendAvailable: () => mockNativeAvailable,
+      subscribeNativeState: () => () => {},
       resolveStreamUrl: (ref: LocalFileRef) =>
         ref.streamUrl || `http://127.0.0.1:18180/api/local-file/${ref.token}`,
       subscribe: (topic: string, fn: (payload: unknown) => void) => {
@@ -62,6 +68,7 @@ vi.mock("@boundless/workshop-sdk", async () => {
     useMoteNavigation: () => ({
       navigate: mockNavigate,
       openJobDrawer: mockOpenJobDrawer,
+      canOpenFileTray: mockCanOpenFileTray,
       addToFileTray: mockAddToFileTray,
       consumeRelay: mockConsumeRelay,
       relayToWorkshop: vi.fn(),
@@ -71,6 +78,7 @@ vi.mock("@boundless/workshop-sdk", async () => {
   };
 });
 
+import { FFmpegStudioTab } from "../FFmpegStudioTab";
 import { MediaPage } from "../MediaPage";
 import { formatMediaDuration, formatPreciseTime, isAudioOnlyExt } from "../mediaTypes";
 
@@ -97,10 +105,13 @@ describe("MediaPage & 音视频工坊核心流程", () => {
     mockTraceListeners.clear();
     mockBackendCall.mockReset();
     mockRegisterLocalFiles.mockReset();
+    mockStageFile.mockReset();
+    mockNativeAvailable = true;
     mockSubscribers.clear();
     mockNavigate.mockReset();
     mockOpenJobDrawer.mockReset();
     mockAddToFileTray.mockReset();
+    mockCanOpenFileTray = true;
     mockConsumeRelay.mockReset();
     mockToast.mockReset();
 
@@ -362,5 +373,227 @@ describe("MediaPage & 音视频工坊核心流程", () => {
     } finally {
       Object.defineProperty(window, "innerWidth", { value: prevWidth, configurable: true, writable: true });
     }
+  });
+
+  it("R3-P1-02 & R3-P0-01: FFmpegStudioTab 缺 FFmpeg 提供可点跳转按钮，且 saveFileAs/showInFolder 返回成功或失败提示", async () => {
+    mockTraceStore.set("media.active_tab", "ffmpeg");
+    mockBackendCall.mockImplementation(async (method: string) => {
+      if (method === "media.availability") {
+        return { ffmpegReady: false, hwEncoders: [], ytdlpReady: false, sherpaReady: false, senseVoiceReady: false };
+      }
+      if (method === "host.saveFileAs") {
+        return { savedPath: "D:\\saved\\clip.mp4" };
+      }
+      if (method === "host.showInFolder") {
+        throw new Error("打开目录失败");
+      }
+      return {};
+    });
+    mockRegisterLocalFiles.mockResolvedValue([makeRef("clip.mp4", "tok-clip", "D:\\out\\clip.mp4")]);
+
+    renderMediaPage();
+    const installBtn = await screen.findByTestId("media-ffmpeg-install-btn");
+    expect(installBtn.textContent).toContain("前往引擎中心安装 FFmpeg");
+    fireEvent.click(installBtn);
+    expect(mockNavigate).toHaveBeenCalledWith("engines", { highlightEngineId: "ffmpeg" });
+
+    // 触发一次产物就绪以展示 OutputActionBar
+    act(() => {
+      emitBackendEvent("jobs.updated", {
+        job: { id: "j-out", kind: "media.trim", title: "裁剪", status: "succeeded", outputPath: "D:\\out\\clip.mp4", errorMessage: "" },
+      });
+    });
+    const saveBtn = await screen.findByRole("button", { name: "另存为" });
+    fireEvent.click(saveBtn);
+    await waitFor(() => {
+      expect(mockToast).toHaveBeenCalledWith("已另存至 D:\\saved\\clip.mp4", { tone: "success" });
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "定位目录" }));
+    await waitFor(() => {
+      expect(mockToast).toHaveBeenCalledWith("打开目录失败", { tone: "error" });
+    });
+  });
+
+  it("R4-P2-01: SherpaStudioTab 缺引擎按钮文案统一为「前往引擎中心安装 Sherpa-ONNX」", async () => {
+    mockTraceStore.set("media.active_tab", "sherpa");
+    mockBackendCall.mockImplementation(async (method: string) => {
+      if (method === "media.availability") {
+        return { ffmpegReady: true, hwEncoders: [], ytdlpReady: false, sherpaReady: false, senseVoiceReady: false };
+      }
+      return {};
+    });
+
+    renderMediaPage();
+    const sherpaBtn = await screen.findByRole("button", { name: "前往引擎中心安装 Sherpa-ONNX" });
+    expect(sherpaBtn).toBeInTheDocument();
+    fireEvent.click(sherpaBtn);
+    expect(mockNavigate).toHaveBeenCalledWith("engines", { highlightEngineId: "sherpa-onnx" });
+  });
+
+  it("R5-P1-01 & R5-DEF-01: MediaPage 原生拖入音视频按 canOpenFileTray 守卫暂存箱同步，纯 Web 模式给明确提示", async () => {
+    mockTraceStore.set("media.active_tab", "ffmpeg");
+    mockCanOpenFileTray = false;
+    mockStageFile.mockResolvedValue(makeRef("drop.mp4", "tok-drop", "D:\\staged\\drop.mp4"));
+
+    const { unmount } = renderMediaPage();
+    const root = await screen.findByTestId("media-page-root");
+
+    // 验证 dragenter 显示覆盖层、dragend 取消拖拽复位覆盖层
+    const enterEv = new Event("dragenter", { bubbles: true, cancelable: true }) as Event & {
+      dataTransfer: { types: string[] };
+    };
+    Object.defineProperty(enterEv, "dataTransfer", { value: { types: ["Files"] } });
+    fireEvent(root, enterEv);
+    expect(screen.getByText("松开即可导入本地音视频文件")).toBeInTheDocument();
+    fireEvent(window, new Event("dragend"));
+    expect(screen.queryByText("松开即可导入本地音视频文件")).not.toBeInTheDocument();
+
+    const videoFile = new File(["video"], "drop.mp4", { type: "video/mp4" });
+    const txtFile = new File(["text"], "note.txt", { type: "text/plain" });
+    const dropEv = new Event("drop", { bubbles: true, cancelable: true }) as Event & {
+      dataTransfer: { types: string[]; files: File[] };
+    };
+    Object.defineProperty(dropEv, "dataTransfer", {
+      value: { types: ["Files"], files: [videoFile, txtFile] },
+    });
+    fireEvent(root, dropEv);
+    expect(dropEv.defaultPrevented).toBe(true);
+    await waitFor(() => {
+      expect(mockStageFile).toHaveBeenCalledTimes(1);
+      expect(mockStageFile).toHaveBeenCalledWith(videoFile);
+      expect(mockToast).toHaveBeenCalledTimes(1);
+      expect(mockToast).toHaveBeenCalledWith(
+        "已拖入导入 1 个音视频文件，跳过 1 个不支持文件",
+        { tone: "warning" },
+      );
+    });
+    expect(mockAddToFileTray).not.toHaveBeenCalled();
+    unmount();
+
+    // canOpenFileTray: true 时仍正常同步至全局暂存箱
+    mockCanOpenFileTray = true;
+    mockStageFile.mockClear();
+    mockToast.mockClear();
+    mockAddToFileTray.mockClear();
+    const { unmount: unmountEnabled } = renderMediaPage();
+    const trayRoot = await screen.findByTestId("media-page-root");
+    const trayDrop = new Event("drop", { bubbles: true, cancelable: true }) as Event & {
+      dataTransfer: { types: string[]; files: File[] };
+    };
+    Object.defineProperty(trayDrop, "dataTransfer", {
+      value: { types: ["Files"], files: [videoFile] },
+    });
+    fireEvent(trayRoot, trayDrop);
+    await waitFor(() => {
+      expect(mockAddToFileTray).toHaveBeenCalledTimes(1);
+      expect(mockToast).toHaveBeenCalledWith("已拖入导入 1 个音视频文件", { tone: "success" });
+    });
+    unmountEnabled();
+
+    // 纯 Web 模式拖入：拦截跳转并明确提示连接本地引擎，绝不调用 stageFile
+    mockNativeAvailable = false;
+    mockStageFile.mockClear();
+    mockToast.mockClear();
+    renderMediaPage();
+    const webRoot = await screen.findByTestId("media-page-root");
+    const webDrop = new Event("drop", { bubbles: true, cancelable: true }) as Event & {
+      dataTransfer: { types: string[]; files: File[] };
+    };
+    Object.defineProperty(webDrop, "dataTransfer", {
+      value: { types: ["Files"], files: [videoFile] },
+    });
+    fireEvent(webRoot, webDrop);
+    expect(webDrop.defaultPrevented).toBe(true);
+    expect(mockStageFile).not.toHaveBeenCalled();
+    expect(mockToast).toHaveBeenCalledWith(
+      "纯 Web 模式无法直接处理本地音视频，请连接本地引擎",
+      { tone: "warning" },
+    );
+  });
+
+  it("R6-P2-01: FFmpegStudioTab 未安装 FFmpeg 时跳过 media.probe，就绪后自动补探", async () => {
+    const clip = makeRef("sample.mp4", "tok-sample", "D:\\videos\\sample.mp4");
+    mockBackendCall.mockImplementation(async (method: string) => {
+      if (method === "media.probe") {
+        return {
+          path: clip.path,
+          fileName: clip.name,
+          formatName: "mp4",
+          durationSec: 12,
+          sizeBytes: 2_500_000,
+          bitrateKbps: 1600,
+          width: 1280,
+          height: 720,
+          fps: 30,
+          videoCodec: "h264",
+          audioCodec: "aac",
+          sampleRate: 48000,
+          channels: 2,
+          audioTracks: [],
+          subtitleTracks: [],
+        };
+      }
+      if (method === "media.extractTimeline") {
+        return { path: clip.path, durationSec: 12, frames: [], waveform: [] };
+      }
+      return {};
+    });
+
+    const env = createMockEnv();
+    const baseAvail = {
+      ffmpegReady: false,
+      ffmpegPath: "",
+      ffprobePath: "",
+      hwEncoders: [],
+      ytdlpReady: false,
+      ytdlpPath: "",
+      sherpaReady: false,
+      sherpaPath: "",
+      senseVoiceReady: false,
+      senseVoiceDir: "",
+      sileroVadReady: false,
+      sileroVadPath: "",
+    };
+
+    const { rerender } = render(
+      <AppEnvironmentProvider value={env}>
+        <FFmpegStudioTab
+          nativeBackend
+          avail={baseAvail}
+          files={[clip]}
+          activeIndex={0}
+          lastOutput={null}
+          onSelectIndex={vi.fn()}
+          onAddFiles={vi.fn()}
+          onRemoveFile={vi.fn()}
+        />
+      </AppEnvironmentProvider>,
+    );
+
+    await Promise.resolve();
+    expect(mockBackendCall).not.toHaveBeenCalledWith("media.probe", expect.anything());
+    expect(mockBackendCall).not.toHaveBeenCalledWith("media.extractTimeline", expect.anything());
+    expect(screen.queryByText(/媒体信息探测未完成/)).not.toBeInTheDocument();
+
+    rerender(
+      <AppEnvironmentProvider value={env}>
+        <FFmpegStudioTab
+          nativeBackend
+          avail={{ ...baseAvail, ffmpegReady: true }}
+          files={[clip]}
+          activeIndex={0}
+          lastOutput={null}
+          onSelectIndex={vi.fn()}
+          onRemoveFile={vi.fn()}
+          onAddFiles={vi.fn()}
+        />
+      </AppEnvironmentProvider>,
+    );
+
+    await waitFor(() => {
+      expect(mockBackendCall).toHaveBeenCalledWith("media.probe", { path: clip.path });
+      expect(mockBackendCall).toHaveBeenCalledWith("media.extractTimeline", { path: clip.path });
+    });
   });
 });

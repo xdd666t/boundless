@@ -188,7 +188,13 @@ export const RipgrepSearchStudio: React.FC<{
                   size="sm"
                   variant="ghost"
                   icon={<FolderOpen size={12} />}
-                  onClick={() => void env.backend.call("host.showInFolder", { path: m.filePath }).catch(() => {})}
+                  onClick={() =>
+                    void env.backend.call("host.showInFolder", { path: m.filePath }).catch((err) => {
+                      showMoteToast(err instanceof Error ? err.message : "定位文件失败", {
+                        tone: "error",
+                      });
+                    })
+                  }
                 >
                   定位
                 </MoteButton>

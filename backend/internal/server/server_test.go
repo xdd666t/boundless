@@ -402,3 +402,131 @@ func TestStaticManifestAlignedWithGoManifest(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeDialogAndClipboardRPCsFailWithoutBridge(t *testing.T) {
+	dir := t.TempDir()
+	srcFile := filepath.Join(dir, "sample.txt")
+	if err := os.WriteFile(srcFile, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rt, err := NewBoundlessRuntime(RuntimeConfig{
+		CustomDataRoot: filepath.Join(dir, "boundless-data"),
+		ListenAddr:     "127.0.0.1:0",
+		SessionToken:   "tok-r3",
+		RequireToken:   true,
+	})
+	if err != nil {
+		t.Fatalf("NewBoundlessRuntime failed: %v", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = rt.Shutdown(ctx)
+	}()
+
+	client := &http.Client{Timeout: 3 * time.Second}
+	defer client.CloseIdleConnections()
+	rpcURL := rt.IPCServer.BaseURL() + "/api/rpc"
+
+	cases := []struct {
+		method string
+		params map[string]any
+	}{
+		{"host.pickFile", map[string]any{"title": "选择文件"}},
+		{"host.pickFiles", map[string]any{"title": "多选文件"}},
+		{"host.pickDirectory", map[string]any{"title": "选择目录"}},
+		{"host.saveFileAs", map[string]any{"sourcePath": srcFile, "title": "另存为"}},
+		{"host.writeClipboard", map[string]any{"text": "copied"}},
+		{"vision.pickSavePath", map[string]any{"title": "保存图片", "defaultName": "out.png"}},
+	}
+
+	for _, tc := range cases {
+		bodyBytes, _ := json.Marshal(map[string]any{
+			"requestId": "r3-" + tc.method,
+			"method":    tc.method,
+			"params":    tc.params,
+		})
+		req, _ := http.NewRequest(http.MethodPost, rpcURL, bytes.NewReader(bodyBytes))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Boundless-Token", "tok-r3")
+		resp, doErr := client.Do(req)
+		if doErr != nil {
+			t.Fatalf("%s request failed: %v", tc.method, doErr)
+		}
+		var env struct {
+			OK    bool `json:"ok"`
+			Error *struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		decErr := json.NewDecoder(resp.Body).Decode(&env)
+		resp.Body.Close()
+		if decErr != nil {
+			t.Fatalf("%s decode failed: %v", tc.method, decErr)
+		}
+		if env.OK || env.Error == nil || strings.TrimSpace(env.Error.Message) == "" {
+			t.Fatalf("%s expected ok=false with error message without bridge, got %+v", tc.method, env)
+		}
+	}
+}
+
+func TestStageFileThrottledExpiredCleanup(t *testing.T) {
+	root := t.TempDir()
+	stageDir := filepath.Join(root, "staged")
+	if err := os.MkdirAll(stageDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := NewIPCServer(IPCServerConfig{
+		DataDir:      filepath.Join(root, "data"),
+		StageDir:     stageDir,
+		SessionToken: "tok-r5",
+		RequireToken: true,
+	})
+	baseNow := time.Now()
+	curNow := baseNow
+	srv.fileRegistry.mu.Lock()
+	srv.fileRegistry.lastCleanupAt = baseNow
+	srv.fileRegistry.nowFn = func() time.Time { return curNow }
+	srv.fileRegistry.mu.Unlock()
+
+	oldPath := filepath.Join(stageDir, "expired-after-init.bin")
+	freshPath := filepath.Join(stageDir, "fresh-after-init.bin")
+	if err := os.WriteFile(oldPath, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(freshPath, []byte("fresh"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oldMtime := baseNow.Add(-25 * time.Hour)
+	freshMtime := baseNow.Add(-1 * time.Hour)
+	_ = os.Chtimes(oldPath, oldMtime, oldMtime)
+	_ = os.Chtimes(freshPath, freshMtime, freshMtime)
+
+	doUpload := func(name string) {
+		req := httptest.NewRequest(http.MethodPost, "/api/stage-file?name="+name, bytes.NewBufferString("payload"))
+		req.Header.Set("X-Boundless-Token", "tok-r5")
+		rec := httptest.NewRecorder()
+		srv.handleStageFile(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("upload %s failed: code=%d body=%s", name, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 未满 1 小时：节流跳过扫描，expired-after-init.bin 暂不删除
+	curNow = baseNow.Add(30 * time.Minute)
+	doUpload("first.bin")
+	if _, err := os.Stat(oldPath); err != nil {
+		t.Fatalf("expected expired file untouched before 1h throttle window, err=%v", err)
+	}
+
+	// 推进超过 1 小时：自动触发清理，移除 >24h 文件，保留未过期文件
+	curNow = baseNow.Add(61 * time.Minute)
+	doUpload("second.bin")
+	if _, err := os.Stat(oldPath); !os.IsNotExist(err) {
+		t.Fatalf("expected expired file removed after 1h window, err=%v", err)
+	}
+	if _, err := os.Stat(freshPath); err != nil {
+		t.Fatalf("expected fresh file preserved, err=%v", err)
+	}
+}

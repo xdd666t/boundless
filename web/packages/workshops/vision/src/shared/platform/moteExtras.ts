@@ -55,6 +55,7 @@ export interface MoteVisionRelayItem {
 export interface MoteVisionExtras {
   readonly isDesktopNative: boolean;
   readonly canOpenSettings?: boolean;
+  readonly canOpenFileTray?: boolean;
   getAvailability: () => Promise<VisionEngineAvailability>;
   discoverUpscaleModels: (customDir?: string) => Promise<UpscaleModelInfo[]>;
   pickDirectory: (title?: string) => Promise<string | null>;

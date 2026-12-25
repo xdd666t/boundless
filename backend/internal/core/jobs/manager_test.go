@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -113,4 +114,77 @@ func TestJobManagerTrimPreservesActiveJobs(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("expected active job %s to still transition to succeeded after trimming", activeRec.ID)
+}
+
+func TestJobManagerProgressThrottle(t *testing.T) {
+	store, err := persistence.OpenStore(filepath.Join(t.TempDir(), "throttle.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	var mu sync.Mutex
+	var events []JobRecord
+	mgr := NewManager(store, 1, func(topic string, payload any) {
+		if topic != "jobs.updated" {
+			return
+		}
+		m, ok := payload.(map[string]any)
+		if !ok {
+			return
+		}
+		if rec, ok := m["job"].(JobRecord); ok {
+			mu.Lock()
+			events = append(events, rec)
+			mu.Unlock()
+		}
+	})
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = mgr.Shutdown(ctx)
+	}()
+
+	doneCh := make(chan struct{})
+	mgr.Submit("test.throttle", "高频进度合并测试", func(ctx context.Context, report Reporter) (string, error) {
+		// 连续 80 次同阶段/同详情、进度差 < 5 的更新应当被合并，只透传少量快照
+		for i := 0; i < 80; i++ {
+			report(10+(i%4), "下载中", "downloading")
+		}
+		// 阶段变化立即刷新
+		report(14, "校验中", "verifying")
+		close(doneCh)
+		return "/tmp/ok.bin", nil
+	})
+	<-doneCh
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		finished := len(events) > 0 && events[len(events)-1].Status == StatusSucceeded
+		mu.Unlock()
+		if finished {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	downloadCount := 0
+	verifySeen := false
+	for _, ev := range events {
+		if ev.Stage == "下载中" {
+			downloadCount++
+		}
+		if ev.Stage == "校验中" {
+			verifySeen = true
+		}
+	}
+	if downloadCount != 1 {
+		t.Fatalf("expected 80 rapid same-stage small-delta updates to coalesce into 1 broadcast, got %d (total=%d)", downloadCount, len(events))
+	}
+	if !verifySeen {
+		t.Fatalf("expected stage transition '校验中' to flush immediately, got events=%+v", events)
+	}
 }

@@ -51,9 +51,14 @@ const STORAGE_KEYS = {
   paused: "boundless.demo.paused",
 } as const;
 
-function parseSafeEndpoint(raw: string | null): string | null {
+export function parseSafeEndpoint(raw: string | null): string | null {
   if (!raw) return null;
-  const normalized = normalizeBoundlessEndpoint(raw);
+  let normalized: string;
+  try {
+    normalized = normalizeBoundlessEndpoint(raw);
+  } catch {
+    return null;
+  }
   if (!normalized) return null;
   try {
     const u = new URL(normalized);
@@ -66,28 +71,74 @@ function parseSafeEndpoint(raw: string | null): string | null {
   return null;
 }
 
-function readDefaultEndpoint(): string {
-  if (typeof window === "undefined") return DEFAULT_LOCAL_ENDPOINT;
+interface InitialEndpointInfo {
+  readonly endpoint: string;
+  readonly corruptedLastEndpoint: boolean;
+  readonly notice: string | null;
+}
+
+function readDefaultEndpointInfo(): InitialEndpointInfo {
+  if (typeof window === "undefined") {
+    return { endpoint: DEFAULT_LOCAL_ENDPOINT, corruptedLastEndpoint: false, notice: null };
+  }
   const sp = new URLSearchParams(window.location.search);
-  const queryEndpoint = parseSafeEndpoint(sp.get("endpoint"));
-  if (queryEndpoint) return queryEndpoint;
+  const rawQuery = sp.get("endpoint");
+  const hasInvalidQuery =
+    rawQuery !== null && rawQuery.trim() !== "" && parseSafeEndpoint(rawQuery) === null;
+  const queryEndpoint = parseSafeEndpoint(rawQuery);
+  if (queryEndpoint) {
+    return { endpoint: queryEndpoint, corruptedLastEndpoint: false, notice: null };
+  }
+
+  let corruptedLastEndpoint = false;
   try {
     const raw = window.localStorage.getItem(STORAGE_KEYS.lastEndpoint);
     if (raw !== null) {
-      let candidate = raw;
+      let candidate: string | null = raw;
       try {
         const parsed: unknown = JSON.parse(raw);
-        if (typeof parsed === "string") candidate = parsed;
+        if (typeof parsed === "string") {
+          candidate = parsed;
+        } else {
+          candidate = null;
+          corruptedLastEndpoint = true;
+        }
       } catch {
         // 兼容未加 JSON 引号的纯文本端点值
       }
-      const stored = parseSafeEndpoint(candidate);
-      if (stored) return stored;
+      if (!corruptedLastEndpoint) {
+        const stored = parseSafeEndpoint(candidate);
+        if (stored) {
+          return {
+            endpoint: stored,
+            corruptedLastEndpoint: false,
+            notice: hasInvalidQuery ? "链接中的服务地址无效，已保留本地保存的服务地址" : null,
+          };
+        }
+        corruptedLastEndpoint = true;
+      }
     }
   } catch {
     // 忽略存储不可用环境
   }
-  return DEFAULT_LOCAL_ENDPOINT;
+
+  if (corruptedLastEndpoint) {
+    return {
+      endpoint: DEFAULT_LOCAL_ENDPOINT,
+      corruptedLastEndpoint: true,
+      notice: hasInvalidQuery
+        ? "链接与本地保存的服务地址均无效，已清理并回退至默认地址"
+        : "本地保存的服务地址无效，已清理并回退至默认地址",
+    };
+  }
+  if (hasInvalidQuery) {
+    return {
+      endpoint: DEFAULT_LOCAL_ENDPOINT,
+      corruptedLastEndpoint: false,
+      notice: "链接中的服务地址无效，已回退至默认地址",
+    };
+  }
+  return { endpoint: DEFAULT_LOCAL_ENDPOINT, corruptedLastEndpoint: false, notice: null };
 }
 
 function readStoredEnabledWorkshopIds(): string[] | undefined {
@@ -135,8 +186,9 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
   const hostClient = useMemo(() => client ?? new BoundlessHostClient(), [client]);
   const snapshot = useBoundlessHost(hostClient);
 
-  const [lastValidEndpoint, setLastValidEndpoint] = useState<string>(() => readDefaultEndpoint());
-  const [endpointDraft, setEndpointDraft] = useState<string>(() => readDefaultEndpoint());
+  const [initialEndpointInfo] = useState<InitialEndpointInfo>(() => readDefaultEndpointInfo());
+  const [lastValidEndpoint, setLastValidEndpoint] = useState<string>(initialEndpointInfo.endpoint);
+  const [endpointDraft, setEndpointDraft] = useState<string>(initialEndpointInfo.endpoint);
   const [tokenDraft, setTokenDraft] = useState<string>("");
   const [showRemoteForm, setShowRemoteForm] = useState(false);
   const [remoteError, setRemoteError] = useState<string | null>(null);
@@ -161,6 +213,9 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
   const [pendingRelay, setPendingRelay] = useState<BoundlessRelayPayload | null>(null);
   const [highlightEngineId, setHighlightEngineId] = useState<string | null>(null);
   const [activeJobsByWorkshop, setActiveJobsByWorkshop] = useState<Record<string, number>>({});
+  const [jobDrawerSeqByWorkshop, setJobDrawerSeqByWorkshop] = useState<Record<string, number>>({});
+  const [closeJobDrawerSeqByWorkshop, setCloseJobDrawerSeqByWorkshop] = useState<Record<string, number>>({});
+  const [reconnectSeq, setReconnectSeq] = useState<number>(0);
   const [dropFiles, setDropFiles] = useState<File[]>([]);
   const [stagingFiles, setStagingFiles] = useState(false);
 
@@ -172,6 +227,7 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
   const toastTimersRef = useRef<Map<string, number>>(new Map());
   const toastSlotIdsRef = useRef<Map<string, string>>(new Map());
   const autoConnectedClientRef = useRef<BoundlessHostClient | null>(null);
+  const handledEndpointNoticeRef = useRef<boolean>(false);
   const mountedReadyIdsRef = useRef<Set<string>>(new Set());
 
   const [theme, setTheme] = useState<BoundlessThemeTokens>(() =>
@@ -230,6 +286,22 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
     };
   }, []);
 
+  // 一次性清理损坏缓存并提示回退默认地址（兼容 React StrictMode 不双发 Toast）
+  useEffect(() => {
+    if (handledEndpointNoticeRef.current) return;
+    handledEndpointNoticeRef.current = true;
+    if (initialEndpointInfo.corruptedLastEndpoint) {
+      try {
+        window.localStorage.removeItem(STORAGE_KEYS.lastEndpoint);
+      } catch {
+        // 忽略存储不可用环境
+      }
+    }
+    if (initialEndpointInfo.notice) {
+      showToast(initialEndpointInfo.notice, "warning", 4500, "endpoint-fallback");
+    }
+  }, [initialEndpointInfo, showToast]);
+
   // 自动尝试连接默认端点（防护 React StrictMode 双挂载重复请求 manifest.json）
   useEffect(() => {
     if (!autoConnect) return;
@@ -268,6 +340,50 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [isNarrow, mobileDrawerOpen]);
+
+  // 宿主焦点停留在顶栏/外壳时，无宿主弹窗/菜单/抽屉开启则按 Esc 转发关闭当前活跃工坊任务队列抽屉
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      if (
+        showRemoteForm ||
+        upgradeDialogOpen ||
+        forceUpgradeDialogOpen ||
+        uninstallDialogOpen ||
+        dropFiles.length > 0 ||
+        (isNarrow && mobileDrawerOpen)
+      ) {
+        return;
+      }
+      if (document.querySelector('[role="menu"]')) return;
+      if (
+        snapshot.status !== "mounted" ||
+        paused ||
+        activeRoute === "toolbox" ||
+        !visitedIds.includes(activeRoute)
+      ) {
+        return;
+      }
+      setCloseJobDrawerSeqByWorkshop((prev) => ({
+        ...prev,
+        [activeRoute]: (prev[activeRoute] ?? 0) + 1,
+      }));
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [
+    activeRoute,
+    dropFiles.length,
+    forceUpgradeDialogOpen,
+    isNarrow,
+    mobileDrawerOpen,
+    paused,
+    showRemoteForm,
+    snapshot.status,
+    uninstallDialogOpen,
+    upgradeDialogOpen,
+    visitedIds,
+  ]);
 
   // 持久化宿主外观与固定配置，并动态计算实心强调色按钮的高对比度前景/背景
   useEffect(() => {
@@ -379,7 +495,7 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
           } else {
             showToast(friendly, "error", 4000, "mount-state");
           }
-          return;
+          return res;
         }
         if (res.status === "mounted") {
           const canonicalEndpoint = res.endpoint || target;
@@ -390,6 +506,7 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
           setTokenDraft("");
           if (prevEndpoint && prevEndpoint !== canonicalEndpoint) {
             mountedReadyIdsRef.current.clear();
+            setJobDrawerSeqByWorkshop({});
             setPendingRelay(null);
             setHighlightEngineId(null);
           }
@@ -404,12 +521,45 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
             setRemoteError(friendly);
           }
         }
+        return res;
       } finally {
         setBusyAction(null);
       }
     },
     [hostClient, showToast, snapshot.endpoint],
   );
+
+  const handleReconnect = useCallback(async () => {
+    const target = snapshot.endpoint || lastValidEndpoint;
+    const prevEndpoint = snapshot.endpoint;
+    const res = await connectToEndpoint(
+      target,
+      snapshot.sessionToken,
+      "已重新连接无界服务",
+      "bar",
+    );
+    if (res?.status === "mounted" && !res.switchError && res.endpoint === prevEndpoint) {
+      setReconnectSeq((n) => n + 1);
+    }
+  }, [connectToEndpoint, lastValidEndpoint, snapshot.endpoint, snapshot.sessionToken]);
+
+  const handleRetryConnection = useCallback(() => {
+    void connectToEndpoint(
+      snapshot.endpoint || lastValidEndpoint,
+      snapshot.sessionToken,
+      "无界扩展已挂载至百宝箱",
+      "bar",
+    );
+  }, [connectToEndpoint, lastValidEndpoint, snapshot.endpoint, snapshot.sessionToken]);
+
+  const handleSwitchToLocal = useCallback(() => {
+    setRemoteError(null);
+    setEndpointDraft(DEFAULT_LOCAL_ENDPOINT);
+    setTokenDraft("");
+    setLastValidEndpoint(DEFAULT_LOCAL_ENDPOINT);
+    writeStoredJson(STORAGE_KEYS.lastEndpoint, DEFAULT_LOCAL_ENDPOINT);
+    void connectToEndpoint(DEFAULT_LOCAL_ENDPOINT, undefined, "已切回本地引擎", "bar");
+  }, [connectToEndpoint]);
 
   const handleCheckUpdate = useCallback(async () => {
     if (!isMounted) return;
@@ -542,6 +692,7 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
     setPendingRelay(null);
     setHighlightEngineId(null);
     setActiveJobsByWorkshop({});
+    setJobDrawerSeqByWorkshop({});
     setActiveRoute("toolbox");
     showToast("无界扩展已暂停", "info", 3000, "mount-state");
   }, [showToast]);
@@ -562,6 +713,7 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
     setPendingRelay(null);
     setHighlightEngineId(null);
     setActiveJobsByWorkshop({});
+    setJobDrawerSeqByWorkshop({});
     setUpdateStatus(null);
     setActiveRoute("toolbox");
     showToast("已卸载无界扩展", "success", 3000, "mount-state");
@@ -609,6 +761,35 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
     },
     [nativeBackend, showToast, snapshot.manifest, workshopMap],
   );
+
+  const handleOpenJobDrawerFromHeader = useCallback(() => {
+    let targetWsId: string | null = null;
+    if (
+      activeRoute !== "toolbox" &&
+      visitedIds.includes(activeRoute) &&
+      workshopMap.has(activeRoute)
+    ) {
+      targetWsId = activeRoute;
+    } else {
+      targetWsId =
+        visitedIds.find((id) => workshopMap.has(id) && (activeJobsByWorkshop[id] ?? 0) > 0) ??
+        visitedIds.find((id) => workshopMap.has(id)) ??
+        (workshopMap.has("engines") ? "engines" : null) ??
+        activeWorkshops[0]?.id ??
+        null;
+    }
+    if (!targetWsId) {
+      showToast("请先启用任一工坊以查看后台任务队列", "info", 3000, "job-drawer");
+      return;
+    }
+    const resolvedId = targetWsId;
+    setVisitedIds((prev) => (prev.includes(resolvedId) ? prev : [...prev, resolvedId]));
+    setActiveRoute(resolvedId);
+    setJobDrawerSeqByWorkshop((prev) => ({
+      ...prev,
+      [resolvedId]: (prev[resolvedId] ?? 0) + 1,
+    }));
+  }, [activeJobsByWorkshop, activeRoute, activeWorkshops, showToast, visitedIds, workshopMap]);
 
   const handleHostRequest = useCallback(
     async (action: BoundlessHostAction, params?: Record<string, unknown>): Promise<unknown> => {
@@ -851,16 +1032,16 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <header
-          className="flex h-12 shrink-0 items-center justify-between border-b px-3"
+          className="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-3"
           style={{ backgroundColor: "var(--demo-surface)", borderColor: "var(--demo-border)" }}
         >
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
             <button
               type="button"
               onClick={() =>
                 isNarrow ? setMobileDrawerOpen((v) => !v) : setSidebarCollapsed((v) => !v)
               }
-              className="demo-hover-btn rounded-lg p-1.5"
+              className="demo-hover-btn inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
               title="折叠/展开侧栏"
               aria-label={
                 (isNarrow ? !mobileDrawerOpen : sidebarCollapsed) ? "展开侧栏" : "折叠侧栏"
@@ -872,26 +1053,50 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
                 <PanelLeftClose size={15} />
               )}
             </button>
-            <span className="text-[12px] font-semibold">
+            <span
+              className="truncate text-[12px] font-semibold"
+              title={activeRoute === "toolbox" ? "百宝箱" : (workshopMap.get(activeRoute)?.label ?? "百宝箱")}
+            >
               {activeRoute === "toolbox" ? "百宝箱" : (workshopMap.get(activeRoute)?.label ?? "百宝箱")}
             </span>
             {totalActiveJobs > 0 ? (
-              <span
+              <button
+                type="button"
                 data-testid="demo-active-jobs-badge"
-                className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                onClick={handleOpenJobDrawerFromHeader}
+                title={`查看 ${totalActiveJobs} 个运行中的后台任务`}
+                aria-label={`查看 ${totalActiveJobs} 个运行中的后台任务`}
+                className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full px-2.5 text-[11px] font-semibold transition-opacity hover:opacity-85"
                 style={{
                   backgroundColor: "var(--demo-info-bg)",
                   color: "var(--demo-accent-text)",
                 }}
               >
-                <Activity size={11} />
+                <Activity size={11} className="shrink-0" />
                 <span>运行中 {totalActiveJobs}</span>
-              </span>
+              </button>
+            ) : running && nativeBackend && activeWorkshops.length > 0 ? (
+              <button
+                type="button"
+                data-testid="demo-job-drawer-btn"
+                onClick={handleOpenJobDrawerFromHeader}
+                title="打开后台任务队列"
+                aria-label="打开后台任务队列"
+                className="demo-hover-btn inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border px-2.5 text-[11px] font-medium"
+                style={{
+                  borderColor: "var(--demo-border)",
+                  backgroundColor: "var(--demo-surface-subtle)",
+                  color: "var(--demo-muted)",
+                }}
+              >
+                <Activity size={11} className="shrink-0" />
+                <span>队列</span>
+              </button>
             ) : null}
           </div>
 
-          <div className="flex items-center gap-2">
-            <div className="flex items-center gap-0.5 px-1">
+          <div className="flex shrink-0 items-center gap-2">
+            <div className="flex shrink-0 items-center gap-0.5 px-1">
               {ACCENT_PRESETS.map((hex) => {
                 const selected = theme.accentColor.toLowerCase() === hex.toLowerCase();
                 return (
@@ -900,7 +1105,7 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
                     type="button"
                     aria-label={`切换主题色 ${hex}`}
                     onClick={() => setTheme((t) => ({ ...t, accentColor: hex }))}
-                    className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full bg-transparent transition-transform hover:scale-110"
+                    className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full bg-transparent transition-transform hover:scale-110"
                   >
                     <span
                       className="h-3.5 w-3.5 rounded-full"
@@ -925,7 +1130,7 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
                   resolvedDark: !t.resolvedDark,
                 }))
               }
-              className="demo-hover-btn rounded-lg p-1.5"
+              className="demo-hover-btn inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
               title="切换明暗主题"
               aria-label="切换明暗主题"
             >
@@ -961,13 +1166,9 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
               onOpenUpgradeDialog={() => setUpgradeDialogOpen(true)}
               onPause={handlePause}
               onResume={handleResume}
-              onReconnect={() =>
-                void connectToEndpoint(
-                  snapshot.endpoint || lastValidEndpoint,
-                  snapshot.sessionToken,
-                  "已重新连接无界服务",
-                )
-              }
+              onReconnect={() => void handleReconnect()}
+              onRetryConnection={handleRetryConnection}
+              onSwitchToLocal={handleSwitchToLocal}
               onRequestUninstall={() => setUninstallDialogOpen(true)}
               onToggleWorkshopEnabled={handleToggleWorkshopEnabled}
               onTogglePin={(id) =>
@@ -1007,6 +1208,9 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
                     }}
                     pendingRelay={pendingRelay?.targetWorkshopId === wsId ? pendingRelay : null}
                     highlightEngineId={wsId === "engines" ? highlightEngineId : null}
+                    openJobDrawerSeq={jobDrawerSeqByWorkshop[wsId] ?? 0}
+                    closeJobDrawerSeq={closeJobDrawerSeqByWorkshop[wsId] ?? 0}
+                    reconnectSeq={reconnectSeq}
                     callbacks={{
                       onReady: (readyId) => {
                         mountedReadyIdsRef.current.add(readyId);
@@ -1030,7 +1234,7 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
                           "workshop-notice",
                         ),
                       onJobStatus: (count) =>
-                        setActiveJobsByWorkshop((prev) => ({ ...prev, [wsId]: count })),
+                        setActiveJobsByWorkshop(() => (count > 0 ? { [wsId]: count } : {})),
                       onHostRequest: handleHostRequest,
                     }}
                   />
@@ -1041,108 +1245,107 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
       </div>
 
       {/* 全局文件拖拽投递弹窗 */}
-      {dropFiles.length > 0 && (
-        <DemoModalFrame
-          width={440}
-          testId="demo-drop-relay-dialog"
-          ariaLabel={`投递 ${dropFiles.length} 个文件至无界工坊`}
-          clickMaskDismiss={!stagingFiles}
-          onClose={() => {
-            if (!stagingFiles) setDropFiles([]);
-          }}
-          header={
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <div className="text-[14px] font-bold">
-                  {stagingFiles ? "正在暂存文件..." : `投递 ${dropFiles.length} 个文件至无界工坊`}
-                </div>
-                <div className="mt-0.5 truncate text-[11px]" style={{ color: "var(--demo-tertiary)" }}>
-                  {dropFiles.map((f) => f.name).join("、")}
-                </div>
+      <DemoModalFrame
+        open={dropFiles.length > 0}
+        width={440}
+        testId="demo-drop-relay-dialog"
+        ariaLabel={`投递 ${dropFiles.length} 个文件至无界工坊`}
+        clickMaskDismiss={!stagingFiles}
+        onClose={() => {
+          if (!stagingFiles) setDropFiles([]);
+        }}
+        header={
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-[14px] font-bold">
+                {stagingFiles ? "正在暂存文件..." : `投递 ${dropFiles.length} 个文件至无界工坊`}
               </div>
+              <div className="mt-0.5 truncate text-[11px]" style={{ color: "var(--demo-tertiary)" }}>
+                {dropFiles.map((f) => f.name).join("、")}
+              </div>
+            </div>
+            <button
+              type="button"
+              aria-label="关闭投递弹窗"
+              disabled={stagingFiles}
+              onClick={() => setDropFiles([])}
+              className="demo-hover-btn inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] disabled:cursor-not-allowed disabled:opacity-45"
+              style={{ color: "var(--demo-muted)" }}
+            >
+              <X size={15} />
+            </button>
+          </div>
+        }
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={stagingFiles}
+              onClick={() => setDropFiles([])}
+              className="demo-hover-btn box-border inline-flex h-8 items-center justify-center rounded-[8px] border px-3.5 text-[12px] font-medium disabled:cursor-not-allowed disabled:opacity-45"
+              style={{
+                borderColor: "var(--demo-border)",
+                backgroundColor: "var(--demo-surface)",
+                color: "var(--demo-text)",
+              }}
+            >
+              取消
+            </button>
+            {isMounted && paused && (
               <button
                 type="button"
-                aria-label="关闭投递弹窗"
-                disabled={stagingFiles}
-                onClick={() => setDropFiles([])}
-                className="demo-hover-btn inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] disabled:cursor-not-allowed disabled:opacity-45"
-                style={{ color: "var(--demo-muted)" }}
-              >
-                <X size={15} />
-              </button>
-            </div>
-          }
-          footer={
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                disabled={stagingFiles}
-                onClick={() => setDropFiles([])}
-                className="demo-hover-btn box-border inline-flex h-8 items-center justify-center rounded-[8px] border px-3.5 text-[12px] font-medium disabled:cursor-not-allowed disabled:opacity-45"
+                data-testid="demo-drop-resume-btn"
+                onClick={handleResume}
+                className="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] px-3.5 text-[12px] font-semibold transition-opacity hover:opacity-90"
                 style={{
-                  borderColor: "var(--demo-border)",
-                  backgroundColor: "var(--demo-surface)",
-                  color: "var(--demo-text)",
+                  backgroundColor: "var(--demo-accent-solid-bg)",
+                  color: "var(--demo-accent-solid-fg)",
                 }}
               >
-                取消
+                <Play size={12} />
+                立即恢复
               </button>
-              {isMounted && paused && (
-                <button
-                  type="button"
-                  data-testid="demo-drop-resume-btn"
-                  onClick={handleResume}
-                  className="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] px-3.5 text-[12px] font-semibold transition-opacity hover:opacity-90"
-                  style={{
-                    backgroundColor: "var(--demo-accent-solid-bg)",
-                    color: "var(--demo-accent-solid-fg)",
-                  }}
-                >
-                  <Play size={12} />
-                  立即恢复
-                </button>
-              )}
-            </div>
-          }
-        >
-          <div className="flex flex-col gap-2">
-            {isMounted && paused ? (
-              <div
-                className="rounded-[10px] border px-3 py-3 text-[12px] leading-relaxed"
-                style={{
-                  borderColor: "var(--demo-border)",
-                  backgroundColor: "var(--demo-warning-bg)",
-                  color: "var(--demo-warning-fg)",
-                }}
-              >
-                无界扩展已暂停，恢复后即可投递处理。
-              </div>
-            ) : dropSuggestions.length === 0 ? (
-              <div className="text-[12px]" style={{ color: "var(--demo-muted)" }}>
-                暂无匹配的已挂载无界工坊（请先挂载并启动无界扩展）
-              </div>
-            ) : (
-              dropSuggestions.map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  disabled={stagingFiles}
-                  onClick={() => void relayDroppedFiles(s.targetWorkshopId, s.subTab)}
-                  className="demo-hover-btn rounded-[10px] border p-3 text-left disabled:cursor-not-allowed disabled:opacity-55"
-                  style={{ borderColor: "var(--demo-border)" }}
-                >
-                  <div className="text-[12px] font-semibold">
-                    {stagingFiles ? "正在暂存文件..." : s.title}
-                  </div>
-                  <div className="mt-0.5 text-[11px]" style={{ color: "var(--demo-muted)" }}>
-                    {s.subtitle}
-                  </div>
-                </button>
-              ))
             )}
           </div>
-        </DemoModalFrame>
-      )}
+        }
+      >
+        <div className="flex flex-col gap-2">
+          {isMounted && paused ? (
+            <div
+              className="rounded-[10px] border px-3 py-3 text-[12px] leading-relaxed"
+              style={{
+                borderColor: "var(--demo-border)",
+                backgroundColor: "var(--demo-warning-bg)",
+                color: "var(--demo-warning-fg)",
+              }}
+            >
+              无界扩展已暂停，恢复后即可投递处理。
+            </div>
+          ) : dropSuggestions.length === 0 ? (
+            <div className="text-[12px]" style={{ color: "var(--demo-muted)" }}>
+              暂无匹配的已挂载无界工坊（请先挂载并启动无界扩展）
+            </div>
+          ) : (
+            dropSuggestions.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                disabled={stagingFiles}
+                onClick={() => void relayDroppedFiles(s.targetWorkshopId, s.subTab)}
+                className="demo-hover-btn rounded-[10px] border p-3 text-left disabled:cursor-not-allowed disabled:opacity-55"
+                style={{ borderColor: "var(--demo-border)" }}
+              >
+                <div className="text-[12px] font-semibold">
+                  {stagingFiles ? "正在暂存文件..." : s.title}
+                </div>
+                <div className="mt-0.5 text-[11px]" style={{ color: "var(--demo-muted)" }}>
+                  {s.subtitle}
+                </div>
+              </button>
+            ))
+          )}
+        </div>
+      </DemoModalFrame>
 
       <DemoRemoteEndpointDialog
         open={showRemoteForm}

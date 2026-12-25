@@ -40,17 +40,33 @@ type Reporter func(progress int, stage string, detail string)
 // Runner 为后台任务执行函数签名，返回可选产物路径。
 type Runner func(ctx context.Context, report Reporter) (outputPath string, err error)
 
+const (
+	defaultProgressThrottle    = 200 * time.Millisecond
+	defaultProgressDeltaThresh = 5
+)
+
+type jobEmitState struct {
+	at       time.Time
+	progress int
+	status   string
+	stage    string
+	detail   string
+}
+
 // Manager 管理有界并发后台任务队列、取消控制与实时事件广播。
 type Manager struct {
-	mu          sync.Mutex
-	store       *persistence.Store
-	onBroadcast func(topic string, payload any)
-	records     []JobRecord
-	cancels     map[string]context.CancelFunc
-	sem         chan struct{}
-	wg          sync.WaitGroup
-	rootCtx     context.Context
-	rootCancel  context.CancelFunc
+	mu               sync.Mutex
+	store            *persistence.Store
+	onBroadcast      func(topic string, payload any)
+	records          []JobRecord
+	cancels          map[string]context.CancelFunc
+	lastEmit         map[string]jobEmitState
+	progressThrottle time.Duration
+	progressDelta    int
+	sem              chan struct{}
+	wg               sync.WaitGroup
+	rootCtx          context.Context
+	rootCancel       context.CancelFunc
 }
 
 func NewManager(store *persistence.Store, maxConcurrent int, onBroadcast func(topic string, payload any)) *Manager {
@@ -59,12 +75,15 @@ func NewManager(store *persistence.Store, maxConcurrent int, onBroadcast func(to
 	}
 	rootCtx, rootCancel := context.WithCancel(context.Background())
 	m := &Manager{
-		store:       store,
-		onBroadcast: onBroadcast,
-		cancels:     make(map[string]context.CancelFunc),
-		sem:         make(chan struct{}, maxConcurrent),
-		rootCtx:     rootCtx,
-		rootCancel:  rootCancel,
+		store:            store,
+		onBroadcast:      onBroadcast,
+		cancels:          make(map[string]context.CancelFunc),
+		lastEmit:         make(map[string]jobEmitState),
+		progressThrottle: defaultProgressThrottle,
+		progressDelta:    defaultProgressDeltaThresh,
+		sem:              make(chan struct{}, maxConcurrent),
+		rootCtx:          rootCtx,
+		rootCancel:       rootCancel,
 	}
 	m.loadHistory()
 	return m
@@ -109,6 +128,13 @@ func (m *Manager) Submit(kind, title string, runner Runner) JobRecord {
 	m.records = append([]JobRecord{rec}, m.records...)
 	m.trimRecordsLocked(100)
 	m.cancels[rec.ID] = cancel
+	m.lastEmit[rec.ID] = jobEmitState{
+		at:       time.Now(),
+		progress: rec.Progress,
+		status:   rec.Status,
+		stage:    rec.Stage,
+		detail:   rec.Detail,
+	}
 	m.mu.Unlock()
 
 	m.persistRecord(rec)
@@ -120,6 +146,7 @@ func (m *Manager) Submit(kind, title string, runner Runner) JobRecord {
 		defer func() {
 			m.mu.Lock()
 			delete(m.cancels, rec.ID)
+			delete(m.lastEmit, rec.ID)
 			m.mu.Unlock()
 			cancel()
 		}()
@@ -224,9 +251,11 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 }
 
 func (m *Manager) update(id, status string, progress int, stage, detail string) {
+	now := time.Now()
 	m.mu.Lock()
 	var updated JobRecord
 	found := false
+	shouldEmit := false
 	for i := range m.records {
 		if m.records[i].ID == id {
 			m.records[i].Status = status
@@ -237,14 +266,37 @@ func (m *Manager) update(id, status string, progress int, stage, detail string) 
 			if detail != "" {
 				m.records[i].Detail = detail
 			}
-			m.records[i].UpdatedAt = time.Now().UnixMilli()
+			m.records[i].UpdatedAt = now.UnixMilli()
 			updated = m.records[i]
 			found = true
+
+			prev, hasPrev := m.lastEmit[id]
+			sameMeta := hasPrev &&
+				prev.status == updated.Status &&
+				prev.stage == updated.Stage &&
+				prev.detail == updated.Detail
+			delta := updated.Progress - prev.progress
+			if delta < 0 {
+				delta = -delta
+			}
+			if !sameMeta ||
+				updated.Progress >= 100 ||
+				now.Sub(prev.at) >= m.progressThrottle ||
+				delta >= m.progressDelta {
+				m.lastEmit[id] = jobEmitState{
+					at:       now,
+					progress: updated.Progress,
+					status:   updated.Status,
+					stage:    updated.Stage,
+					detail:   updated.Detail,
+				}
+				shouldEmit = true
+			}
 			break
 		}
 	}
 	m.mu.Unlock()
-	if found {
+	if found && shouldEmit {
 		m.persistRecord(updated)
 		m.emitUpdate(updated)
 	}
@@ -265,6 +317,7 @@ func (m *Manager) finish(id, status string, progress int, stage, outputPath, err
 			m.records[i].ErrorMessage = errMsg
 			m.records[i].UpdatedAt = time.Now().UnixMilli()
 			updated = m.records[i]
+			delete(m.lastEmit, id)
 			found = true
 			break
 		}

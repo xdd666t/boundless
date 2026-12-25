@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"filippo.io/age"
+	"github.com/xdd666t/boundless/backend/internal/core/persistence"
 )
 
 type AgeCryptoResult struct {
@@ -51,6 +52,10 @@ func EncryptFileAge(inputPath, outputPath, passphrase string) (AgeCryptoResult, 
 	} else {
 		outPath = filepath.Clean(outPath)
 	}
+	if persistence.IsSameFilePath(cleanIn, outPath) {
+		return AgeCryptoResult{}, fmt.Errorf("输出路径不能与源文件相同，已拒绝覆写源文件")
+	}
+	outPath = persistence.DeduplicatePath(outPath)
 	if err = os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
 		return AgeCryptoResult{}, fmt.Errorf("创建输出目录失败: %w", err)
 	}
@@ -94,7 +99,8 @@ func EncryptFileAge(inputPath, outputPath, passphrase string) (AgeCryptoResult, 
 	}
 	_ = inFile.Close()
 	inClosed = true
-	if err = os.Rename(tmpPath, outPath); err != nil {
+	outPath = persistence.DeduplicatePath(outPath)
+	if err = persistence.RenameFileAtomic(tmpPath, outPath); err != nil {
 		return AgeCryptoResult{}, err
 	}
 	cleanup = false
@@ -159,6 +165,10 @@ func DecryptFileAge(inputPath, outputPath, passphrase string) (AgeCryptoResult, 
 	} else {
 		outPath = filepath.Clean(outPath)
 	}
+	if persistence.IsSameFilePath(cleanIn, outPath) {
+		return AgeCryptoResult{}, fmt.Errorf("输出路径不能与密文文件相同，已拒绝覆写源文件")
+	}
+	outPath = persistence.DeduplicatePath(outPath)
 	if err = os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
 		return AgeCryptoResult{}, fmt.Errorf("创建输出目录失败: %w", err)
 	}
@@ -188,7 +198,8 @@ func DecryptFileAge(inputPath, outputPath, passphrase string) (AgeCryptoResult, 
 	}
 	_ = inFile.Close()
 	inClosed = true
-	if err = os.Rename(tmpPath, outPath); err != nil {
+	outPath = persistence.DeduplicatePath(outPath)
+	if err = persistence.RenameFileAtomic(tmpPath, outPath); err != nil {
 		return AgeCryptoResult{}, err
 	}
 	cleanup = false

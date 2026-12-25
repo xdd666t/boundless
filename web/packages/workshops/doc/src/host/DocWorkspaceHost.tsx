@@ -467,6 +467,7 @@ export const DocWorkspaceHost: React.FC = () => {
 
           <button
             type="button"
+            data-testid="doc-footer-tray-btn"
             onClick={ctrl.nav.openFileTray}
             onDragEnter={(e) => {
               if (!isNativeFileDrag(e)) return;
@@ -485,14 +486,24 @@ export const DocWorkspaceHost: React.FC = () => {
               if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setTrayDropActive(false);
             }}
             onDrop={(e) => void handleFooterTrayDrop(e)}
-            title="打开全局文件暂存箱（支持直接拖入本地文件）"
+            title={
+              ctrl.nav.canOpenFileTray !== false
+                ? "打开全局文件暂存箱（支持直接拖入本地文件）"
+                : "本工坊暂存文件（支持直接拖入本地文件）"
+            }
             className={cn(
               "inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-0.5 text-2xs font-medium transition-colors",
               trayDropActive ? "bg-accent-soft text-accent-ink ring-2 ring-accent" : "text-ink-muted hover:bg-surface-hover hover:text-ink",
             )}
           >
             <Inbox className="h-3.5 w-3.5 text-accent-ink" />
-            <span>{trayDropActive ? "释放入暂存箱" : `全局暂存箱 ${Math.max(ctrl.nav.fileTray.length, ctrl.localTrayItems.length)}`}</span>
+            <span>
+              {trayDropActive
+                ? "释放入暂存"
+                : ctrl.nav.canOpenFileTray !== false
+                  ? `全局暂存箱 ${Math.max(ctrl.nav.fileTray.length, ctrl.localTrayItems.length)}`
+                  : `本工坊暂存 ${ctrl.localTrayItems.length}`}
+            </span>
           </button>
         </WorkspaceFooterBar>
       </main>

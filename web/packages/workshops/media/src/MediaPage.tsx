@@ -1,6 +1,12 @@
-import React, { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Cpu, Download, Film, Layers, Mic } from "lucide-react";
-import { useAppEnvironment, useAvailabilityQuery, useTraceState } from "@boundless/workshop-sdk";
+import {
+  classifyFileExt,
+  isNativeFileDrag,
+  useAppEnvironment,
+  useAvailabilityQuery,
+  useTraceState,
+} from "@boundless/workshop-sdk";
 import { MediaTraceKeys } from "./generated/traceKeys";
 import type { LocalFileRef } from "@boundless/workshop-sdk";
 import { MainRouteIds, useMoteNavigation } from "@boundless/workshop-sdk";
@@ -67,6 +73,10 @@ export const MediaPage: React.FC = () => {
   });
   const avail = availQuery.data ?? DEFAULT_AVAIL;
   const [files, setFiles] = useState<LocalFileRef[]>([]);
+  const filesRef = useRef<LocalFileRef[]>([]);
+  filesRef.current = files;
+  const dragDepthRef = useRef(0);
+  const [dropActive, setDropActive] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const [lastOutput, setLastOutput] = useState<LocalFileRef | null>(null);
   const [ytInitialUrl, setYtInitialUrl] = useState("");
@@ -126,6 +136,41 @@ export const MediaPage: React.FC = () => {
     }
   }, [nav, nav.pendingRelay, files]);
 
+  const appendMediaRefs = useCallback(
+    (refs: readonly LocalFileRef[]) => {
+      if (refs.length === 0) return;
+      const cur = filesRef.current;
+      const seen = new Set(cur.map((f) => f.token));
+      const added = refs.filter((f) => !seen.has(f.token));
+      const next = [...cur, ...added];
+      filesRef.current = next;
+      setFiles(next);
+      if (cur.length === 0) {
+        setActiveIndex(0);
+      } else if (added.length > 0) {
+        setActiveIndex(cur.length);
+      }
+      if (nav.canOpenFileTray !== false) {
+        nav.addToFileTray(refs, "音视频工坊");
+      }
+    },
+    [nav],
+  );
+
+  useEffect(() => {
+    if (!dropActive) return;
+    const resetDrop = () => {
+      dragDepthRef.current = 0;
+      setDropActive(false);
+    };
+    window.addEventListener("dragend", resetDrop);
+    window.addEventListener("drop", resetDrop);
+    return () => {
+      window.removeEventListener("dragend", resetDrop);
+      window.removeEventListener("drop", resetDrop);
+    };
+  }, [dropActive]);
+
   const handleAddMediaFiles = async () => {
     if (!nativeBackend) {
       showMoteToast("当前为纯 Web 模式，该操作需连接本地引擎后使用");
@@ -139,21 +184,70 @@ export const MediaPage: React.FC = () => {
       if (res.paths.length > 0) {
         const refs = await env.backend.registerLocalFiles(res.paths);
         if (refs.length > 0) {
-          const seen = new Set(files.map((f) => f.token));
-          const added = refs.filter((f) => !seen.has(f.token));
-          const next = [...files, ...added];
-          setFiles(next);
-          if (files.length === 0) {
-            setActiveIndex(0);
-          } else if (added.length > 0) {
-            setActiveIndex(files.length);
-          }
-          nav.addToFileTray(refs, "音视频工坊");
+          appendMediaRefs(refs);
         }
       }
     } catch {
       showMoteToast("未能打开本地文件选择器，请重试或拖入音视频文件");
     }
+  };
+
+  const handleDragEnter = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!isNativeFileDrag(e) || e.defaultPrevented) return;
+    e.preventDefault();
+    dragDepthRef.current += 1;
+    setDropActive(true);
+  };
+
+  const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!isNativeFileDrag(e) || e.defaultPrevented) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = nativeBackend ? "copy" : "none";
+  };
+
+  const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!isNativeFileDrag(e)) return;
+    e.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setDropActive(false);
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    if (e.defaultPrevented || !isNativeFileDrag(e)) return;
+    e.preventDefault();
+    dragDepthRef.current = 0;
+    setDropActive(false);
+    if (!nativeBackend) {
+      showMoteToast("纯 Web 模式无法直接处理本地音视频，请连接本地引擎", { tone: "warning" });
+      return;
+    }
+    const dropped = Array.from(e.dataTransfer?.files ?? []);
+    if (dropped.length === 0) return;
+    const supported = dropped.filter((f) => {
+      const kind = classifyFileExt(f.name);
+      return kind === "video" || kind === "audio";
+    });
+    const skipped = dropped.length - supported.length;
+    if (supported.length === 0) {
+      showMoteToast("未检测到支持的音视频文件（如 MP4/MKV/MOV/MP3/WAV）", { tone: "warning" });
+      return;
+    }
+    void Promise.all(supported.map((f) => env.backend.stageFile(f)))
+      .then((refs) => {
+        appendMediaRefs(refs);
+        if (skipped > 0) {
+          showMoteToast(`已拖入导入 ${refs.length} 个音视频文件，跳过 ${skipped} 个不支持文件`, {
+            tone: "warning",
+          });
+        } else {
+          showMoteToast(`已拖入导入 ${refs.length} 个音视频文件`, { tone: "success" });
+        }
+      })
+      .catch((err) => {
+        showMoteToast(err instanceof Error ? err.message : "拖入音视频文件失败，请重试", {
+          tone: "error",
+        });
+      });
   };
 
   const removeFile = (token: string) => {
@@ -177,7 +271,28 @@ export const MediaPage: React.FC = () => {
   ];
 
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden">
+    <div
+      data-testid="media-page-root"
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+      className="relative flex h-full w-full flex-col overflow-hidden"
+    >
+      {dropActive && (
+        <div
+          className="pointer-events-none absolute inset-2 z-40 flex items-center justify-center rounded-2xl border-2 border-dashed text-xs font-medium backdrop-blur-[1px]"
+          style={{
+            borderColor: nativeBackend ? "var(--mote-accent)" : "var(--mote-warning)",
+            backgroundColor: nativeBackend ? "var(--mote-accent-soft)" : "var(--mote-warning-soft)",
+            color: nativeBackend ? "var(--mote-accent-text)" : "var(--mote-text-primary)",
+          }}
+        >
+          {nativeBackend
+            ? "松开即可导入本地音视频文件"
+            : "纯 Web 模式无法直接处理本地音视频，请连接本地引擎"}
+        </div>
+      )}
       <div
         data-testid="media-topbar"
         className="flex h-12 shrink-0 flex-nowrap items-center justify-between gap-2 overflow-x-auto px-3 sm:px-4"

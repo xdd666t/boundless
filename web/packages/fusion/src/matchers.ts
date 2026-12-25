@@ -274,16 +274,23 @@ export function sniffBoundlessSmartText(
     });
   }
 
-  if (/^[a-zA-Z]:\\[^\n<>|"?*]+$/.test(text)) {
+  const isWinAbsPath = /^[a-zA-Z]:\\[^\n<>|"?*]+$/.test(text);
+  const isPosixAbsPath =
+    /^\/(?!\/)[^\n\r\0]+$/.test(text) &&
+    !text.includes("://") &&
+    /\/[^/\n\r\0]+\.[A-Za-z0-9]{1,10}$/.test(text);
+  if (isWinAbsPath || isPosixAbsPath) {
     const kind = classifyBoundlessFileExt(text);
     const targetWs =
-      kind === "image"
-        ? presets.get("path-image")
-        : kind === "pdf" || kind === "office"
-          ? presets.get("path-doc")
-          : kind === "video" || kind === "audio"
-            ? presets.get("path-media")
-            : presets.get("path-other");
+      isPosixAbsPath && kind === "other"
+        ? undefined
+        : kind === "image"
+          ? presets.get("path-image")
+          : kind === "pdf" || kind === "office"
+            ? presets.get("path-doc")
+            : kind === "video" || kind === "audio"
+              ? presets.get("path-media")
+              : presets.get("path-other");
     if (targetWs) {
       hits.push({
         id: `sniff-path-${targetWs}`,

@@ -20,6 +20,7 @@ const (
 	maxRegisteredLocalFiles = 512
 	maxStageUploadBytes     = 512 * 1024 * 1024 // 512 MB per staged file
 	maxStagedFileAge        = 24 * time.Hour
+	stagedCleanupInterval   = time.Hour
 	jsonContentTypeUTF8     = "application/json; charset=utf-8"
 )
 
@@ -42,24 +43,48 @@ type localFileEntry struct {
 
 // LocalFileRegistry 维护不透明 192-bit 随机令牌与本地白名单路径的有界映射。
 type LocalFileRegistry struct {
-	mu       sync.RWMutex
-	byToken  map[string]string
-	byPath   map[string]string
-	order    []localFileEntry
-	stageDir string
+	mu            sync.RWMutex
+	byToken       map[string]string
+	byPath        map[string]string
+	order         []localFileEntry
+	stageDir      string
+	lastCleanupAt time.Time
+	nowFn         func() time.Time
 }
 
 func NewLocalFileRegistry(stageDir string) *LocalFileRegistry {
 	cleanStageDir := strings.TrimSpace(stageDir)
+	now := time.Now()
 	if cleanStageDir != "" {
-		cleanupExpiredStagedFiles(cleanStageDir, maxStagedFileAge, time.Now())
+		cleanupExpiredStagedFiles(cleanStageDir, maxStagedFileAge, now)
 	}
 	return &LocalFileRegistry{
-		byToken:  make(map[string]string),
-		byPath:   make(map[string]string),
-		order:    make([]localFileEntry, 0, 64),
-		stageDir: cleanStageDir,
+		byToken:       make(map[string]string),
+		byPath:        make(map[string]string),
+		order:         make([]localFileEntry, 0, 64),
+		stageDir:      cleanStageDir,
+		lastCleanupAt: now,
+		nowFn:         time.Now,
 	}
+}
+
+func (r *LocalFileRegistry) maybeCleanupExpired(stageDir string) {
+	if r == nil || strings.TrimSpace(stageDir) == "" {
+		return
+	}
+	r.mu.Lock()
+	nowFn := r.nowFn
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	now := nowFn()
+	if !r.lastCleanupAt.IsZero() && now.Sub(r.lastCleanupAt) < stagedCleanupInterval {
+		r.mu.Unlock()
+		return
+	}
+	r.lastCleanupAt = now
+	r.mu.Unlock()
+	cleanupExpiredStagedFiles(stageDir, maxStagedFileAge, now)
 }
 
 func isStrictChildOfDir(dir, target string) bool {
@@ -228,6 +253,7 @@ func (s *IPCServer) handleStageFile(w http.ResponseWriter, r *http.Request) {
 		writeStageJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.fileRegistry.maybeCleanupExpired(stageDir)
 
 	var src io.Reader
 	var fileName string

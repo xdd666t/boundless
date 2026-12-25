@@ -233,7 +233,7 @@ export const SherpaStudioTab: React.FC<{
                   icon={<Cpu size={12} />}
                   onClick={() => nav.navigate(MainRouteIds.engines, { highlightEngineId: "sherpa-onnx" })}
                 >
-                  安装 Sherpa-ONNX 引擎
+                  前往引擎中心安装 Sherpa-ONNX
                 </MoteButton>
               )}
               {nativeBackend && !avail.senseVoiceReady && (
@@ -372,12 +372,31 @@ export const SherpaStudioTab: React.FC<{
           <OutputActionBar
             file={lastOutput}
             summary="最近导出/处理产物已就绪"
-            onShowInFolder={() => void env.backend.call("host.showInFolder", { path: lastOutput.path })}
-            onSaveAs={() => void env.backend.call("host.saveFileAs", { sourcePath: lastOutput.path, title: "另存产物" })}
-            onPinToTray={() => {
-              nav.addToFileTray([lastOutput], "音视频工坊");
-              showMoteToast("已存入跨工坊暂存箱");
-            }}
+            onShowInFolder={() =>
+              void env.backend.call("host.showInFolder", { path: lastOutput.path }).catch((err) => {
+                showMoteToast(err instanceof Error ? err.message : "定位输出目录失败", { tone: "error" });
+              })
+            }
+            onSaveAs={() =>
+              void env.backend
+                .call("host.saveFileAs", { sourcePath: lastOutput.path, title: "另存产物" })
+                .then((res) => {
+                  if (res?.savedPath) {
+                    showMoteToast(`已另存至 ${res.savedPath}`, { tone: "success" });
+                  }
+                })
+                .catch((err) => {
+                  showMoteToast(err instanceof Error ? err.message : "另存产物失败", { tone: "error" });
+                })
+            }
+            onPinToTray={
+              nav.canOpenFileTray !== false
+                ? () => {
+                    nav.addToFileTray([lastOutput], "音视频工坊");
+                    showMoteToast("已存入跨工坊暂存箱");
+                  }
+                : undefined
+            }
           />
         ) : undefined
       }
@@ -425,8 +444,30 @@ export const SherpaStudioTab: React.FC<{
                 disabled={segments.length === 0}
                 onClick={() => {
                   const full = segments.map((s) => s.text).join("\n");
-                  void env.backend.call("host.writeClipboard", { text: full }).catch(() => navigator.clipboard?.writeText(full));
-                  showMoteToast("已复制全文文本");
+                  void (async () => {
+                    let copied = false;
+                    try {
+                      await env.backend.call("host.writeClipboard", { text: full });
+                      copied = true;
+                    } catch {
+                      if (
+                        typeof navigator !== "undefined" &&
+                        typeof navigator.clipboard?.writeText === "function"
+                      ) {
+                        try {
+                          await navigator.clipboard.writeText(full);
+                          copied = true;
+                        } catch {
+                          copied = false;
+                        }
+                      }
+                    }
+                    if (copied) {
+                      showMoteToast("已复制全文文本", { tone: "success" });
+                    } else {
+                      showMoteToast("复制剪贴板失败，请手动复制", { tone: "error" });
+                    }
+                  })();
                 }}
               >
                 复制全文

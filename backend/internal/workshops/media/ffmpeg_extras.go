@@ -198,6 +198,13 @@ func (r *Runtime) SubmitConcatVideos(req ConcatRequest) (jobs.JobRecord, error) 
 	return r.jobManager.Submit("media.concat", fmt.Sprintf("视频拼接 (%d 段)", len(cleaned)), func(ctx context.Context, report jobs.Reporter) (string, error) {
 		_ = os.MkdirAll(filepath.Dir(outPath), 0o755)
 		outPath = deduplicateMediaPath(outPath)
+		tmpOut := prepareFFmpegTempPath(outPath)
+		committed := false
+		defer func() {
+			if !committed {
+				_ = os.Remove(tmpOut)
+			}
+		}()
 		tmpRoot := r.ensureTempDir()
 		probes := make([]MediaProbeResult, len(cleaned))
 		totalDur := 0.0
@@ -240,26 +247,43 @@ func (r *Runtime) SubmitConcatVideos(req ConcatRequest) (jobs.JobRecord, error) 
 			defer func() { _ = os.Remove(listFile) }()
 
 			report(15, "无损合并分段流", fmt.Sprintf("%d 个片段", len(cleaned)))
-			args := []string{"-n", "-hide_banner", "-progress", "pipe:1", "-nostats", "-f", "concat", "-safe", "0", "-i", listFile, "-c", "copy", outPath}
+			args := []string{"-n", "-hide_banner", "-progress", "pipe:1", "-nostats", "-f", "concat", "-safe", "0", "-i", listFile, "-c", "copy", tmpOut}
 			out, err := runConcat(args)
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
 			if err != nil {
 				return "", fmt.Errorf("拼接失败（若编码参数不同请勾选「统一重编码合并」）: %w (%s)", err, tailLine(out))
 			}
-			return outPath, nil
+			finalOut, commitErr := commitFFmpegTempFile(tmpOut, outPath)
+			if commitErr != nil {
+				return "", commitErr
+			}
+			committed = true
+			return finalOut, nil
 		}
 
 		report(10, "统一格式重编码合并", fmt.Sprintf("%d 个片段", len(cleaned)))
-		args := buildReencodeConcatArgs(cleaned, probes, outPath, "auto", hwList)
+		args := buildReencodeConcatArgs(cleaned, probes, tmpOut, "auto", hwList)
 		out, err := runConcat(args)
 		if err != nil && isHardwareEncoderArgs(args) && ctx.Err() == nil {
+			_ = os.Remove(tmpOut)
 			report(15, "硬编失败，回退 CPU 统一合并", fmt.Sprintf("%d 个片段", len(cleaned)))
-			args = buildReencodeConcatArgs(cleaned, probes, outPath, "cpu", nil)
+			args = buildReencodeConcatArgs(cleaned, probes, tmpOut, "cpu", nil)
 			out, err = runConcat(args)
+		}
+		if ctx.Err() != nil {
+			return "", ctx.Err()
 		}
 		if err != nil {
 			return "", fmt.Errorf("统一重编码拼接失败: %w (%s)", err, tailLine(out))
 		}
-		return outPath, nil
+		finalOut, commitErr := commitFFmpegTempFile(tmpOut, outPath)
+		if commitErr != nil {
+			return "", commitErr
+		}
+		committed = true
+		return finalOut, nil
 	}), nil
 }
 
@@ -383,6 +407,13 @@ func (r *Runtime) SubmitBurnSubtitle(req BurnSubtitleRequest) (jobs.JobRecord, e
 	return r.jobManager.Submit("media.burnSubtitle", "压制字幕 · "+filepath.Base(vidPath), func(ctx context.Context, report jobs.Reporter) (string, error) {
 		_ = os.MkdirAll(filepath.Dir(outPath), 0o755)
 		outPath = deduplicateMediaPath(outPath)
+		tmpOut := prepareFFmpegTempPath(outPath)
+		committed := false
+		defer func() {
+			if !committed {
+				_ = os.Remove(tmpOut)
+			}
+		}()
 		tmpRoot := r.ensureTempDir()
 		subPath := ""
 		if rawSubPath != "" {
@@ -440,7 +471,7 @@ func (r *Runtime) SubmitBurnSubtitle(req BurnSubtitleRequest) (jobs.JobRecord, e
 				if supportsFastStart(outPath) {
 					args = append(args, "-movflags", "+faststart")
 				}
-				return append(args, outPath)
+				return append(args, tmpOut)
 			}
 			subCodec := "mov_text"
 			if strings.EqualFold(filepath.Ext(outPath), ".mkv") {
@@ -450,7 +481,7 @@ func (r *Runtime) SubmitBurnSubtitle(req BurnSubtitleRequest) (jobs.JobRecord, e
 				"-n", "-hide_banner", "-progress", "pipe:1", "-nostats",
 				"-i", vidPath, "-i", subPath,
 				"-map", "0:v?", "-map", "0:a?", "-map", "1:0",
-				"-c:v", "copy", "-c:a", "copy", "-c:s", subCodec, outPath,
+				"-c:v", "copy", "-c:a", "copy", "-c:s", subCodec, tmpOut,
 			}
 		}
 
@@ -476,12 +507,21 @@ func (r *Runtime) SubmitBurnSubtitle(req BurnSubtitleRequest) (jobs.JobRecord, e
 		args := buildSubArgs("auto")
 		out, err := runSub(args)
 		if err != nil && req.HardBurn && isHardwareEncoderArgs(args) && ctx.Err() == nil {
+			_ = os.Remove(tmpOut)
 			report(15, "硬编失败，回退 CPU 烧录字幕", filepath.Base(vidPath))
 			out, err = runSub(buildSubArgs("cpu"))
+		}
+		if ctx.Err() != nil {
+			return "", ctx.Err()
 		}
 		if err != nil {
 			return "", fmt.Errorf("字幕压制失败: %w (%s)", err, tailLine(out))
 		}
-		return outPath, nil
+		finalOut, commitErr := commitFFmpegTempFile(tmpOut, outPath)
+		if commitErr != nil {
+			return "", commitErr
+		}
+		committed = true
+		return finalOut, nil
 	}), nil
 }

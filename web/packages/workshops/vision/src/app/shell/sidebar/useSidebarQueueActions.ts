@@ -96,8 +96,9 @@ export function useSidebarQueueActions() {
         restorePristineSource(id);
         pushToast(`已恢复最初原图「${origName}」`, 'success');
       },
-      onPinToFileTray: extras
-        ? (asset: ImageAsset) => {
+      onPinToFileTray:
+        extras && extras.canOpenFileTray !== false
+          ? (asset: ImageAsset) => {
             const { pushToast } = pictureStore.getState();
             void extras
               .pinToFileTray([buildRelayItem(asset)])

@@ -43,6 +43,7 @@ export interface SaveFileDialogOptions {
   defaultFileName?: string;
   filters?: DialogFilter[];
   content: Uint8Array | string;
+  onDownloadFallback?: (fileName: string) => void;
 }
 
 export interface BatchExportFileItem {
@@ -50,10 +51,17 @@ export interface BatchExportFileItem {
   content: Uint8Array | string;
 }
 
+export interface BatchExportFailedItem {
+  fileName: string;
+  reason: string;
+}
+
 export interface BatchExportResult {
   directory: string;
   savedCount: number;
   files: string[];
+  savedFileNames?: string[];
+  failedItems?: BatchExportFailedItem[];
 }
 
 export interface PluginLaunchContext {

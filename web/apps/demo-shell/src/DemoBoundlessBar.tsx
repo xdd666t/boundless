@@ -25,6 +25,7 @@ import {
   DEFAULT_WEB_DEV_ENDPOINT,
   formatConnectionError,
   inferConnectionMode,
+  isAuthConnectionError,
   modeShortLabel,
   type DemoUpdateStatus,
 } from "./demoTypes";
@@ -61,6 +62,8 @@ export interface DemoBoundlessBarProps {
   readonly onPause: () => void;
   readonly onResume: () => void;
   readonly onReconnect: () => void;
+  readonly onRetryConnection: () => void;
+  readonly onSwitchToLocal: () => void;
   readonly onRequestUninstall: () => void;
 }
 
@@ -89,6 +92,8 @@ export const DemoBoundlessBar: React.FC<DemoBoundlessBarProps> = ({
   onPause,
   onResume,
   onReconnect,
+  onRetryConnection,
+  onSwitchToLocal,
   onRequestUninstall,
 }) => {
   const isMounted = snapshot.status === "mounted" && snapshot.manifest !== null;
@@ -453,20 +458,79 @@ export const DemoBoundlessBar: React.FC<DemoBoundlessBarProps> = ({
         </div>
       </div>
 
-      {snapshot.error && !isMounted && !hideErrorBanner ? (
-        <div
-          data-testid="demo-connection-error"
-          className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-[11px]"
-          style={{
-            backgroundColor: "var(--demo-danger-bg)",
-            color: "var(--demo-danger-fg)",
-          }}
-        >
-          <span className="min-w-0 flex-1 truncate">
-            {formatConnectionError(snapshot.error, snapshot.endpoint || endpointDraft)}
-          </span>
-        </div>
-      ) : null}
+      {snapshot.error && !isMounted && !hideErrorBanner ? (() => {
+        const currentTarget = (snapshot.endpoint || endpointDraft).trim();
+        const formattedError = formatConnectionError(snapshot.error, currentTarget);
+        const isAuthError = isAuthConnectionError(snapshot.error);
+        const normalizedTarget = currentTarget.replace(/\/+$/, "").toLowerCase();
+        const canSwitchToLocal = normalizedTarget !== DEFAULT_LOCAL_ENDPOINT.toLowerCase();
+
+        return (
+          <div
+            data-testid="demo-connection-error"
+            className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-[8px] px-2.5 py-2 text-[11px]"
+            style={{
+              backgroundColor: "var(--demo-danger-bg)",
+              color: "var(--demo-danger-fg)",
+            }}
+          >
+            <span
+              title={formattedError}
+              className="min-w-[160px] flex-1 break-words leading-[1.45]"
+            >
+              {formattedError}
+            </span>
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+              {isAuthError ? (
+                <button
+                  type="button"
+                  data-testid="demo-error-fill-token-btn"
+                  disabled={isBusy}
+                  onClick={onOpenRemoteDialog}
+                  className="inline-flex h-6 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-[6px] px-2.5 text-[11px] font-semibold transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-55"
+                  style={{
+                    backgroundColor: "var(--demo-accent-solid-bg)",
+                    color: "var(--demo-accent-solid-fg)",
+                  }}
+                >
+                  填写令牌
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="demo-error-retry-btn"
+                  disabled={isBusy}
+                  onClick={onRetryConnection}
+                  className="demo-hover-btn inline-flex h-6 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-[6px] border px-2.5 text-[11px] font-semibold disabled:cursor-not-allowed disabled:opacity-55"
+                  style={{
+                    borderColor: "color-mix(in srgb, var(--demo-danger-fg) 35%, transparent)",
+                    backgroundColor: "var(--demo-surface)",
+                    color: "var(--demo-danger-fg)",
+                  }}
+                >
+                  重试
+                </button>
+              )}
+              {canSwitchToLocal ? (
+                <button
+                  type="button"
+                  data-testid="demo-error-switch-local-btn"
+                  disabled={isBusy}
+                  onClick={onSwitchToLocal}
+                  className="demo-hover-btn inline-flex h-6 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-[6px] border px-2.5 text-[11px] font-medium disabled:cursor-not-allowed disabled:opacity-55"
+                  style={{
+                    borderColor: "var(--demo-border)",
+                    backgroundColor: "var(--demo-surface)",
+                    color: "var(--demo-text)",
+                  }}
+                >
+                  切回本地引擎
+                </button>
+              ) : null}
+            </div>
+          </div>
+        );
+      })() : null}
     </section>
   );
 };

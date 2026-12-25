@@ -47,17 +47,25 @@ export async function saveBytesWithToast(
   pushToast: ToastFn,
   params: { bytes: Uint8Array; fileName: string; ext: string; successToast?: string }
 ): Promise<boolean> {
+  let viaBrowserDownload = false;
   const saved = await bridge.saveFileDialog({
     title: '保存导出文件',
     defaultFileName: params.fileName,
     filters: [{ name: `${params.ext.toUpperCase()} 文件`, extensions: [params.ext] }],
     content: params.bytes,
+    onDownloadFallback: () => {
+      viaBrowserDownload = true;
+    },
   });
   if (saved) {
-    pushToast(
-      params.successToast ?? `已保存至 ${saved}（${formatBytes(params.bytes.byteLength)}）`,
-      'success'
-    );
+    if (viaBrowserDownload) {
+      pushToast(`已通过浏览器下载 ${saved}`, 'info');
+    } else {
+      pushToast(
+        params.successToast ?? `已保存至 ${saved}（${formatBytes(params.bytes.byteLength)}）`,
+        'success'
+      );
+    }
     return true;
   }
   return false;

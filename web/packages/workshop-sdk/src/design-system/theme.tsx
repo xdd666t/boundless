@@ -25,6 +25,7 @@ export interface MoteThemeState {
   readonly uiScale: number;
   readonly applyAppearance: (patch: {
     themeMode?: MoteThemeMode;
+    resolvedDark?: boolean | null;
     accentColor?: string;
     fontSize?: 14 | 16 | 18;
     uiScale?: number;
@@ -112,6 +113,7 @@ export const MoteThemeProvider: React.FC<{
   children,
 }) => {
   const [themeMode, setThemeMode] = useState<MoteThemeMode>(initialThemeMode);
+  const [resolvedDarkOverride, setResolvedDarkOverride] = useState<boolean | null>(null);
   const [accentColor, setAccentColor] = useState<string>(initialAccentColor);
   const [fontSize, setFontSize] = useState<14 | 16 | 18>(initialFontSize);
   const [uiScale, setUIScale] = useState<number>(initialUIScale);
@@ -128,7 +130,10 @@ export const MoteThemeProvider: React.FC<{
     return () => mq.removeEventListener("change", listener);
   }, []);
 
-  const resolvedDark = themeMode === "dark" || (themeMode === "system" && systemDark);
+  const resolvedDark =
+    resolvedDarkOverride !== null
+      ? resolvedDarkOverride
+      : themeMode === "dark" || (themeMode === "system" && systemDark);
 
   useEffect(() => {
     if (typeof document === "undefined") return;
@@ -186,11 +191,17 @@ export const MoteThemeProvider: React.FC<{
   const applyAppearance = React.useCallback(
     (patch: {
       themeMode?: MoteThemeMode;
+      resolvedDark?: boolean | null;
       accentColor?: string;
       fontSize?: 14 | 16 | 18;
       uiScale?: number;
     }) => {
       if (patch.themeMode !== undefined) setThemeMode(patch.themeMode);
+      if (patch.resolvedDark !== undefined) {
+        setResolvedDarkOverride(patch.resolvedDark);
+      } else if (patch.themeMode !== undefined) {
+        setResolvedDarkOverride(null);
+      }
       if (patch.accentColor !== undefined) setAccentColor(patch.accentColor);
       if (patch.fontSize !== undefined) setFontSize(patch.fontSize);
       if (patch.uiScale !== undefined) setUIScale(patch.uiScale);

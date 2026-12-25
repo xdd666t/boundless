@@ -4,8 +4,9 @@ import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { BoundlessHostClient, type BoundlessManifest } from "@boundless/fusion";
-import { DemoModalFrame } from "../DemoDialogs";
-import { DemoShellApp } from "../DemoShellApp";
+import { DemoModalFrame, DemoRemoteEndpointDialog } from "../DemoDialogs";
+import { DemoPopoverMenu, DemoPopoverMenuItem } from "../DemoPopoverMenu";
+import { DemoShellApp, parseSafeEndpoint } from "../DemoShellApp";
 import { computeAccentSolidTokens, getContrastRatio } from "../demoTypes";
 
 const MOCK_MANIFEST: BoundlessManifest = {
@@ -82,7 +83,7 @@ describe("DemoShellApp 完整交互参考 UI", () => {
     vi.restoreAllMocks();
   });
 
-  it("未挂载态展示精简无界扩展条，支持更多方式菜单与远程表单展开/收起", () => {
+  it("未挂载态展示精简无界扩展条，支持更多方式菜单与远程表单展开/收起", async () => {
     const client = new BoundlessHostClient();
     render(<DemoShellApp client={client} autoConnect={false} />);
 
@@ -99,7 +100,9 @@ describe("DemoShellApp 完整交互参考 UI", () => {
     expect(screen.getByTestId("demo-remote-url-input")).toBeTruthy();
 
     fireEvent.keyDown(screen.getByTestId("demo-remote-form"), { key: "Escape" });
-    expect(screen.queryByTestId("demo-remote-form")).toBeNull();
+    await waitFor(() => {
+      expect(screen.queryByTestId("demo-remote-form")).toBeNull();
+    });
   });
 
   it("已挂载态支持管理菜单按需勾选工坊、暂停/恢复与卸载二次确认", async () => {
@@ -251,7 +254,9 @@ describe("DemoShellApp 完整交互参考 UI", () => {
 
       fireEvent.click(screen.getByTestId("demo-manage-menu-btn"));
       fireEvent.click(screen.getByTestId("demo-pause-item"));
-      expect(screen.queryByTestId("demo-remote-form")).toBeNull();
+      await waitFor(() => {
+        expect(screen.queryByTestId("demo-remote-form")).toBeNull();
+      });
 
       // 再次打开弹窗后卸载，也应自动收起
       fireEvent.click(screen.getByTestId("demo-manage-menu-btn"));
@@ -259,7 +264,9 @@ describe("DemoShellApp 完整交互参考 UI", () => {
       expect(screen.getByTestId("demo-remote-form")).toBeTruthy();
       fireEvent.click(screen.getByTestId("demo-uninstall-btn"));
       fireEvent.click(screen.getByTestId("demo-uninstall-dialog-confirm"));
-      expect(screen.queryByTestId("demo-remote-form")).toBeNull();
+      await waitFor(() => {
+        expect(screen.queryByTestId("demo-remote-form")).toBeNull();
+      });
     } finally {
       Object.defineProperty(window, "innerWidth", { value: origWidth, configurable: true, writable: true });
     }
@@ -399,7 +406,9 @@ describe("DemoShellApp 完整交互参考 UI", () => {
 
     // Esc 关闭弹窗
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByTestId("demo-drop-relay-dialog")).toBeNull();
+    await waitFor(() => {
+      expect(screen.queryByTestId("demo-drop-relay-dialog")).toBeNull();
+    });
   });
 
   it("弹窗草稿取消不污染默认入口，401 连接失败仅在弹窗内提示且不假装 mounted", async () => {
@@ -435,7 +444,9 @@ describe("DemoShellApp 完整交互参考 UI", () => {
 
       // 按 Esc 关闭丢弃草稿
       fireEvent.keyDown(document, { key: "Escape" });
-      expect(screen.queryByTestId("demo-remote-form")).toBeNull();
+      await waitFor(() => {
+        expect(screen.queryByTestId("demo-remote-form")).toBeNull();
+      });
 
       // 点击主栏「挂载」应回退默认 127.0.0.1:18280 而非弹窗草稿 19999
       connectSpy.mockClear();
@@ -717,14 +728,18 @@ describe("DemoShellApp 完整交互参考 UI", () => {
       );
     });
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByTestId("demo-remote-form")).toBeNull();
+    await waitFor(() => {
+      expect(screen.queryByTestId("demo-remote-form")).toBeNull();
+    });
 
     // 2. 卸载确认弹窗：点击遮罩不关
     fireEvent.click(screen.getByTestId("demo-uninstall-btn"));
     fireEvent.click(screen.getByTestId("demo-uninstall-dialog-backdrop"));
     expect(screen.getByTestId("demo-uninstall-dialog")).toBeTruthy();
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByTestId("demo-uninstall-dialog")).toBeNull();
+    await waitFor(() => {
+      expect(screen.queryByTestId("demo-uninstall-dialog")).toBeNull();
+    });
 
     // 3. 升级校验弹窗：点击遮罩不关
     fireEvent.click(screen.getByTestId("demo-manage-menu-btn"));
@@ -735,7 +750,9 @@ describe("DemoShellApp 完整交互参考 UI", () => {
     fireEvent.click(screen.getByTestId("demo-upgrade-dialog-backdrop"));
     expect(screen.getByTestId("demo-upgrade-dialog")).toBeTruthy();
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByTestId("demo-upgrade-dialog")).toBeNull();
+    await waitFor(() => {
+      expect(screen.queryByTestId("demo-upgrade-dialog")).toBeNull();
+    });
   });
 
   it("双层 DemoModalFrame 叠加时 Escape 按 LIFO 逐层关闭", () => {
@@ -1134,5 +1151,669 @@ describe("DemoShellApp 完整交互参考 UI", () => {
       "http://127.0.0.1:18280",
       undefined,
     );
+  });
+
+  it("parseSafeEndpoint 安全拦截非法地址，损坏的 lastEndpoint 自动清理回退且 StrictMode 下仅弹一次提示", async () => {
+    expect(parseSafeEndpoint("not-a-url")).toBeNull();
+    expect(parseSafeEndpoint("javascript:alert(1)")).toBeNull();
+    expect(parseSafeEndpoint("ftp://127.0.0.1:21")).toBeNull();
+    expect(parseSafeEndpoint("http://127.0.0.1:18280/boundless/manifest.json?foo=1")).toBe(
+      "http://127.0.0.1:18280",
+    );
+
+    const origLocalStorageDesc = Object.getOwnPropertyDescriptor(window, "localStorage");
+    const store = new Map<string, string>([
+      ["boundless.demo.lastEndpoint", "%%%corrupted-endpoint%%%"],
+    ]);
+    const memoryStorage: Storage = {
+      get length() {
+        return store.size;
+      },
+      clear: () => store.clear(),
+      getItem: (key: string) => store.get(key) ?? null,
+      key: (idx: number) => Array.from(store.keys())[idx] ?? null,
+      removeItem: (key: string) => {
+        store.delete(key);
+      },
+      setItem: (key: string, value: string) => {
+        store.set(key, String(value));
+      },
+    };
+    Object.defineProperty(window, "localStorage", {
+      value: memoryStorage,
+      configurable: true,
+    });
+
+    try {
+      const client = new BoundlessHostClient();
+      render(
+        <React.StrictMode>
+          <DemoShellApp client={client} autoConnect={false} />
+        </React.StrictMode>,
+      );
+
+      await waitFor(() => {
+        expect(store.has("boundless.demo.lastEndpoint")).toBe(false);
+      });
+      const toastStack = screen.getByTestId("demo-toast-stack");
+      const matches = toastStack.textContent?.match(/已清理并回退至默认地址/g) ?? [];
+      expect(matches).toHaveLength(1);
+      expect(screen.getByTestId("demo-connect-btn").getAttribute("title")).toContain(
+        "http://127.0.0.1:18280",
+      );
+    } finally {
+      if (origLocalStorageDesc) {
+        Object.defineProperty(window, "localStorage", origLocalStorageDesc);
+      }
+    }
+  });
+
+  it("错误横幅识别 401 展示填写令牌按钮，非鉴权远程错误提供重试与切回本地引擎", async () => {
+    const client = new BoundlessHostClient();
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("http://127.0.0.1:19876")) {
+        if (url.endsWith("/boundless/manifest.json")) {
+          return { ok: true, status: 200, json: async () => MOCK_MANIFEST };
+        }
+        return {
+          ok: false,
+          status: 401,
+          json: async () => ({ ok: false, error: { code: "UNAUTHORIZED" } }),
+        };
+      }
+      if (url.startsWith("http://127.0.0.1:19877")) {
+        throw new TypeError("Failed to fetch");
+      }
+      if (url.startsWith("http://127.0.0.1:18280")) {
+        if (url.endsWith("/boundless/manifest.json")) {
+          return { ok: true, status: 200, json: async () => MOCK_MANIFEST };
+        }
+        return { ok: true, status: 200, json: async () => ({ ok: true, result: {} }) };
+      }
+      throw new Error(`unexpected ${url}`);
+    }) as unknown as typeof fetch;
+
+    try {
+      render(<DemoShellApp client={client} autoConnect={false} />);
+
+      // 1. 401 错误横幅：无 truncate，带 title，突出「填写令牌」并保留当前地址
+      await act(async () => {
+        await client.connect({ endpoint: "http://127.0.0.1:19876" });
+      });
+      const authBanner = await screen.findByTestId("demo-connection-error");
+      expect(authBanner.textContent).toContain("访问令牌无效或缺失");
+      const authText = authBanner.querySelector("span")!;
+      expect(authText.className).not.toContain("truncate");
+      expect(authText.getAttribute("title")).toContain("访问令牌无效或缺失");
+
+      fireEvent.click(screen.getByTestId("demo-error-fill-token-btn"));
+      expect(
+        (screen.getByTestId("demo-remote-url-input") as HTMLInputElement).value,
+      ).toBe("http://127.0.0.1:19876");
+      fireEvent.keyDown(document, { key: "Escape" });
+      await waitFor(() => {
+        expect(screen.queryByTestId("demo-remote-form")).toBeNull();
+      });
+
+      // 2. 非鉴权远程错误：展示「重试」与「切回本地引擎」
+      await act(async () => {
+        await client.connect({ endpoint: "http://127.0.0.1:19877" });
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId("demo-error-retry-btn")).toBeTruthy();
+        expect(screen.getByTestId("demo-error-switch-local-btn")).toBeTruthy();
+      });
+
+      fireEvent.click(screen.getByTestId("demo-error-switch-local-btn"));
+      await waitFor(() => {
+        expect(client.getSnapshot().status).toBe("mounted");
+        expect(client.getSnapshot().endpoint).toBe("http://127.0.0.1:18280");
+      });
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it("顶栏运行中徽章可点击并直开对应工坊的任务队列抽屉", async () => {
+    const client = createMountedClient();
+    const { container } = render(<DemoShellApp client={client} autoConnect={false} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("demo-boundless-status-badge").textContent).toBe("v0.1.0");
+    });
+
+    fireEvent.click(screen.getByTestId("demo-nav-vision"));
+    const visionIframe = container.querySelector(
+      'iframe[data-boundless-workshop="vision"]',
+    ) as HTMLIFrameElement;
+    const visionChannel = new URL(visionIframe.src).searchParams.get("channel")!;
+    const postSpy = vi.fn();
+    Object.defineProperty(visionIframe, "contentWindow", {
+      value: { postMessage: postSpy },
+      configurable: true,
+    });
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "http://127.0.0.1:18280",
+          source: visionIframe.contentWindow as Window,
+          data: { type: "boundless:ready", channel: visionChannel, workshopId: "vision" },
+        }),
+      );
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "http://127.0.0.1:18280",
+          source: visionIframe.contentWindow as Window,
+          data: { type: "boundless:job-status", channel: visionChannel, activeCount: 2 },
+        }),
+      );
+    });
+
+    const badge = await screen.findByTestId("demo-active-jobs-badge");
+    expect(badge.tagName).toBe("BUTTON");
+    expect(badge.textContent).toContain("运行中 2");
+    expect(badge.getAttribute("aria-label")).toContain("2");
+
+    postSpy.mockClear();
+    fireEvent.click(badge);
+    expect(postSpy).toHaveBeenCalledWith(
+      { type: "boundless:open-job-drawer", channel: visionChannel },
+      "http://127.0.0.1:18280",
+      undefined,
+    );
+  });
+
+  it("DemoModalFrame 面板内按下拖出遮罩不误关，关闭先播退场动画后再卸载", async () => {
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <DemoModalFrame
+        open
+        width={400}
+        testId="drag-modal"
+        ariaLabel="拖出防误关弹窗"
+        clickMaskDismiss
+        onClose={onClose}
+        header={<div>标题</div>}
+        footer={<div>底部</div>}
+      >
+        <div>内容</div>
+      </DemoModalFrame>,
+    );
+
+    const panel = screen.getByTestId("drag-modal");
+    const backdrop = screen.getByTestId("drag-modal-backdrop");
+    // 在面板内按下，在遮罩上触发 click（模拟框选拖出）
+    fireEvent.mouseDown(panel);
+    fireEvent.click(backdrop);
+    expect(onClose).not.toHaveBeenCalled();
+
+    // 真正从遮罩按下并点击才会关闭
+    fireEvent.mouseDown(backdrop);
+    fireEvent.click(backdrop);
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // 关闭时进入 closing 态播放退场，结束后物理卸载
+    rerender(
+      <DemoModalFrame
+        open={false}
+        width={400}
+        testId="drag-modal"
+        ariaLabel="拖出防误关弹窗"
+        clickMaskDismiss
+        onClose={onClose}
+        header={<div>标题</div>}
+        footer={<div>底部</div>}
+      >
+        <div>内容</div>
+      </DemoModalFrame>,
+    );
+    expect(screen.getByTestId("drag-modal").getAttribute("data-closing")).toBe("true");
+    expect(screen.getByTestId("drag-modal-backdrop").className).toContain("pointer-events-none");
+    await waitFor(() => {
+      expect(screen.queryByTestId("drag-modal")).toBeNull();
+    });
+  });
+
+  it("DEF-01: 同端点「重连刷新」发 boundless:reconnect 且绝不销毁重建 iframe", async () => {
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith("/boundless/manifest.json")) {
+        return { ok: true, status: 200, json: async () => MOCK_MANIFEST };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true, result: {} }) };
+    }) as unknown as typeof fetch;
+
+    try {
+      const client = createMountedClient();
+      const { container } = render(<DemoShellApp client={client} autoConnect={false} />);
+      await waitFor(() => {
+        expect(screen.getByTestId("demo-boundless-status-badge").textContent).toBe("v0.1.0");
+      });
+
+      fireEvent.click(screen.getByTestId("demo-nav-vision"));
+      const visionIframe = container.querySelector(
+        'iframe[data-boundless-workshop="vision"]',
+      ) as HTMLIFrameElement;
+      const visionChannel = new URL(visionIframe.src).searchParams.get("channel")!;
+      const postSpy = vi.fn();
+      Object.defineProperty(visionIframe, "contentWindow", {
+        value: { postMessage: postSpy },
+        configurable: true,
+      });
+
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            origin: "http://127.0.0.1:18280",
+            source: visionIframe.contentWindow as Window,
+            data: { type: "boundless:ready", channel: visionChannel, workshopId: "vision" },
+          }),
+        );
+      });
+
+      postSpy.mockClear();
+      // 回到百宝箱触发管理菜单「重连刷新」
+      fireEvent.click(screen.getByTestId("demo-nav-toolbox"));
+      fireEvent.click(screen.getByTestId("demo-manage-menu-btn"));
+      fireEvent.click(screen.getByTestId("demo-reconnect-item"));
+
+      await waitFor(() => {
+        expect(postSpy).toHaveBeenCalledWith(
+          { type: "boundless:reconnect", channel: visionChannel },
+          "http://127.0.0.1:18280",
+          undefined,
+        );
+      });
+      const iframeAfter = container.querySelector(
+        'iframe[data-boundless-workshop="vision"]',
+      ) as HTMLIFrameElement;
+      expect(iframeAfter).toBe(visionIframe);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it("DEF-02: 多层 DemoModalFrame 动态递增 z-index，保证栈顶可见且 Escape 先关顶层", () => {
+    const closeLower = vi.fn();
+    const closeUpper = vi.fn();
+    const { rerender } = render(
+      <>
+        <DemoModalFrame
+          open
+          width={400}
+          testId="stack-lower"
+          ariaLabel="下层弹窗"
+          onClose={closeLower}
+          header={<div>下层</div>}
+          footer={<div />}
+        >
+          <div>lower</div>
+        </DemoModalFrame>
+        <DemoModalFrame
+          open
+          width={360}
+          testId="stack-upper"
+          ariaLabel="顶层弹窗"
+          onClose={closeUpper}
+          header={<div>顶层</div>}
+          footer={<div />}
+        >
+          <div>upper</div>
+        </DemoModalFrame>
+      </>,
+    );
+
+    const lowerZ = Number(screen.getByTestId("stack-lower-backdrop").style.zIndex);
+    const upperZ = Number(screen.getByTestId("stack-upper-backdrop").style.zIndex);
+    expect(upperZ).toBeGreaterThan(lowerZ);
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(closeUpper).toHaveBeenCalledTimes(1);
+    expect(closeLower).not.toHaveBeenCalled();
+
+    // 顶层切为 closing 时立即退栈并保持原 z-index 退场，再次 Escape 可直接关闭下层
+    rerender(
+      <>
+        <DemoModalFrame
+          open
+          width={400}
+          testId="stack-lower"
+          ariaLabel="下层弹窗"
+          onClose={closeLower}
+          header={<div>下层</div>}
+          footer={<div />}
+        >
+          <div>lower</div>
+        </DemoModalFrame>
+        <DemoModalFrame
+          open={false}
+          width={360}
+          testId="stack-upper"
+          ariaLabel="顶层弹窗"
+          onClose={closeUpper}
+          header={<div>顶层</div>}
+          footer={<div />}
+        >
+          <div>upper</div>
+        </DemoModalFrame>
+      </>,
+    );
+    expect(Number(screen.getByTestId("stack-upper-backdrop").style.zIndex)).toBe(upperZ);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(closeLower).toHaveBeenCalledTimes(1);
+  });
+
+  it("DEF-03: 远程连接弹窗长 URL 错误信息不使用 line-clamp-2/固定高，保留全文与断行能力", () => {
+    const longErr = `无法连接 https://example.com/${"very-long-segment/".repeat(12)}manifest.json，请确认地址正确`;
+    render(
+      <DemoRemoteEndpointDialog
+        open
+        endpointDraft="https://example.com"
+        tokenDraft=""
+        error={longErr}
+        busy={false}
+        onEndpointDraftChange={vi.fn()}
+        onTokenDraftChange={vi.fn()}
+        onClose={vi.fn()}
+        onConnect={vi.fn()}
+      />,
+    );
+
+    const errEl = screen.getByTestId("demo-remote-error");
+    expect(errEl.textContent).toBe(longErr);
+    expect(errEl.getAttribute("title")).toBe(longErr);
+    expect(errEl.className).not.toContain("line-clamp-2");
+    expect(errEl.className).toContain("break-all");
+    expect(errEl.parentElement?.className.split(/\s+/)).toContain("min-h-[40px]");
+    expect(errEl.parentElement?.className.split(/\s+/)).not.toContain("h-[40px]");
+  });
+
+  it("DEF-04: 已有有效 localStorage.lastEndpoint 时，非法 ?endpoint=abc 仍弹出明确轻提示", async () => {
+    const origLocalStorageDesc = Object.getOwnPropertyDescriptor(window, "localStorage");
+    const origHref = window.location.href;
+    const savedEp = "http://127.0.0.1:18288";
+    const store = new Map<string, string>([
+      ["boundless.demo.lastEndpoint", JSON.stringify(savedEp)],
+    ]);
+    const memoryStorage: Storage = {
+      get length() {
+        return store.size;
+      },
+      clear: () => store.clear(),
+      getItem: (key: string) => store.get(key) ?? null,
+      key: (idx: number) => Array.from(store.keys())[idx] ?? null,
+      removeItem: (key: string) => {
+        store.delete(key);
+      },
+      setItem: (key: string, value: string) => {
+        store.set(key, String(value));
+      },
+    };
+    Object.defineProperty(window, "localStorage", {
+      value: memoryStorage,
+      configurable: true,
+    });
+    window.history.replaceState({}, "", "/?endpoint=abc");
+
+    try {
+      const client = new BoundlessHostClient();
+      render(<DemoShellApp client={client} autoConnect={false} />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId("demo-toast-stack").textContent).toContain(
+          "链接中的服务地址无效，已保留本地保存的服务地址",
+        );
+      });
+      expect(screen.getByTestId("demo-connect-btn").getAttribute("title")).toContain(savedEp);
+    } finally {
+      window.history.replaceState({}, "", origHref);
+      if (origLocalStorageDesc) {
+        Object.defineProperty(window, "localStorage", origLocalStorageDesc);
+      }
+    }
+  });
+
+  it("R2-P1-02: 原生已打开工坊在 0 活跃任务时保留常驻队列按钮，且宿主 Esc 可转发关闭抽屉", async () => {
+    const client = createMountedClient();
+    const { container } = render(<DemoShellApp client={client} autoConnect={false} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("demo-boundless-status-badge").textContent).toBe("v0.1.0");
+    });
+
+    fireEvent.click(screen.getByTestId("demo-nav-vision"));
+    const visionIframe = container.querySelector(
+      'iframe[data-boundless-workshop="vision"]',
+    ) as HTMLIFrameElement;
+    const visionChannel = new URL(visionIframe.src).searchParams.get("channel")!;
+    const postSpy = vi.fn();
+    Object.defineProperty(visionIframe, "contentWindow", {
+      value: { postMessage: postSpy },
+      configurable: true,
+    });
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "http://127.0.0.1:18280",
+          source: visionIframe.contentWindow as Window,
+          data: { type: "boundless:ready", channel: visionChannel, workshopId: "vision" },
+        }),
+      );
+    });
+
+    const queueBtn = await screen.findByTestId("demo-job-drawer-btn");
+    expect(queueBtn.textContent).toContain("队列");
+    postSpy.mockClear();
+    fireEvent.click(queueBtn);
+    expect(postSpy).toHaveBeenCalledWith(
+      { type: "boundless:open-job-drawer", channel: visionChannel },
+      "http://127.0.0.1:18280",
+      undefined,
+    );
+
+    // 宿主顶栏按 Escape 转发关闭抽屉
+    postSpy.mockClear();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(postSpy).toHaveBeenCalledWith(
+      { type: "boundless:close-job-drawer", channel: visionChannel },
+      "http://127.0.0.1:18280",
+      undefined,
+    );
+  });
+
+  it("R3-P1-02: 未打开任意工坊时点击顶栏「队列」直接激活 engines 并补发 boundless:open-job-drawer", async () => {
+    const client = createMountedClient();
+    const { container } = render(<DemoShellApp client={client} autoConnect={false} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("demo-boundless-status-badge").textContent).toBe("v0.1.0");
+    });
+
+    const queueBtn = await screen.findByTestId("demo-job-drawer-btn");
+    fireEvent.click(queueBtn);
+
+    const enginesIframe = await waitFor(() => {
+      const el = container.querySelector('iframe[data-boundless-workshop="engines"]');
+      expect(el).not.toBeNull();
+      return el as HTMLIFrameElement;
+    });
+    const ch = new URL(enginesIframe.src).searchParams.get("channel")!;
+    const postSpy = vi.fn();
+    Object.defineProperty(enginesIframe, "contentWindow", {
+      value: { postMessage: postSpy },
+      configurable: true,
+    });
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "http://127.0.0.1:18280",
+          source: enginesIframe.contentWindow as Window,
+          data: { type: "boundless:ready", channel: ch, workshopId: "engines" },
+        }),
+      );
+    });
+
+    expect(postSpy).toHaveBeenCalledWith(
+      { type: "boundless:open-job-drawer", channel: ch },
+      "http://127.0.0.1:18280",
+      undefined,
+    );
+  });
+
+  it("R4-P1-03: DemoModalFrame 锁定 Tab 焦点陷阱并在关闭时归还焦点给触发按钮", () => {
+    const ModalHarness = () => {
+      const [open, setOpen] = React.useState(false);
+      return (
+        <div>
+          <button type="button" data-testid="modal-trigger" onClick={() => setOpen(true)}>
+            打开弹窗
+          </button>
+          <DemoModalFrame
+            open={open}
+            width={360}
+            testId="trap-modal"
+            ariaLabel="焦点测试弹窗"
+            onClose={() => setOpen(false)}
+            header={<div>标题</div>}
+            footer={
+              <button type="button" data-testid="trap-last" onClick={() => setOpen(false)}>
+                关闭
+              </button>
+            }
+          >
+            <button type="button" data-testid="trap-first">
+              首个按钮
+            </button>
+          </DemoModalFrame>
+        </div>
+      );
+    };
+
+    render(<ModalHarness />);
+    const trigger = screen.getByTestId("modal-trigger");
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    const first = screen.getByTestId("trap-first");
+    const last = screen.getByTestId("trap-last");
+    expect(document.activeElement).toBe(first);
+
+    // Shift+Tab 从首元素环绕到尾元素
+    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(last);
+
+    // Tab 从尾元素环绕回首元素
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(first);
+
+    // Escape 关闭后焦点归还触发按钮
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("R4-P1-03: DemoPopoverMenu 支持方向键/Home/End 导航并跳过禁用项，Escape 关闭后焦点回到触发器", () => {
+    const onItem = vi.fn();
+    render(
+      <DemoPopoverMenu
+        trigger={<span>菜单</span>}
+        triggerAriaLabel="测试菜单"
+        triggerTestId="popover-trigger"
+      >
+        {(close) => (
+          <>
+            <DemoPopoverMenuItem testId="pm-1" onClick={() => { onItem(1); close(); }}>
+              项一
+            </DemoPopoverMenuItem>
+            <DemoPopoverMenuItem testId="pm-2" disabled onClick={() => onItem(2)}>
+              项二禁用
+            </DemoPopoverMenuItem>
+            <DemoPopoverMenuItem testId="pm-3" onClick={() => { onItem(3); close(); }}>
+              项三
+            </DemoPopoverMenuItem>
+          </>
+        )}
+      </DemoPopoverMenu>,
+    );
+
+    const trigger = screen.getByTestId("popover-trigger");
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    const item1 = screen.getByTestId("pm-1");
+    const item3 = screen.getByTestId("pm-3");
+
+    fireEvent.keyDown(document, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(item1);
+
+    fireEvent.keyDown(document, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(item3);
+
+    fireEvent.keyDown(document, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(item1);
+
+    fireEvent.keyDown(document, { key: "ArrowUp" });
+    expect(document.activeElement).toBe(item3);
+
+    fireEvent.keyDown(document, { key: "Home" });
+    expect(document.activeElement).toBe(item1);
+
+    fireEvent.keyDown(document, { key: "End" });
+    expect(document.activeElement).toBe(item3);
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("R4-DEF-01: 从 DemoPopoverMenu 菜单项打开弹窗后 Esc 关闭，焦点准确归还菜单触发按钮", () => {
+    const MenuModalHarness = () => {
+      const [modalOpen, setModalOpen] = React.useState(false);
+      return (
+        <div>
+          <DemoPopoverMenu
+            trigger={<span>管理</span>}
+            triggerAriaLabel="管理菜单"
+            triggerTestId="manage-trigger"
+          >
+            {(close) => (
+              <DemoPopoverMenuItem
+                testId="open-modal-item"
+                onClick={() => {
+                  close();
+                  setModalOpen(true);
+                }}
+              >
+                连接自定义地址
+              </DemoPopoverMenuItem>
+            )}
+          </DemoPopoverMenu>
+          <DemoModalFrame
+            open={modalOpen}
+            width={360}
+            testId="menu-opened-modal"
+            ariaLabel="连接弹窗"
+            onClose={() => setModalOpen(false)}
+            header={<div>连接</div>}
+            footer={<button type="button" onClick={() => setModalOpen(false)}>取消</button>}
+          >
+            <input data-testid="modal-input" type="text" />
+          </DemoModalFrame>
+        </div>
+      );
+    };
+
+    render(<MenuModalHarness />);
+    const trigger = screen.getByTestId("manage-trigger");
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    const item = screen.getByTestId("open-modal-item");
+    fireEvent.click(item);
+    expect(screen.getByTestId("menu-opened-modal")).toBeTruthy();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(document.activeElement).toBe(trigger);
   });
 });

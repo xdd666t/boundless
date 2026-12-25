@@ -191,17 +191,25 @@ export const ExportCenterModal: React.FC = () => {
     const defaultFileName = buildOutputFileName(activeAsset.name, activePayload.format, renamePattern, {
       index: 1, width: activePayload.width, height: activePayload.height,
     });
+    let viaBrowserDownload = false;
     const saved = await bridge.saveFileDialog({
       title: '另存当前图片',
       defaultFileName,
       filters: [{ name: `${activePayload.format.toUpperCase()} 图片`, extensions: [activePayload.format] }],
       content: activePayload.bytes,
+      onDownloadFallback: () => {
+        viaBrowserDownload = true;
+      },
     });
     if (saved) {
       markAssetsExported([activeAsset.id]);
-      pushToast(`已保存至 ${saved}`, 'success', extras && /[\\/]/.test(saved) ? {
-        action: { label: '打开目录', onClick: () => void extras.showInFolder(saved) },
-      } : undefined);
+      if (viaBrowserDownload) {
+        pushToast(`已通过浏览器下载 ${saved}`, 'info');
+      } else {
+        pushToast(`已保存至 ${saved}`, 'success', extras && /[\\/]/.test(saved) ? {
+          action: { label: '打开目录', onClick: () => void extras.showInFolder(saved) },
+        } : undefined);
+      }
     }
   }, '保存失败');
 
@@ -209,11 +217,55 @@ export const ExportCenterModal: React.FC = () => {
     if (exportPlan.length === 0) return;
     const items = exportPlan.map((i) => ({ fileName: i.fileName, content: i.content }));
     const res = await bridge.exportBatchToDirectory(items, '选择批量导出目录');
-    if (res && res.savedCount > 0) {
-      markAssetsExported(exportPlan.map((i) => i.asset.id));
-      pushToast(`已导出 ${res.savedCount} 张图片到 ${res.directory}`, 'success', extras && res.directory ? {
-        action: { label: '打开目录', onClick: () => void extras.showInFolder(res.directory) },
-      } : undefined);
+    if (!res) return;
+
+    const failedItems = res.failedItems ?? [];
+    const savedNames =
+      res.savedFileNames ??
+      (failedItems.length === 0 && res.savedCount === exportPlan.length
+        ? exportPlan.map((i) => i.fileName)
+        : []);
+    const remainingSavedByName = new Map<string, number>();
+    for (const name of savedNames) {
+      remainingSavedByName.set(name, (remainingSavedByName.get(name) ?? 0) + 1);
+    }
+
+    const succeededAssetIds: string[] = [];
+    if (res.savedCount > 0) {
+      for (const planItem of exportPlan) {
+        const left = remainingSavedByName.get(planItem.fileName) ?? 0;
+        if (left > 0) {
+          succeededAssetIds.push(planItem.asset.id);
+          remainingSavedByName.set(planItem.fileName, left - 1);
+        }
+      }
+      if (succeededAssetIds.length > 0) {
+        markAssetsExported(succeededAssetIds);
+      }
+    }
+
+    const openDirAction =
+      extras && res.directory
+        ? { action: { label: '打开目录', onClick: () => void extras.showInFolder(res.directory) } }
+        : undefined;
+
+    if (failedItems.length === 0 && res.savedCount > 0) {
+      pushToast(`已导出 ${res.savedCount} 张图片到 ${res.directory}`, 'success', openDirAction);
+    } else if (res.savedCount > 0 && failedItems.length > 0) {
+      const firstErr = failedItems[0]!;
+      pushToast(
+        `已导出 ${res.savedCount} 张，失败 ${failedItems.length} 张：${firstErr.fileName}（${firstErr.reason}）`,
+        'warning',
+        openDirAction,
+      );
+    } else if (res.savedCount === 0 && failedItems.length > 0) {
+      const firstErr = failedItems[0]!;
+      pushToast(
+        `导出失败（共 ${failedItems.length} 张）：${firstErr.fileName}（${firstErr.reason}）`,
+        'error',
+      );
+    } else if (res.savedCount === 0) {
+      pushToast('未导出任何图片，请检查目标目录权限后重试', 'error');
     }
   }, '批量导出失败');
 
@@ -226,7 +278,7 @@ export const ExportCenterModal: React.FC = () => {
     }));
 
   const handlePinBatchToTray = () => runGuarded(async () => {
-    if (!extras || exportPlan.length === 0) return;
+    if (!extras || extras.canOpenFileTray === false || exportPlan.length === 0) return;
     const count = await extras.pinToFileTray(buildRelayBatch());
     if (count > 0) {
       pushToast(`已将 ${count} 张图片存入全局暂存箱`, 'success');
@@ -247,15 +299,23 @@ export const ExportCenterModal: React.FC = () => {
     const entries: Record<string, Uint8Array> = {};
     for (const item of exportPlan) entries[item.fileName] = item.content;
     const zipped = await packZipAsync(entries, 6);
+    let viaBrowserDownload = false;
     const saved = await bridge.saveFileDialog({
       title: '导出 ZIP 压缩包',
       defaultFileName: `picture-master-${Date.now()}.zip`,
       filters: [{ name: 'ZIP 压缩包', extensions: ['zip'] }],
       content: zipped,
+      onDownloadFallback: () => {
+        viaBrowserDownload = true;
+      },
     });
     if (saved) {
       markAssetsExported(exportPlan.map((i) => i.asset.id));
-      pushToast(`已打包导出 ${exportPlan.length} 张图片`, 'success');
+      if (viaBrowserDownload) {
+        pushToast(`已通过浏览器下载 ZIP（${exportPlan.length} 张）`, 'info');
+      } else {
+        pushToast(`已打包导出 ${exportPlan.length} 张图片`, 'success');
+      }
     }
   }, 'ZIP 打包失败');
 
@@ -338,15 +398,17 @@ export const ExportCenterModal: React.FC = () => {
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-sidebar/45 px-3 py-2">
               <span className="text-2xs font-medium text-ink-muted">跨工坊无缝接力</span>
               <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void handlePinBatchToTray()}
-                  className="upm-btn-secondary py-1 text-2xs"
-                >
-                  <Inbox className="h-3.5 w-3.5 text-accent-ink" />
-                  存入暂存箱 ({exportPlan.length})
-                </button>
+                {extras.canOpenFileTray !== false && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handlePinBatchToTray()}
+                    className="upm-btn-secondary py-1 text-2xs"
+                  >
+                    <Inbox className="h-3.5 w-3.5 text-accent-ink" />
+                    存入暂存箱 ({exportPlan.length})
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={busy}

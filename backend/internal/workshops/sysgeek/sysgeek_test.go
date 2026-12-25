@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -14,12 +15,37 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
 
 	"github.com/xdd666t/boundless/backend/internal/core/foundation"
 )
+
+func TestMain(m *testing.M) {
+	if os.Getenv("BOUNDLESS_TEST_FAKE_RG") == "1" {
+		line := `{"type":"match","data":{"path":{"text":"a.go"},"lines":{"text":"hit\n"},"line_number":1,"submatches":[{"match":{"text":"hit"},"start":0}]}}`
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 120; i++ {
+				fmt.Fprintln(os.Stdout, line)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 120; i++ {
+				fmt.Fprintln(os.Stderr, line)
+			}
+		}()
+		wg.Wait()
+		time.Sleep(10 * time.Second)
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
 
 func TestAgeCryptoRenameDedupAndLANShare(t *testing.T) {
 	dir := t.TempDir()
@@ -165,6 +191,24 @@ func TestSysGeekHardeningRegressions(t *testing.T) {
 		}
 		if _, err := DecryptFileAge(nestedOut, filepath.Join(dir, "wrong.txt"), "bad-pw"); err == nil {
 			t.Fatal("expected error for wrong passphrase")
+		}
+		// 同路径加密/解密必须拒绝，且已存在明文解密时自动去重绝不覆写
+		if _, err := EncryptFileAge(src, src, "pw123"); err == nil {
+			t.Fatal("expected EncryptFileAge to block same-path overwrite")
+		}
+		if _, err := DecryptFileAge(nestedOut, nestedOut, "pw123"); err == nil {
+			t.Fatal("expected DecryptFileAge to block same-path overwrite")
+		}
+		dec1, err := DecryptFileAge(nestedOut, src, "pw123")
+		if err != nil {
+			t.Fatalf("DecryptFileAge with existing target should deduplicate, got err=%v", err)
+		}
+		if dec1.OutputPath == src {
+			t.Fatalf("expected deduplicated output path, got same path %s", dec1.OutputPath)
+		}
+		origPlain, _ := os.ReadFile(src)
+		if string(origPlain) != "secret-content" {
+			t.Fatalf("original plaintext was altered: %q", origPlain)
 		}
 	})
 
@@ -581,6 +625,84 @@ func TestSysGeekHardeningRegressions(t *testing.T) {
 		}
 		if summary := summarizeCLIOutput(strings.Repeat("错", 300)); !strings.HasSuffix(summary, "…") {
 			t.Fatalf("expected long CLI output to be truncated with ellipsis, got %q", summary)
+		}
+	})
+
+	t.Run("Round3ArchiveDedupAndOverwriteTraversalGuard", func(t *testing.T) {
+		arcDir := filepath.Join(dir, "r3_arc")
+		_ = os.MkdirAll(arcDir, 0o755)
+		src := filepath.Join(arcDir, "doc.txt")
+		_ = os.WriteFile(src, []byte("archive-data"), 0o644)
+		targetZip := filepath.Join(arcDir, "out.zip")
+
+		res1, err := rt.CreateArchive(context.Background(), ArchiveCreateRequest{
+			InputPaths: []string{src},
+			OutputPath: targetZip,
+			Format:     "zip",
+		})
+		if err != nil {
+			t.Fatalf("first CreateArchive failed: %v", err)
+		}
+		res2, err := rt.CreateArchive(context.Background(), ArchiveCreateRequest{
+			InputPaths: []string{src},
+			OutputPath: targetZip,
+			Format:     "zip",
+		})
+		if err != nil {
+			t.Fatalf("second CreateArchive failed: %v", err)
+		}
+		if res2.OutputPath == res1.OutputPath {
+			t.Fatalf("expected CreateArchive to deduplicate existing output, got %s", res2.OutputPath)
+		}
+
+		// Overwrite=true 仍必须拦截 ../、绝对路径与逃逸符号链接
+		absOut := filepath.Join(arcDir, "extract_out")
+		for _, tc := range []ArchiveEntry{
+			{Path: "../evil.txt"},
+			{Path: "/etc/passwd"},
+			{Path: "link_out", IsSymlink: true, LinkTarget: "../../outside"},
+		} {
+			if err := validate7zEntries([]ArchiveEntry{tc}, absOut, true); err == nil {
+				t.Fatalf("expected validate7zEntries(overwrite=true) to reject %+v", tc)
+			}
+		}
+		// parse7zSLT 识别 Symbolic Link 与 L 属性
+		parsed, _ := parse7zSLT("Path = bad_link\nAttributes = L\nSymbolic Link = ../escape\n\n")
+		if len(parsed) != 1 || !parsed[0].IsSymlink || parsed[0].LinkTarget != "../escape" {
+			t.Fatalf("expected parse7zSLT to parse symlink metadata, got %+v", parsed)
+		}
+	})
+
+	t.Run("Round5RipgrepConcurrentRaceAndEarlyStop", func(t *testing.T) {
+		binPath, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("BOUNDLESS_TEST_FAKE_RG", "1")
+
+		rgRt := NewRuntime(paths, nil, nil)
+		rgRt.SetBinaryResolver(func(engineID string) (string, bool) {
+			if engineID == "ripgrep" {
+				return binPath, true
+			}
+			return "", false
+		})
+		searchDir := t.TempDir()
+		start := time.Now()
+		res, err := rgRt.RipgrepSearch(context.Background(), RipgrepSearchRequest{
+			RootDir:    searchDir,
+			Pattern:    "hit",
+			MaxResults: 3,
+		})
+		elapsed := time.Since(start)
+		if err != nil {
+			t.Fatalf("expected early-stop search to succeed cleanly, got %v", err)
+		}
+		if len(res.Matches) != 3 || !res.Truncated {
+			t.Fatalf("expected 3 matches with Truncated=true, got len=%d truncated=%v", len(res.Matches), res.Truncated)
+		}
+		if elapsed > 5*time.Second {
+			t.Fatalf("expected early stop to kill fake_rg well before 10s sleep, elapsed=%v", elapsed)
 		}
 	})
 }

@@ -57,6 +57,9 @@ export interface BoundlessWorkshopSurfaceProps {
   readonly subTab?: string | null;
   readonly highlightEngineId?: string | null;
   readonly readyTimeoutMs?: number;
+  readonly openJobDrawerSeq?: number;
+  readonly closeJobDrawerSeq?: number;
+  readonly reconnectSeq?: number;
   readonly onError?: (error: Error, workshopId: string) => void;
   readonly callbacks?: BoundlessMountCallbacks;
   readonly className?: string;
@@ -74,6 +77,9 @@ export const BoundlessWorkshopSurface: React.FC<BoundlessWorkshopSurfaceProps> =
   subTab,
   highlightEngineId,
   readyTimeoutMs,
+  openJobDrawerSeq = 0,
+  closeJobDrawerSeq = 0,
+  reconnectSeq = 0,
   onError,
   callbacks,
   className,
@@ -83,6 +89,9 @@ export const BoundlessWorkshopSurface: React.FC<BoundlessWorkshopSurfaceProps> =
   const callbacksRef = useRef(callbacks);
   const onErrorRef = useRef(onError);
   const skipInitialNavRef = useRef(true);
+  const lastJobDrawerSeqRef = useRef(0);
+  const lastCloseJobDrawerSeqRef = useRef(closeJobDrawerSeq);
+  const lastReconnectSeqRef = useRef(reconnectSeq);
   callbacksRef.current = callbacks;
   onErrorRef.current = onError;
 
@@ -127,7 +136,7 @@ export const BoundlessWorkshopSurface: React.FC<BoundlessWorkshopSurfaceProps> =
       handle.destroy();
       handleRef.current = null;
     };
-    // 仅在端点 / 工坊 ID / 令牌 / 超时变化时重建 iframe，主题与可见性通过实时 Bridge 同步
+    // 仅在端点 / 工坊 ID / 令牌 / 超时变化时重建 iframe，主题、可见性与无损轻重连均通过 Bridge 实时同步
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [endpoint, workshop.id, workshop.entryPath, sessionToken, nativeBackend, readyTimeoutMs]);
 
@@ -154,6 +163,27 @@ export const BoundlessWorkshopSurface: React.FC<BoundlessWorkshopSurfaceProps> =
       handleRef.current?.navigateSubTab(subTab ?? undefined, highlightEngineId);
     }
   }, [subTab, highlightEngineId]);
+
+  useEffect(() => {
+    if (openJobDrawerSeq > lastJobDrawerSeqRef.current) {
+      lastJobDrawerSeqRef.current = openJobDrawerSeq;
+      handleRef.current?.openJobDrawer();
+    }
+  }, [openJobDrawerSeq]);
+
+  useEffect(() => {
+    if (closeJobDrawerSeq > lastCloseJobDrawerSeqRef.current) {
+      lastCloseJobDrawerSeqRef.current = closeJobDrawerSeq;
+      handleRef.current?.closeJobDrawer();
+    }
+  }, [closeJobDrawerSeq]);
+
+  useEffect(() => {
+    if (reconnectSeq > lastReconnectSeqRef.current) {
+      lastReconnectSeqRef.current = reconnectSeq;
+      handleRef.current?.reconnect();
+    }
+  }, [reconnectSeq]);
 
   return (
     <div

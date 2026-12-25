@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/xdd666t/boundless/backend/internal/core/process"
@@ -73,35 +74,73 @@ func (r *Runtime) RipgrepSearch(ctx context.Context, req RipgrepSearchRequest) (
 		c, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
 
+		var mu sync.Mutex
 		matches := make([]RipgrepMatch, 0, 64)
 		truncated := false
+		hitLimit := false
 		out, runErr := process.RunOneShot(c, process.StartOptions{
 			Name:       "ripgrep",
 			Executable: bin,
 			Args:       args,
 			OnLine: func(line string) {
+				mu.Lock()
 				if len(matches) >= limit {
 					truncated = true
+					shouldCancel := !hitLimit
+					hitLimit = true
+					mu.Unlock()
+					if shouldCancel {
+						cancel()
+					}
 					return
 				}
+				mu.Unlock()
+
 				m, ok := parseRipgrepJSONLine(line)
-				if ok {
+				if !ok {
+					return
+				}
+
+				shouldCancel := false
+				mu.Lock()
+				if len(matches) >= limit {
+					truncated = true
+					if !hitLimit {
+						hitLimit = true
+						shouldCancel = true
+					}
+				} else {
 					matches = append(matches, m)
+				}
+				mu.Unlock()
+				if shouldCancel {
+					cancel()
 				}
 			},
 		})
-		if runErr != nil && len(matches) == 0 {
-			trimmedOut := strings.TrimSpace(out)
-			// ripgrep 无命中时退出码为 1 且无错误输出；退出码 2（如非法正则）会输出诊断信息。
-			if trimmedOut != "" && !strings.HasPrefix(trimmedOut, "{") {
-				return RipgrepSearchResult{}, fmt.Errorf("ripgrep 检索出错: %s", truncateRunes(trimmedOut, 240))
+		mu.Lock()
+		finalMatches := matches
+		finalTruncated := truncated
+		wasHitLimit := hitLimit
+		mu.Unlock()
+
+		if runErr != nil && !wasHitLimit {
+			if ctx.Err() != nil {
+				return RipgrepSearchResult{}, ctx.Err()
+			}
+			if len(finalMatches) == 0 {
+				trimmedOut := strings.TrimSpace(out)
+				// ripgrep 无命中时退出码为 1 且无错误输出；退出码 2（如非法正则）会输出诊断信息。
+				if trimmedOut != "" && !strings.HasPrefix(trimmedOut, "{") {
+					return RipgrepSearchResult{}, fmt.Errorf("ripgrep 检索出错: %s", truncateRunes(trimmedOut, 240))
+				}
 			}
 		}
 		return RipgrepSearchResult{
 			RootDir:    root,
 			EngineUsed: "ripgrep",
-			Matches:    matches,
-			Truncated:  truncated,
+			Matches:    finalMatches,
+			Truncated:  finalTruncated,
 			ElapsedMs:  time.Since(t0).Milliseconds(),
 		}, nil
 	}

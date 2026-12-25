@@ -25,16 +25,57 @@ export const DemoPopoverMenu: React.FC<DemoPopoverMenuProps> = ({
 }) => {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
+    const getEnabledItems = (): HTMLElement[] =>
+      Array.from(
+        menuRef.current?.querySelectorAll<HTMLElement>(
+          '[role="menuitem"]:not([disabled]), [role="menuitemcheckbox"]:not([disabled]), [role="menuitemradio"]:not([disabled])',
+        ) ?? [],
+      ).filter((el) => el.getAttribute("aria-disabled") !== "true");
     const onPointerDown = (event: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
         setOpen(false);
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setOpen(false);
+        triggerRef.current?.focus();
+        return;
+      }
+      if (
+        event.key !== "ArrowDown" &&
+        event.key !== "ArrowUp" &&
+        event.key !== "Home" &&
+        event.key !== "End"
+      ) {
+        return;
+      }
+      const items = getEnabledItems();
+      if (items.length === 0) return;
+      event.preventDefault();
+      if (event.key === "Home") {
+        items[0]!.focus();
+        return;
+      }
+      if (event.key === "End") {
+        items[items.length - 1]!.focus();
+        return;
+      }
+      const activeIdx = items.indexOf(document.activeElement as HTMLElement);
+      if (event.key === "ArrowDown") {
+        const nextIdx = activeIdx < 0 ? 0 : (activeIdx + 1) % items.length;
+        items[nextIdx]!.focus();
+      } else {
+        const prevIdx = activeIdx < 0 ? items.length - 1 : (activeIdx - 1 + items.length) % items.length;
+        items[prevIdx]!.focus();
+      }
     };
     document.addEventListener("mousedown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
@@ -51,6 +92,7 @@ export const DemoPopoverMenu: React.FC<DemoPopoverMenuProps> = ({
   return (
     <div ref={rootRef} className="relative inline-flex">
       <button
+        ref={triggerRef}
         type="button"
         data-testid={triggerTestId}
         data-open={open ? "true" : "false"}
@@ -71,6 +113,7 @@ export const DemoPopoverMenu: React.FC<DemoPopoverMenuProps> = ({
 
       {open && (
         <div
+          ref={menuRef}
           role="menu"
           className="demo-pop-in absolute right-0 top-[calc(100%+4px)] z-[1400] origin-top-right box-border rounded-[10px] border p-1"
           style={{
@@ -80,7 +123,10 @@ export const DemoPopoverMenu: React.FC<DemoPopoverMenuProps> = ({
             boxShadow: "var(--demo-shadow)",
           }}
         >
-          {children(() => setOpen(false))}
+          {children(() => {
+            triggerRef.current?.focus();
+            setOpen(false);
+          })}
         </div>
       )}
     </div>

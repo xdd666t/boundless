@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { BackendRpcError, moteToast } from '@boundless/workshop-sdk';
 import { createPictureStore } from '../app/store/usePictureStore';
 import {
   buildOutputFileName,
@@ -13,6 +14,7 @@ import {
   computeEffectiveUpscaleFactor,
   computeUpscaleForecast,
 } from '../features/ai-upscale';
+import { saveBytesWithToast } from '../app/adapters/imageClipboardIo';
 import { createMotePlatformBridge } from '../shared/platform';
 import {
   buildMultiFrameIco,
@@ -298,5 +300,159 @@ describe('createMotePlatformBridge', () => {
     await hydratePromise;
 
     expect(pictureStore.getState().activeTool).toBe('compress');
+  });
+
+  it('exportBatchToDirectory reports exact succeeded and failed items without silently falling back to ZIP', async () => {
+    const fetchBinaryResponse = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        json: async () => ({ result: { path: 'D:\\out\\a.png' } }),
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 403,
+        statusText: 'Forbidden',
+        json: async () => ({ error: '目录无写入权限' }),
+      })
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+    const env = {
+      backend: {
+        isUsingNativeIPC: () => true,
+        call: vi.fn(async (method: string) => {
+          if (method === 'host.pickDirectory') return { path: 'D:\\out' };
+          return {};
+        }),
+        fetchBinaryResponse,
+        registerLocalFiles: vi.fn(async () => []),
+        stageFile: vi.fn(),
+        subscribe: vi.fn(() => () => {}),
+      },
+    } as unknown as Parameters<typeof createMotePlatformBridge>[0];
+    const nav = {
+      navigate: vi.fn(),
+      addToFileTray: vi.fn(),
+      relayToWorkshop: vi.fn(),
+      openCommandPalette: vi.fn(),
+      canOpenFileTray: false,
+    } as unknown as Parameters<typeof createMotePlatformBridge>[1];
+
+    const { bridge, extras } = createMotePlatformBridge(env, nav);
+    expect(extras.canOpenFileTray).toBe(false);
+
+    const res = await bridge.exportBatchToDirectory([
+      { fileName: 'a.png', content: new Uint8Array([1]) },
+      { fileName: 'b.png', content: new Uint8Array([2]) },
+      { fileName: 'c.png', content: new Uint8Array([3]) },
+    ]);
+
+    expect(res).toEqual({
+      directory: 'D:\\out',
+      savedCount: 1,
+      files: ['D:\\out\\a.png'],
+      savedFileNames: ['a.png'],
+      failedItems: [
+        { fileName: 'b.png', reason: '目录无写入权限' },
+        { fileName: 'c.png', reason: 'Failed to fetch' },
+      ],
+    });
+  });
+
+  it('R4-P1-01: saveFileDialog downgrades to browser download only on no-bridge RPC_ERROR and rethrows real errors', async () => {
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const infoSpy = vi.spyOn(moteToast, 'info').mockImplementation(() => 't-info');
+    URL.createObjectURL = vi.fn(() => 'blob:mock-dl');
+    URL.revokeObjectURL = vi.fn();
+
+    try {
+      const callMock = vi.fn().mockRejectedValueOnce(
+        new BackendRpcError(
+          'RPC_ERROR',
+          '当前独立守护模式未接入桌面对话框桥接，请由宿主或浏览器完成文件选取',
+        ),
+      );
+      const fetchBinaryMock = vi.fn();
+      const env = {
+        backend: {
+          isUsingNativeIPC: () => true,
+          call: callMock,
+          fetchBinaryResponse: fetchBinaryMock,
+          registerLocalFiles: vi.fn(async () => []),
+          stageFile: vi.fn(),
+          subscribe: vi.fn(() => () => {}),
+        },
+      } as unknown as Parameters<typeof createMotePlatformBridge>[0];
+      const nav = {
+        navigate: vi.fn(),
+        addToFileTray: vi.fn(),
+        relayToWorkshop: vi.fn(),
+        openCommandPalette: vi.fn(),
+      } as unknown as Parameters<typeof createMotePlatformBridge>[1];
+
+      const { bridge } = createMotePlatformBridge(env, nav);
+      const savedName = await bridge.saveFileDialog({
+        defaultFileName: 'shot.png',
+        filters: [{ name: 'PNG', extensions: ['png'] }],
+        content: new Uint8Array([1, 2, 3]),
+      });
+      expect(savedName).toBe('shot.png');
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      expect(infoSpy).toHaveBeenCalledWith('已通过浏览器下载 shot.png', expect.anything());
+
+      // 传入 onDownloadFallback 时由调用方统一弹回执，bridge 不再重复弹 Toast
+      infoSpy.mockClear();
+      callMock.mockRejectedValueOnce(
+        new BackendRpcError(
+          'RPC_ERROR',
+          '当前独立守护模式未接入桌面对话框桥接，请由宿主或浏览器完成文件选取',
+        ),
+      );
+      const pushToastSpy = vi.fn();
+      const savedOk = await saveBytesWithToast(bridge, pushToastSpy, {
+        bytes: new Uint8Array([4, 5, 6]),
+        fileName: 'clip.png',
+        ext: 'png',
+      });
+      expect(savedOk).toBe(true);
+      expect(clickSpy).toHaveBeenCalledTimes(2);
+      expect(infoSpy).not.toHaveBeenCalled();
+      expect(pushToastSpy).toHaveBeenCalledTimes(1);
+      expect(pushToastSpy).toHaveBeenCalledWith('已通过浏览器下载 clip.png', 'info');
+
+      // 真实 HTTP 500 错误绝不降级下载
+      callMock.mockRejectedValueOnce(new BackendRpcError('HTTP_500', '内部服务器错误'));
+      await expect(
+        bridge.saveFileDialog({
+          defaultFileName: 'shot2.png',
+          content: new Uint8Array([1, 2, 3]),
+        }),
+      ).rejects.toThrow('内部服务器错误');
+      expect(clickSpy).toHaveBeenCalledTimes(2);
+
+      // 选路成功但写盘 500 绝不降级下载
+      callMock.mockResolvedValueOnce({ path: 'D:\\out\\shot3.png' });
+      fetchBinaryMock.mockResolvedValueOnce({
+        ok: false,
+        status: 500,
+        json: async () => ({ error: '磁盘已满' }),
+      });
+      await expect(
+        bridge.saveFileDialog({
+          defaultFileName: 'shot3.png',
+          content: new Uint8Array([1, 2, 3]),
+        }),
+      ).rejects.toThrow('磁盘已满');
+      expect(clickSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      clickSpy.mockRestore();
+      infoSpy.mockRestore();
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+    }
   });
 });

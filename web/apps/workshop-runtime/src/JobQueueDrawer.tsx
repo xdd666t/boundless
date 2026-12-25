@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, Loader2, Trash2, XCircle } from "lucide-react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Check, CheckCircle2, Copy, ExternalLink, FolderOpen, Loader2, Trash2, XCircle } from "lucide-react";
 import {
   MoteBadge,
   MoteButton,
@@ -32,6 +32,8 @@ export interface JobQueueDrawerProps {
   readonly onClose: () => void;
   readonly backend: BackendClient;
   readonly nativeBackend: boolean;
+  readonly externalSnapshot?: { readonly seq: number; readonly jobs: readonly JobRecord[] } | null;
+  readonly disableAutoReconnectFetch?: boolean;
 }
 
 export const JobQueueDrawer: React.FC<JobQueueDrawerProps> = ({
@@ -39,29 +41,51 @@ export const JobQueueDrawer: React.FC<JobQueueDrawerProps> = ({
   onClose,
   backend,
   nativeBackend,
+  externalSnapshot,
+  disableAutoReconnectFetch = false,
 }) => {
   const [jobs, setJobs] = useState<JobRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [cancellingIds, setCancellingIds] = useState<ReadonlySet<string>>(() => new Set());
   const [clearing, setClearing] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const snapshotSeqRef = useRef(0);
+  const unmountedRef = useRef(false);
+
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      if (copiedTimerRef.current !== null) {
+        clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const fetchSnapshot = useCallback(async () => {
     if (!nativeBackend) {
       setJobs([]);
       return;
     }
+    const seq = ++snapshotSeqRef.current;
     setLoading(true);
     try {
       const res = (await backend.call("jobs.snapshot", {})) as unknown as {
         jobs?: JobRecord[];
       };
+      if (unmountedRef.current || seq !== snapshotSeqRef.current) return;
       if (Array.isArray(res?.jobs)) {
         setJobs(res.jobs);
       }
     } catch (err) {
+      if (unmountedRef.current || seq !== snapshotSeqRef.current) return;
       showMoteToast(err instanceof Error ? err.message : "读取任务队列失败", { tone: "error" });
     } finally {
-      setLoading(false);
+      if (!unmountedRef.current && seq === snapshotSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [backend, nativeBackend]);
 
@@ -72,6 +96,7 @@ export const JobQueueDrawer: React.FC<JobQueueDrawerProps> = ({
     }
     void fetchSnapshot();
     const unsubUpdate = backend.subscribe("jobs.updated", (payload) => {
+      snapshotSeqRef.current += 1;
       const nextJob = (payload as { job?: JobRecord } | null)?.job;
       if (!nextJob?.id) return;
       setJobs((prev) => {
@@ -83,16 +108,64 @@ export const JobQueueDrawer: React.FC<JobQueueDrawerProps> = ({
       });
     });
     const unsubSnapshot = backend.subscribe("jobs.snapshot", (payload) => {
+      snapshotSeqRef.current += 1;
       const list = (payload as { jobs?: JobRecord[] } | null)?.jobs;
       if (Array.isArray(list)) {
         setJobs(list);
       }
     });
+    const unsubOpen = disableAutoReconnectFetch
+      ? () => {}
+      : backend.subscribeEventStreamOpen(({ isReconnect }) => {
+          if (isReconnect) {
+            void fetchSnapshot();
+          }
+        });
     return () => {
+      snapshotSeqRef.current += 1;
       unsubUpdate();
       unsubSnapshot();
+      unsubOpen();
     };
-  }, [backend, fetchSnapshot, nativeBackend, open]);
+  }, [backend, disableAutoReconnectFetch, fetchSnapshot, nativeBackend, open]);
+
+  useEffect(() => {
+    if (!open || !externalSnapshot) return;
+    snapshotSeqRef.current += 1;
+    setJobs([...externalSnapshot.jobs]);
+  }, [externalSnapshot, open]);
+
+  const handleShowInFolder = async (targetPath: string) => {
+    try {
+      await backend.call("host.showInFolder", { path: targetPath });
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "定位输出目录失败", { tone: "error" });
+    }
+  };
+
+  const handleOpenPath = async (targetPath: string) => {
+    try {
+      await backend.call("host.openPath", { path: targetPath });
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "打开输出文件失败", { tone: "error" });
+    }
+  };
+
+  const handleCopyText = async (text: string, key: string) => {
+    try {
+      await backend.call("host.writeClipboard", { text });
+      if (copiedTimerRef.current !== null) {
+        clearTimeout(copiedTimerRef.current);
+      }
+      setCopiedKey(key);
+      copiedTimerRef.current = setTimeout(() => {
+        copiedTimerRef.current = null;
+        if (!unmountedRef.current) setCopiedKey(null);
+      }, 1800);
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "复制失败", { tone: "error" });
+    }
+  };
 
   const handleCancel = async (jobId: string) => {
     if (cancellingIds.has(jobId)) return;
@@ -244,23 +317,110 @@ export const JobQueueDrawer: React.FC<JobQueueDrawerProps> = ({
                 )}
 
                 {job.status === "succeeded" && job.outputPath && (
-                  <div className="flex items-center gap-1.5 text-[11px]" style={{ color: "var(--mote-success)" }}>
-                    <CheckCircle2 size={12} className="shrink-0" />
-                    <span className="truncate font-mono">{job.outputPath}</span>
+                  <div className="flex flex-col gap-1.5">
+                    <div
+                      className="flex min-w-0 items-center gap-1.5 text-[11px]"
+                      style={{ color: "var(--mote-success)" }}
+                    >
+                      <CheckCircle2 size={12} className="shrink-0" />
+                      <span className="min-w-0 flex-1 truncate font-mono" title={job.outputPath}>
+                        {job.outputPath}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {nativeBackend && (
+                        <>
+                          <button
+                            type="button"
+                            data-testid={`job-reveal-${job.id}`}
+                            onClick={() => void handleShowInFolder(job.outputPath)}
+                            className="mote-focus-ring inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-[6px] border px-2 text-[11px] font-medium transition-colors hover:bg-[var(--mote-surface)]"
+                            style={{
+                              borderColor: "var(--mote-border)",
+                              color: "var(--mote-text-secondary)",
+                            }}
+                          >
+                            <FolderOpen size={11} className="shrink-0" />
+                            <span>定位目录</span>
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`job-open-${job.id}`}
+                            onClick={() => void handleOpenPath(job.outputPath)}
+                            className="mote-focus-ring inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-[6px] border px-2 text-[11px] font-medium transition-colors hover:bg-[var(--mote-surface)]"
+                            style={{
+                              borderColor: "var(--mote-border)",
+                              color: "var(--mote-text-secondary)",
+                            }}
+                          >
+                            <ExternalLink size={11} className="shrink-0" />
+                            <span>打开</span>
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        data-testid={`job-copy-path-${job.id}`}
+                        onClick={() => void handleCopyText(job.outputPath, `path:${job.id}`)}
+                        className="mote-focus-ring inline-flex h-6 min-w-[72px] shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-[6px] border px-2 text-[11px] font-medium transition-colors hover:bg-[var(--mote-surface)]"
+                        style={{
+                          borderColor:
+                            copiedKey === `path:${job.id}` ? "var(--mote-success)" : "var(--mote-border)",
+                          color:
+                            copiedKey === `path:${job.id}`
+                              ? "var(--mote-success)"
+                              : "var(--mote-text-secondary)",
+                        }}
+                      >
+                        {copiedKey === `path:${job.id}` ? (
+                          <Check size={11} className="shrink-0" />
+                        ) : (
+                          <Copy size={11} className="shrink-0" />
+                        )}
+                        <span>{copiedKey === `path:${job.id}` ? "已复制" : "复制路径"}</span>
+                      </button>
+                    </div>
                   </div>
                 )}
 
-                {(job.status === "failed" || job.status === "cancelled") && job.errorMessage && (
-                  <div
-                    className="flex items-center gap-1.5 text-[11px]"
-                    style={{
-                      color: job.status === "failed" ? "var(--mote-danger)" : "var(--mote-warning)",
-                    }}
-                  >
-                    <XCircle size={12} className="shrink-0" />
-                    <span className="break-words">{job.errorMessage}</span>
-                  </div>
-                )}
+                {(job.status === "failed" || job.status === "cancelled") && (() => {
+                  const displayError =
+                    job.errorMessage?.trim() ||
+                    (job.status === "cancelled" ? "任务已取消" : "任务执行失败，未返回详细原因");
+                  const isCopied = copiedKey === `err:${job.id}`;
+                  return (
+                    <div className="flex flex-col gap-1.5">
+                      <div
+                        className="flex min-w-0 items-start gap-1.5 text-[11px]"
+                        style={{
+                          color: job.status === "failed" ? "var(--mote-danger)" : "var(--mote-warning)",
+                        }}
+                      >
+                        <XCircle size={12} className="mt-0.5 shrink-0" />
+                        <span className="min-w-0 flex-1 break-words">{displayError}</span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          data-testid={`job-copy-error-${job.id}`}
+                          onClick={() => void handleCopyText(displayError, `err:${job.id}`)}
+                          className="mote-focus-ring inline-flex h-6 min-w-[72px] shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-[6px] border px-2 text-[11px] font-medium transition-colors hover:bg-[var(--mote-surface)]"
+                          style={{
+                            borderColor: isCopied ? "var(--mote-success)" : "var(--mote-border)",
+                            color: isCopied ? "var(--mote-success)" : "var(--mote-text-secondary)",
+                          }}
+                        >
+                          {isCopied ? (
+                            <Check size={11} className="shrink-0" />
+                          ) : (
+                            <Copy size={11} className="shrink-0" />
+                          )}
+                          <span>{isCopied ? "已复制" : "复制报错"}</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             );
           })}

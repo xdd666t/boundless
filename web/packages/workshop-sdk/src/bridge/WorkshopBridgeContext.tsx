@@ -19,6 +19,9 @@ export interface WorkshopBridgeState {
   readonly hostCapabilities: BoundlessHostCapabilities;
   readonly pendingRelay: BoundlessRelayPayload | null;
   readonly highlightEngineId: string | null;
+  readonly jobDrawerRequestSeq: number;
+  readonly closeJobDrawerRequestSeq: number;
+  readonly reconnectRequestSeq: number;
   readonly consumePendingRelay: () => BoundlessRelayPayload | null;
   readonly clearHighlightEngine: () => void;
   readonly emitNavigateWorkshop: (workshopId: string, opts?: { subTab?: string; highlightEngineId?: string }) => void;
@@ -65,6 +68,9 @@ export const WorkshopBridgeProvider: React.FC<WorkshopBridgeProviderProps> = ({
   const [hostCapabilities, setHostCapabilities] = useState<BoundlessHostCapabilities>({});
   const [pendingRelay, setPendingRelay] = useState<BoundlessRelayPayload | null>(null);
   const [highlightEngineId, setHighlightEngineId] = useState<string | null>(null);
+  const [jobDrawerRequestSeq, setJobDrawerRequestSeq] = useState(0);
+  const [closeJobDrawerRequestSeq, setCloseJobDrawerRequestSeq] = useState(0);
+  const [reconnectRequestSeq, setReconnectRequestSeq] = useState(0);
 
   const pendingRelayRef = useRef<BoundlessRelayPayload | null>(null);
   const parentOriginRef = useRef<string>("*");
@@ -148,6 +154,15 @@ export const WorkshopBridgeProvider: React.FC<WorkshopBridgeProviderProps> = ({
             pendingRelayRef.current = nextRelay;
             setPendingRelay(nextRelay);
           }
+          break;
+        case "boundless:open-job-drawer":
+          setJobDrawerRequestSeq((n) => n + 1);
+          break;
+        case "boundless:close-job-drawer":
+          setCloseJobDrawerRequestSeq((n) => n + 1);
+          break;
+        case "boundless:reconnect":
+          setReconnectRequestSeq((n) => n + 1);
           break;
         case "boundless:host-response": {
           const entry = pendingRequestsRef.current.get(msg.requestId);
@@ -287,6 +302,9 @@ export const WorkshopBridgeProvider: React.FC<WorkshopBridgeProviderProps> = ({
       hostCapabilities,
       pendingRelay,
       highlightEngineId,
+      jobDrawerRequestSeq,
+      closeJobDrawerRequestSeq,
+      reconnectRequestSeq,
       consumePendingRelay,
       clearHighlightEngine,
       emitNavigateWorkshop,
@@ -308,6 +326,9 @@ export const WorkshopBridgeProvider: React.FC<WorkshopBridgeProviderProps> = ({
       hostCapabilities,
       pendingRelay,
       highlightEngineId,
+      jobDrawerRequestSeq,
+      closeJobDrawerRequestSeq,
+      reconnectRequestSeq,
       consumePendingRelay,
       clearHighlightEngine,
       emitNavigateWorkshop,

@@ -7,6 +7,7 @@ import {
   GitCompare,
   HardDrive,
   KeyRound,
+  Loader2,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
@@ -267,8 +268,13 @@ export const SysGeekPage: React.FC = () => {
       >
         <Suspense
           fallback={
-            <div className="flex h-full items-center justify-center text-xs" style={{ color: "var(--mote-text-tertiary)" }}>
-              正在按需加载极客工作台模块...
+            <div
+              data-testid="sysgeek-suspense-fallback"
+              className="flex h-full min-h-[240px] w-full items-center justify-center gap-2 text-xs"
+              style={{ color: "var(--mote-text-tertiary)" }}
+            >
+              <Loader2 className="h-4 w-4 animate-spin" style={{ color: "var(--mote-accent)" }} />
+              <span>正在按需加载极客工作台模块...</span>
             </div>
           }
         >

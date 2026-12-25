@@ -46,6 +46,9 @@ export interface BoundlessMountedHandle {
   readonly setActive: (active: boolean) => void;
   readonly relayFiles: (payload: BoundlessRelayPayload) => void;
   readonly navigateSubTab: (subTab?: string, highlightEngineId?: string | null) => void;
+  readonly openJobDrawer: () => void;
+  readonly closeJobDrawer: () => void;
+  readonly reconnect: () => void;
   readonly destroy: () => void;
 }
 
@@ -122,6 +125,7 @@ export function mountBoundlessWorkshop(
   let queuedRelay: BoundlessRelayPayload | null = opts.initialRelay ?? null;
   let queuedSubTab: string | null = opts.initialSubTab ?? null;
   let queuedHighlight: string | null = opts.highlightEngineId ?? null;
+  let queuedOpenJobDrawer = false;
   let readyTimer: ReturnType<typeof setTimeout> | null = null;
   let skeletonRemoveTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -296,6 +300,14 @@ export function mountBoundlessWorkshop(
             highlightEngineId: pendingHighlight,
           });
         }
+        if (queuedOpenJobDrawer) {
+          postToIframe({
+            type: "boundless:open-job-drawer",
+            channel,
+          });
+          iframe.focus?.();
+          queuedOpenJobDrawer = false;
+        }
         queuedRelay = null;
         queuedSubTab = null;
         queuedHighlight = null;
@@ -425,7 +437,18 @@ export function mountBoundlessWorkshop(
     },
     relayFiles(payload: BoundlessRelayPayload) {
       if (!ready) {
-        queuedRelay = payload;
+        if (queuedRelay && queuedRelay.files.length > 0 && payload.files.length === 0) {
+          queuedRelay = {
+            ...queuedRelay,
+            id: payload.id || queuedRelay.id,
+            targetWorkshopId: payload.targetWorkshopId || queuedRelay.targetWorkshopId,
+            subTab: payload.subTab ?? queuedRelay.subTab,
+            textPayload: payload.textPayload ?? queuedRelay.textPayload,
+            sourceLabel: payload.sourceLabel ?? queuedRelay.sourceLabel,
+          };
+        } else {
+          queuedRelay = payload;
+        }
         return;
       }
       postToIframe(
@@ -444,6 +467,25 @@ export function mountBoundlessWorkshop(
         return;
       }
       postToIframe({ type: "boundless:navigate-subtab", channel, subTab, highlightEngineId });
+    },
+    openJobDrawer() {
+      if (!ready) {
+        queuedOpenJobDrawer = true;
+        return;
+      }
+      postToIframe({ type: "boundless:open-job-drawer", channel });
+      iframe.focus?.();
+    },
+    closeJobDrawer() {
+      if (!ready) {
+        queuedOpenJobDrawer = false;
+        return;
+      }
+      postToIframe({ type: "boundless:close-job-drawer", channel });
+    },
+    reconnect() {
+      if (!ready) return;
+      postToIframe({ type: "boundless:reconnect", channel });
     },
     destroy() {
       if (destroyed) return;

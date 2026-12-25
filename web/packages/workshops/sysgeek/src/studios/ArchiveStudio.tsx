@@ -340,7 +340,13 @@ export const ArchiveStudio: React.FC<{
               size="sm"
               variant="secondary"
               icon={<FolderOpen size={12} />}
-              onClick={() => void env.backend.call("host.showInFolder", { path: lastOutput }).catch(() => {})}
+              onClick={() =>
+                void env.backend.call("host.showInFolder", { path: lastOutput }).catch((err) => {
+                  showMoteToast(err instanceof Error ? err.message : "定位归档目录失败", {
+                    tone: "error",
+                  });
+                })
+              }
             >
               定位目录
             </MoteButton>

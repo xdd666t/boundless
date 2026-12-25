@@ -152,6 +152,18 @@ export type HostToWorkshopMessage =
       readonly highlightEngineId?: string | null;
     }
   | {
+      readonly type: "boundless:open-job-drawer";
+      readonly channel: string;
+    }
+  | {
+      readonly type: "boundless:close-job-drawer";
+      readonly channel: string;
+    }
+  | {
+      readonly type: "boundless:reconnect";
+      readonly channel: string;
+    }
+  | {
       readonly type: "boundless:host-response";
       readonly channel: string;
       readonly requestId: string;

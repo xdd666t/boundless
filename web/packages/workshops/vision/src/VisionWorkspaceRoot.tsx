@@ -284,28 +284,32 @@ const VisionWorkspaceContent: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [pictureStore]);
 
+  const isNativeFileDrag = (e: React.DragEvent<HTMLDivElement>) =>
+    Boolean(e.dataTransfer?.types && Array.from(e.dataTransfer.types).includes('Files'));
+
   const handleDragEnter = (e: React.DragEvent<HTMLDivElement>) => {
-    if (!e.dataTransfer?.types?.includes('Files')) return;
+    if (!isNativeFileDrag(e) || e.defaultPrevented) return;
     e.preventDefault();
     dragDepthRef.current += 1;
     setDropActive(true);
   };
 
   const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
-    if (!e.dataTransfer?.types?.includes('Files')) return;
+    if (!isNativeFileDrag(e) || e.defaultPrevented) return;
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
   };
 
   const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
-    if (!e.dataTransfer?.types?.includes('Files')) return;
+    if (!isNativeFileDrag(e)) return;
     e.preventDefault();
     dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
     if (dragDepthRef.current === 0) setDropActive(false);
   };
 
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
-    if (!e.dataTransfer?.files?.length) return;
+    if (e.defaultPrevented) return;
+    if (!isNativeFileDrag(e) || !e.dataTransfer?.files?.length) return;
     e.preventDefault();
     dragDepthRef.current = 0;
     setDropActive(false);

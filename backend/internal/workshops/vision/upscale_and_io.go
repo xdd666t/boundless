@@ -267,7 +267,13 @@ func (r *Runtime) SubmitAIUpscaleBatch(req BatchUpscaleRequest) (jobs.JobRecord,
 		total := len(cleanInputs)
 		outputs := make([]string, 0, total)
 		manifestItems := make([]upscaleManifestItem, 0, total)
-		for idx, inPath := range cleanInputs {
+		wrapProgressErr := func(completed int, baseErr error) error {
+			if total > 1 && completed > 0 {
+				return fmt.Errorf("已完成前 %d/%d 张：%w", completed, total, baseErr)
+			}
+			return baseErr
+		}
+		processOne := func(idx int, inPath string) (string, error) {
 			if ctx.Err() != nil {
 				return "", ctx.Err()
 			}
@@ -275,8 +281,25 @@ func (r *Runtime) SubmitAIUpscaleBatch(req BatchUpscaleRequest) (jobs.JobRecord,
 			if targetDir == "" {
 				targetDir = filepath.Dir(inPath)
 			}
+			if mkErr := os.MkdirAll(targetDir, 0o755); mkErr != nil {
+				return "", fmt.Errorf("创建输出目录失败: %w", mkErr)
+			}
 			base := strings.TrimSuffix(filepath.Base(inPath), filepath.Ext(inPath))
-			outPath := deduplicatePath(filepath.Join(targetDir, fmt.Sprintf("%s_upscale_%dx.%s", base, effectiveScale, outFmt)))
+			outPath := persistence.DeduplicatePath(filepath.Join(targetDir, fmt.Sprintf("%s_upscale_%dx.%s", base, effectiveScale, outFmt)))
+
+			// 同目录唯一临时文件保留原扩展名以便 upscayl-ncnn 识别输出格式，失败/取消时统一清除防残片。
+			tmpOutFile, tmpOutErr := os.CreateTemp(targetDir, fmt.Sprintf(".mote-upscale-%d-*.%s", idx, outFmt))
+			if tmpOutErr != nil {
+				return "", fmt.Errorf("创建超分临时输出文件失败: %w", tmpOutErr)
+			}
+			tmpOutPath := tmpOutFile.Name()
+			_ = tmpOutFile.Close()
+			cleanupTmpOut := true
+			defer func() {
+				if cleanupTmpOut {
+					_ = os.Remove(tmpOutPath)
+				}
+			}()
 
 			itemSpan := 100.0 / float64(total)
 			basePct := float64(idx) * itemSpan
@@ -310,23 +333,42 @@ func (r *Runtime) SubmitAIUpscaleBatch(req BatchUpscaleRequest) (jobs.JobRecord,
 				}
 				tmpPass1 := tmpFile.Name()
 				_ = tmpFile.Close()
-				pass1Err := runPass(inPath, tmpPass1, "png", basePct, itemSpan*0.5, "双重超分 1/2 遍")
-				if pass1Err != nil {
-					_ = os.Remove(tmpPass1)
+				defer func() { _ = os.Remove(tmpPass1) }()
+				if pass1Err := runPass(inPath, tmpPass1, "png", basePct, itemSpan*0.5, "双重超分 1/2 遍"); pass1Err != nil {
 					return "", pass1Err
 				}
-				pass2Err := runPass(tmpPass1, outPath, outFmt, basePct+itemSpan*0.5, itemSpan*0.5, "双重超分 2/2 遍")
-				_ = os.Remove(tmpPass1)
-				if pass2Err != nil {
+				if pass2Err := runPass(tmpPass1, tmpOutPath, outFmt, basePct+itemSpan*0.5, itemSpan*0.5, "双重超分 2/2 遍"); pass2Err != nil {
 					return "", pass2Err
 				}
 			} else {
-				if err := runPass(inPath, outPath, outFmt, basePct, itemSpan, "GPU 逐块渲染"); err != nil {
+				if err := runPass(inPath, tmpOutPath, outFmt, basePct, itemSpan, "GPU 逐块渲染"); err != nil {
 					return "", err
 				}
 			}
-			outputs = append(outputs, outPath)
-			manifestItems = append(manifestItems, upscaleManifestItem{InputPath: inPath, OutputPath: outPath})
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			info, statErr := os.Stat(tmpOutPath)
+			if statErr != nil || info.Size() == 0 {
+				return "", fmt.Errorf("AI 超分未产出有效图像 (%s)", filepath.Base(inPath))
+			}
+			finalPath := persistence.DeduplicatePath(outPath)
+			if mvErr := persistence.RenameFileAtomic(tmpOutPath, finalPath); mvErr != nil {
+				return "", fmt.Errorf("原子落盘超分结果失败: %w", mvErr)
+			}
+			cleanupTmpOut = false
+			return finalPath, nil
+		}
+
+		for idx, inPath := range cleanInputs {
+			finalPath, err := processOne(idx, inPath)
+			if err != nil {
+				return "", wrapProgressErr(idx, err)
+			}
+			itemSpan := 100.0 / float64(total)
+			basePct := float64(idx) * itemSpan
+			outputs = append(outputs, finalPath)
+			manifestItems = append(manifestItems, upscaleManifestItem{InputPath: inPath, OutputPath: finalPath})
 			manifest, _ := json.Marshal(map[string]any{"outputs": outputs, "items": manifestItems, "completed": idx + 1, "total": total})
 			report(min(99, int(basePct+itemSpan)), fmt.Sprintf("已完成 %d/%d", idx+1, total), string(manifest))
 		}

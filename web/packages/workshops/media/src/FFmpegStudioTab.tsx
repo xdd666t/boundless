@@ -89,7 +89,7 @@ export const FFmpegStudioTab: React.FC<{
       : false;
 
   useEffect(() => {
-    if (!activeFile) {
+    if (!activeFile || !avail.ffmpegReady) {
       setProbe(null);
       setProbeError(null);
       setTimeline(null);
@@ -115,20 +115,16 @@ export const FFmpegStudioTab: React.FC<{
         }
       });
 
-    if (avail.ffmpegReady) {
-      setLoadingTimeline(true);
-      void env.backend
-        .call("media.extractTimeline", { path: activeFile.path })
-        .then((res) => {
-          if (!cancelled) setTimeline(res as unknown as TimelinePreview);
-        })
-        .catch(() => {})
-        .finally(() => {
-          if (!cancelled) setLoadingTimeline(false);
-        });
-    } else {
-      setLoadingTimeline(false);
-    }
+    setLoadingTimeline(true);
+    void env.backend
+      .call("media.extractTimeline", { path: activeFile.path })
+      .then((res) => {
+        if (!cancelled) setTimeline(res as unknown as TimelinePreview);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingTimeline(false);
+      });
     return () => {
       cancelled = true;
     };
@@ -531,12 +527,15 @@ export const FFmpegStudioTab: React.FC<{
                 未连接本地引擎，请先在宿主中连接后使用
               </div>
             ) : !avail.ffmpegReady ? (
-              <div
-                className="rounded-[9px] px-2.5 py-2 text-center text-[11px]"
-                style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-tertiary)" }}
+              <MoteButton
+                variant="soft"
+                className="w-full"
+                data-testid="media-ffmpeg-install-btn"
+                icon={<Cpu size={13} />}
+                onClick={() => nav.navigate(MainRouteIds.engines, { highlightEngineId: "ffmpeg" })}
               >
-                请先在右侧安装 FFmpeg 后执行处理
-              </div>
+                前往引擎中心安装 FFmpeg
+              </MoteButton>
             ) : (
               <MoteButton
                 variant="primary"
@@ -556,12 +555,31 @@ export const FFmpegStudioTab: React.FC<{
           <OutputActionBar
             file={lastOutput}
             summary="最近音视频处理产物已就绪"
-            onShowInFolder={() => void env.backend.call("host.showInFolder", { path: lastOutput.path })}
-            onSaveAs={() => void env.backend.call("host.saveFileAs", { sourcePath: lastOutput.path, title: "另存产物" })}
-            onPinToTray={() => {
-              nav.addToFileTray([lastOutput], "音视频工坊");
-              showMoteToast("已存入跨工坊暂存箱");
-            }}
+            onShowInFolder={() =>
+              void env.backend.call("host.showInFolder", { path: lastOutput.path }).catch((err) => {
+                showMoteToast(err instanceof Error ? err.message : "定位输出目录失败", { tone: "error" });
+              })
+            }
+            onSaveAs={() =>
+              void env.backend
+                .call("host.saveFileAs", { sourcePath: lastOutput.path, title: "另存产物" })
+                .then((res) => {
+                  if (res?.savedPath) {
+                    showMoteToast(`已另存至 ${res.savedPath}`, { tone: "success" });
+                  }
+                })
+                .catch((err) => {
+                  showMoteToast(err instanceof Error ? err.message : "另存产物失败", { tone: "error" });
+                })
+            }
+            onPinToTray={
+              nav.canOpenFileTray !== false
+                ? () => {
+                    nav.addToFileTray([lastOutput], "音视频工坊");
+                    showMoteToast("已存入跨工坊暂存箱");
+                  }
+                : undefined
+            }
             relayTargets={[
               {
                 id: "relay-asr",

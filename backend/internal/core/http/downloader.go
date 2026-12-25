@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -49,15 +50,20 @@ func ResolveProxy(req *http.Request) (*url.URL, error) {
 }
 
 const (
-	DefaultMaxDownloadBytes int64 = 2 * 1024 * 1024 * 1024 // 2 GB safety cap
-	MaxExtractFiles         int   = 10_000
-	MaxExtractSingleFile    int64 = 1024 * 1024 * 1024     // 1 GB per file
-	MaxExtractTotalBytes    int64 = 3 * 1024 * 1024 * 1024 // 3 GB total cap
+	DefaultMaxDownloadBytes    int64         = 2 * 1024 * 1024 * 1024 // 2 GB safety cap
+	DefaultDownloadIdleTimeout time.Duration = 60 * time.Second       // 单次读流无新字节超时
+	DefaultProgressInterval    time.Duration = 200 * time.Millisecond // 进度回调最小间隔
+	MaxExtractFiles            int           = 10_000
+	MaxExtractSingleFile       int64         = 1024 * 1024 * 1024     // 1 GB per file
+	MaxExtractTotalBytes       int64         = 3 * 1024 * 1024 * 1024 // 3 GB total cap
 )
 
 // Client 持有受控连接池与超时策略，退出时必须关闭闲置连接。
 type Client struct {
-	httpClient *http.Client
+	httpClient       *http.Client
+	downloadClient   *http.Client
+	idleTimeout      time.Duration
+	progressInterval time.Duration
 }
 
 func NewClient(timeout time.Duration) *Client {
@@ -76,6 +82,12 @@ func NewClient(timeout time.Duration) *Client {
 			Transport: transport,
 			Timeout:   timeout,
 		},
+		// 下载流不设整包墙钟超时，改由 ResponseHeaderTimeout + 每段读流空闲超时 + ctx 取消共同兜底。
+		downloadClient: &http.Client{
+			Transport: transport,
+		},
+		idleTimeout:      DefaultDownloadIdleTimeout,
+		progressInterval: DefaultProgressInterval,
 	}
 }
 
@@ -89,13 +101,53 @@ func (c *Client) CloseIdleConnections() {
 	}
 }
 
+type idleDeadlineGuard struct {
+	mu      sync.Mutex
+	timer   *time.Timer
+	timeout time.Duration
+	stopped bool
+	fired   atomic.Bool
+}
+
+func newIdleDeadlineGuard(timeout time.Duration, cancel context.CancelFunc) *idleDeadlineGuard {
+	g := &idleDeadlineGuard{timeout: timeout}
+	g.timer = time.AfterFunc(timeout, func() {
+		g.mu.Lock()
+		if g.stopped {
+			g.mu.Unlock()
+			return
+		}
+		g.fired.Store(true)
+		g.mu.Unlock()
+		cancel()
+	})
+	return g
+}
+
+func (g *idleDeadlineGuard) reset() {
+	g.mu.Lock()
+	if !g.stopped && !g.fired.Load() {
+		g.timer.Reset(g.timeout)
+	}
+	g.mu.Unlock()
+}
+
+func (g *idleDeadlineGuard) stop() {
+	g.mu.Lock()
+	g.stopped = true
+	g.timer.Stop()
+	g.mu.Unlock()
+}
+
 // DownloadOptions 描述受控文件下载与强校验参数。
 type DownloadOptions struct {
-	URLs           []string
-	DestPath       string
-	ExpectedSHA256 string
-	MaxBytes       int64
-	OnProgress     func(downloaded, total int64)
+	URLs             []string
+	DestPath         string
+	ExpectedSHA256   string
+	MaxBytes         int64
+	IdleTimeout      time.Duration
+	ProgressInterval time.Duration
+	OnProgress       func(downloaded, total int64)
 }
 
 // DownloadFile 按序尝试下载源列表，自动关闭响应体、限制字节上限并校验 64 位 SHA-256。
@@ -107,6 +159,20 @@ func (c *Client) DownloadFile(ctx context.Context, opts DownloadOptions) (string
 	if maxBytes <= 0 {
 		maxBytes = DefaultMaxDownloadBytes
 	}
+	idleTimeout := opts.IdleTimeout
+	if idleTimeout <= 0 {
+		idleTimeout = c.idleTimeout
+	}
+	if idleTimeout <= 0 {
+		idleTimeout = DefaultDownloadIdleTimeout
+	}
+	progressInterval := opts.ProgressInterval
+	if progressInterval <= 0 {
+		progressInterval = c.progressInterval
+	}
+	if progressInterval <= 0 {
+		progressInterval = DefaultProgressInterval
+	}
 	if err := os.MkdirAll(filepath.Dir(opts.DestPath), 0o755); err != nil {
 		return "", err
 	}
@@ -117,7 +183,7 @@ func (c *Client) DownloadFile(ctx context.Context, opts DownloadOptions) (string
 		if trimmed == "" {
 			continue
 		}
-		sum, err := c.downloadSingle(ctx, trimmed, opts.DestPath, maxBytes, opts.ExpectedSHA256, opts.OnProgress)
+		sum, err := c.downloadSingle(ctx, trimmed, opts.DestPath, maxBytes, opts.ExpectedSHA256, idleTimeout, progressInterval, opts.OnProgress)
 		if err == nil {
 			return sum, nil
 		}
@@ -138,15 +204,24 @@ func (c *Client) downloadSingle(
 	destPath string,
 	maxBytes int64,
 	expectedSHA256 string,
+	idleTimeout time.Duration,
+	progressInterval time.Duration,
 	onProgress func(downloaded, total int64),
 ) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	reqCtx, reqCancel := context.WithCancel(ctx)
+	defer reqCancel()
+
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("User-Agent", "Boundless-EngineHub/0.1")
 
-	resp, err := c.httpClient.Do(req)
+	dlClient := c.downloadClient
+	if dlClient == nil {
+		dlClient = c.httpClient
+	}
+	resp, err := dlClient.Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -177,15 +252,21 @@ func (c *Client) downloadSingle(
 		}
 	}()
 
+	idle := newIdleDeadlineGuard(idleTimeout, reqCancel)
+	defer idle.stop()
+
 	hasher := sha256.New()
 	limited := io.LimitReader(resp.Body, maxBytes+1)
 	buf := make([]byte, 32*1024)
 	var written int64
 	total := resp.ContentLength
+	var lastProgressAt time.Time
+	lastReportedBytes := int64(-1)
 
 	for {
 		n, readErr := limited.Read(buf)
 		if n > 0 {
+			idle.reset()
 			written += int64(n)
 			if written > maxBytes {
 				_ = tmpFile.Close()
@@ -197,14 +278,28 @@ func (c *Client) downloadSingle(
 			}
 			_, _ = hasher.Write(buf[:n])
 			if onProgress != nil {
-				onProgress(written, total)
+				now := time.Now()
+				if lastProgressAt.IsZero() || now.Sub(lastProgressAt) >= progressInterval || (total > 0 && written >= total) {
+					onProgress(written, total)
+					lastProgressAt = now
+					lastReportedBytes = written
+				}
 			}
 		}
 		if readErr == io.EOF {
+			if onProgress != nil && written > 0 && written != lastReportedBytes {
+				onProgress(written, total)
+			}
 			break
 		}
 		if readErr != nil {
 			_ = tmpFile.Close()
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			if idle.fired.Load() {
+				return "", fmt.Errorf("下载空闲超时（超过 %s 未收到新数据）: %w", idleTimeout, readErr)
+			}
 			return "", readErr
 		}
 	}

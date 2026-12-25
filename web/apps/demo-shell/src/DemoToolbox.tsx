@@ -26,6 +26,8 @@ export interface DemoToolboxProps {
   readonly onPause: () => void;
   readonly onResume: () => void;
   readonly onReconnect: () => void;
+  readonly onRetryConnection: () => void;
+  readonly onSwitchToLocal: () => void;
   readonly onRequestUninstall: () => void;
   readonly onToggleWorkshopEnabled: (id: string) => void;
   readonly onTogglePin: (id: string) => void;
@@ -56,6 +58,8 @@ export const DemoToolbox: React.FC<DemoToolboxProps> = ({
   onPause,
   onResume,
   onReconnect,
+  onRetryConnection,
+  onSwitchToLocal,
   onRequestUninstall,
   onToggleWorkshopEnabled,
   onTogglePin,
@@ -137,6 +141,8 @@ export const DemoToolbox: React.FC<DemoToolboxProps> = ({
           onPause={onPause}
           onResume={onResume}
           onReconnect={onReconnect}
+          onRetryConnection={onRetryConnection}
+          onSwitchToLocal={onSwitchToLocal}
           onRequestUninstall={onRequestUninstall}
         />
       </div>

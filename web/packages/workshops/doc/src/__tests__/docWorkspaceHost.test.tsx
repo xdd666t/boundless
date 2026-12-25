@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { AppEnvironmentProvider, BackendClient, type AppEnvironment } from "@boundless/workshop-sdk";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { AppEnvironmentProvider, BackendClient, moteToast, type AppEnvironment } from "@boundless/workshop-sdk";
 import { NavigationProvider, type NavigationContextValue } from "@boundless/workshop-sdk";
 import { DocPage } from "../DocPage";
+import { useDocWorkspaceController } from "../host/useDocWorkspaceController";
+import { createOfficeFileFromBytes } from "../office/business";
 
 function setViewportWidth(width: number) {
   Object.defineProperty(window, "innerWidth", { value: width, configurable: true, writable: true });
@@ -331,5 +333,113 @@ describe("DocPage immersive 15-workshop host with twin sidebar", () => {
     });
     expect(fetchMock).toHaveBeenCalledWith(blobUrl);
     fetchMock.mockRestore();
+  });
+
+  it("hides misleading global tray label when canOpenFileTray is false", async () => {
+    const env = createMockEnv().backend;
+    const appEnv = {
+      backend: env,
+      traceManager: {
+        get: () => "",
+        set: vi.fn(),
+        subscribe: () => () => {},
+      },
+    } as unknown as AppEnvironment;
+    const nav: NavigationContextValue = {
+      ...createMockNav(),
+      canOpenFileTray: false,
+    };
+
+    render(
+      <AppEnvironmentProvider value={appEnv}>
+        <NavigationProvider value={nav}>
+          <DocPage />
+        </NavigationProvider>
+      </AppEnvironmentProvider>,
+    );
+
+    const trayBtn = await screen.findByTestId("doc-footer-tray-btn");
+    expect(trayBtn.textContent).toContain("本工坊暂存 0");
+    expect(trayBtn.textContent).not.toContain("全局暂存箱");
+    expect(trayBtn.getAttribute("title")).not.toContain("全局");
+  });
+
+  it("R4-P1-02: relayToExternalAge catches stage failure and addToTray reports honest sync result", async () => {
+    const warnSpy = vi.spyOn(moteToast, "warning").mockImplementation(() => "w");
+    const errSpy = vi.spyOn(moteToast, "error").mockImplementation(() => "e");
+    const msgSpy = vi.spyOn(moteToast, "message").mockImplementation(() => "m");
+    const okSpy = vi.spyOn(moteToast, "success").mockImplementation(() => "s");
+
+    const env = createMockEnv();
+    const stageSpy = env.backend.stageFile as ReturnType<typeof vi.fn>;
+    const nav = createMockNav();
+    const sample = createOfficeFileFromBytes({
+      name: "secret.pdf",
+      bytes: new Uint8Array([37, 80, 68, 70]),
+      mimeType: "application/pdf",
+      sourceToolId: "pdf-pages",
+      sourceLabel: "测试",
+    });
+
+    let ctrlRef: ReturnType<typeof useDocWorkspaceController> | null = null;
+    const Harness = () => {
+      ctrlRef = useDocWorkspaceController();
+      return null;
+    };
+
+    try {
+      render(
+        <AppEnvironmentProvider value={env}>
+          <NavigationProvider value={nav}>
+            <Harness />
+          </NavigationProvider>
+        </AppEnvironmentProvider>,
+      );
+
+      // 1. relayToExternalAge 暂存失败：弹错误 Toast 且不抛未捕获拒绝
+      stageSpy.mockRejectedValueOnce(new Error("暂存服务不可用"));
+      await act(async () => {
+        ctrlRef!.baseRuntime.onRelayToExternalAge?.([sample]);
+      });
+      await waitFor(() => {
+        expect(errSpy).toHaveBeenCalledWith("暂存服务不可用", expect.anything());
+      });
+
+      // 2. addToTray 暂存失败：弹 warning，绝不弹出「已将 1 个文件存入暂存箱」
+      stageSpy.mockRejectedValueOnce(new Error("写入失败"));
+      await act(async () => {
+        ctrlRef!.addToTray([sample], false);
+      });
+      await waitFor(() => {
+        expect(warnSpy).toHaveBeenCalledWith(
+          "已保留在本工坊暂存，同步至宿主暂存箱失败：写入失败",
+          expect.anything(),
+        );
+      });
+      expect(msgSpy).not.toHaveBeenCalled();
+      expect(okSpy).not.toHaveBeenCalled();
+
+      // 3. addToTray 暂存成功：调用 nav.addToFileTray 并弹成功回执
+      stageSpy.mockResolvedValueOnce({
+        token: "tok-ok",
+        path: "/tmp/secret.pdf",
+        name: "secret.pdf",
+        ext: "pdf",
+        sizeBytes: 4,
+        streamUrl: "/api/local-file/tok-ok",
+      });
+      await act(async () => {
+        ctrlRef!.addToTray([sample], false);
+      });
+      await waitFor(() => {
+        expect(nav.addToFileTray).toHaveBeenCalledTimes(1);
+        expect(msgSpy).toHaveBeenCalledWith("已将 1 个文件存入暂存箱", undefined);
+      });
+    } finally {
+      warnSpy.mockRestore();
+      errSpy.mockRestore();
+      msgSpy.mockRestore();
+      okSpy.mockRestore();
+    }
   });
 });

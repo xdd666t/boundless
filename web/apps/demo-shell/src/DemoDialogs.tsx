@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowRight, Copy, ExternalLink, RefreshCw, ShieldCheck } from "lucide-react";
 import {
   formatBytes,
@@ -7,10 +7,52 @@ import {
   type DemoUpdateStatus,
 } from "./demoTypes";
 
-// 模块级 LIFO 弹窗栈：确保多层叠加时每次 Escape 仅关闭最顶层弹窗
+// 模块级 LIFO 弹窗栈：动态同步 z-index，确保最顶层可见弹窗 === 栈顶 === Escape 首个关闭目标
+const BASE_MODAL_Z = 1500;
+const MODAL_Z_STEP = 10;
 const modalStack: symbol[] = [];
+const modalStackListeners = new Set<() => void>();
+
+function notifyModalStack(): void {
+  for (const listener of modalStackListeners) {
+    listener();
+  }
+}
+
+function subscribeModalStack(listener: () => void): () => void {
+  modalStackListeners.add(listener);
+  return () => {
+    modalStackListeners.delete(listener);
+  };
+}
+
+const MODAL_EXIT_MS = 130;
+
+const FOCUSABLE_SELECTOR = [
+  "button:not([disabled])",
+  "[href]",
+  "input:not([disabled])",
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  '[tabindex]:not([tabindex="-1"])',
+].join(", ");
+
+function getFocusableElements(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (el) => !el.hasAttribute("disabled") && el.getAttribute("aria-hidden") !== "true",
+  );
+}
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
 
 export interface ModalFrameProps {
+  readonly open?: boolean;
   readonly width: number;
   readonly testId?: string;
   readonly ariaLabel: string;
@@ -23,6 +65,7 @@ export interface ModalFrameProps {
 }
 
 export const DemoModalFrame: React.FC<ModalFrameProps> = ({
+  open = true,
   width,
   testId,
   ariaLabel,
@@ -35,28 +78,161 @@ export const DemoModalFrame: React.FC<ModalFrameProps> = ({
 }) => {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const instanceIdRef = useRef<symbol | null>(null);
+  if (!instanceIdRef.current) {
+    instanceIdRef.current = Symbol("demo-modal");
+  }
+  const instanceId = instanceIdRef.current;
+  const lastActiveZIndexRef = useRef(BASE_MODAL_Z);
+  const startedInsideRef = useRef(false);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const exitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [rendered, setRendered] = useState(open);
+  const [phase, setPhase] = useState<"open" | "closing">(open ? "open" : "closing");
+
+  const stackIndex = useSyncExternalStore(
+    subscribeModalStack,
+    () => modalStack.indexOf(instanceId),
+    () => -1,
+  );
+  if (stackIndex >= 0) {
+    lastActiveZIndexRef.current = BASE_MODAL_Z + stackIndex * MODAL_Z_STEP;
+  }
+  const zIndex = stackIndex >= 0 ? BASE_MODAL_Z + stackIndex * MODAL_Z_STEP : lastActiveZIndexRef.current;
+
+  const retainedRef = useRef({
+    width,
+    testId,
+    ariaLabel,
+    header,
+    footer,
+    children,
+    hasForm: Boolean(onSubmit),
+  });
+  if (open) {
+    retainedRef.current = {
+      width,
+      testId,
+      ariaLabel,
+      header,
+      footer,
+      children,
+      hasForm: Boolean(onSubmit),
+    };
+  }
 
   useEffect(() => {
-    const id = Symbol("demo-modal");
-    modalStack.push(id);
+    if (open) {
+      if (exitTimerRef.current !== null) {
+        clearTimeout(exitTimerRef.current);
+        exitTimerRef.current = null;
+      }
+      setRendered(true);
+      setPhase("open");
+      return;
+    }
+    if (!rendered) return;
+    if (prefersReducedMotion()) {
+      setRendered(false);
+      setPhase("open");
+      return;
+    }
+    setPhase("closing");
+    exitTimerRef.current = setTimeout(() => {
+      exitTimerRef.current = null;
+      setRendered(false);
+      setPhase("open");
+    }, MODAL_EXIT_MS);
+  }, [open, rendered]);
+
+  useEffect(() => {
+    return () => {
+      if (exitTimerRef.current !== null) {
+        clearTimeout(exitTimerRef.current);
+        exitTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const existingIdx = modalStack.indexOf(instanceId);
+    if (existingIdx >= 0) {
+      modalStack.splice(existingIdx, 1);
+    }
+    modalStack.push(instanceId);
+    notifyModalStack();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      if (modalStack[modalStack.length - 1] !== id) return;
-      event.preventDefault();
-      event.stopPropagation();
-      onCloseRef.current();
+      if (modalStack[modalStack.length - 1] !== instanceId) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        onCloseRef.current();
+        return;
+      }
+      if (event.key === "Tab") {
+        const panel = panelRef.current;
+        if (!panel) return;
+        const focusables = getFocusableElements(panel);
+        if (focusables.length === 0) {
+          event.preventDefault();
+          panel.focus();
+          return;
+        }
+        const first = focusables[0]!;
+        const last = focusables[focusables.length - 1]!;
+        const active = document.activeElement;
+        if (event.shiftKey) {
+          if (!panel.contains(active) || active === first || active === panel) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else if (!panel.contains(active) || active === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
     };
     document.addEventListener("keydown", onKeyDown);
     return () => {
       document.removeEventListener("keydown", onKeyDown);
-      const idx = modalStack.lastIndexOf(id);
-      if (idx >= 0) modalStack.splice(idx, 1);
+      const idx = modalStack.lastIndexOf(instanceId);
+      if (idx >= 0) {
+        modalStack.splice(idx, 1);
+        notifyModalStack();
+      }
+      const prev = previousFocusRef.current;
+      previousFocusRef.current = null;
+      if (prev && prev.isConnected && typeof prev.focus === "function") {
+        prev.focus();
+      }
     };
-  }, []);
+  }, [open, instanceId]);
+
+  useEffect(() => {
+    if (!open || !rendered) return;
+    if (modalStack[modalStack.length - 1] !== instanceId) return;
+    const panel = panelRef.current;
+    if (!panel || panel.contains(document.activeElement)) return;
+    const focusables = getFocusableElements(panel);
+    if (focusables.length > 0) {
+      focusables[0]!.focus();
+    } else {
+      panel.focus();
+    }
+  }, [open, rendered, instanceId]);
+
+  if (!rendered) return null;
+
+  const snap = retainedRef.current;
+  const isClosing = !open || phase === "closing";
 
   const bodyAndFooter = (
     <>
-      <div className="overflow-y-auto px-5 py-4">{children}</div>
+      <div className="overflow-y-auto px-5 py-4">{snap.children}</div>
       <div
         className="border-t px-5 py-3"
         style={{
@@ -64,28 +240,48 @@ export const DemoModalFrame: React.FC<ModalFrameProps> = ({
           backgroundColor: "var(--demo-surface-subtle)",
         }}
       >
-        {footer}
+        {snap.footer}
       </div>
     </>
   );
 
   return (
     <div
-      data-testid={testId ? `${testId}-backdrop` : undefined}
-      className="demo-fade-in fixed inset-0 z-[1500] flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
-      onClick={() => {
-        if (clickMaskDismiss) onClose();
+      data-testid={snap.testId ? `${snap.testId}-backdrop` : undefined}
+      aria-hidden={isClosing ? true : undefined}
+      className={`${
+        isClosing ? "demo-fade-out pointer-events-none" : "demo-fade-in"
+      } fixed inset-0 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]`}
+      style={{ zIndex }}
+      onMouseDown={() => {
+        startedInsideRef.current = false;
+      }}
+      onClick={(e) => {
+        const startedInside = startedInsideRef.current;
+        startedInsideRef.current = false;
+        if (!startedInside && e.target === e.currentTarget && clickMaskDismiss && !isClosing) {
+          onClose();
+        }
       }}
     >
       <div
+        ref={panelRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-label={ariaLabel}
-        data-testid={testId}
+        aria-label={snap.ariaLabel}
+        data-testid={snap.testId}
+        data-closing={isClosing ? "true" : undefined}
+        onMouseDown={(e) => {
+          startedInsideRef.current = true;
+          e.stopPropagation();
+        }}
         onClick={(e) => e.stopPropagation()}
-        className="demo-pop-in flex max-h-[85vh] w-full flex-col overflow-hidden rounded-[14px] border"
+        className={`${
+          isClosing ? "demo-pop-out" : "demo-pop-in"
+        } flex max-h-[85vh] w-full flex-col overflow-hidden rounded-[14px] border outline-none`}
         style={{
-          maxWidth: width,
+          maxWidth: snap.width,
           backgroundColor: "var(--demo-surface)",
           borderColor: "var(--demo-border)",
           boxShadow: "var(--demo-shadow)",
@@ -95,9 +291,9 @@ export const DemoModalFrame: React.FC<ModalFrameProps> = ({
           className="border-b px-5 py-4"
           style={{ borderColor: "var(--demo-divider)" }}
         >
-          {header}
+          {snap.header}
         </div>
-        {onSubmit ? (
+        {snap.hasForm ? (
           <form onSubmit={onSubmit} className="flex min-h-0 flex-1 flex-col">
             {bodyAndFooter}
           </form>
@@ -132,11 +328,11 @@ export const DemoRemoteEndpointDialog: React.FC<DemoRemoteEndpointDialogProps> =
   onClose,
   onConnect,
 }) => {
-  if (!open) return null;
   const canConnect = endpointDraft.trim().length > 0 && !busy;
 
   return (
     <DemoModalFrame
+      open={open}
       width={440}
       testId="demo-remote-form"
       ariaLabel="连接自定义地址与令牌"
@@ -232,12 +428,12 @@ export const DemoRemoteEndpointDialog: React.FC<DemoRemoteEndpointDialogProps> =
             }}
           />
         </div>
-        <div className="flex h-[40px] items-center" aria-live="polite">
+        <div className="flex min-h-[40px] items-center" aria-live="polite">
           {error ? (
             <div
               data-testid="demo-remote-error"
               title={error}
-              className="demo-fade-in line-clamp-2 w-full rounded-[8px] px-3 py-2 text-[11px] leading-[1.35]"
+              className="demo-fade-in w-full break-all rounded-[8px] px-3 py-2 text-[11px] leading-[1.45] [overflow-wrap:anywhere]"
               style={{
                 backgroundColor: "var(--demo-danger-bg)",
                 color: "var(--demo-danger-fg)",
@@ -284,9 +480,9 @@ export const DemoConfirmDialog: React.FC<DemoConfirmDialogProps> = ({
   onCancel,
   onConfirm,
 }) => {
-  if (!open) return null;
   return (
     <DemoModalFrame
+      open={open}
       width={420}
       testId={testId}
       ariaLabel={title}
@@ -358,17 +554,23 @@ export const DemoUpgradeDialog: React.FC<DemoUpgradeDialogProps> = ({
   onSkipVersion,
   onCopyReleaseUrl,
 }) => {
-  if (!open || !update) return null;
+  const retainedUpdateRef = useRef<DemoUpdateStatus | null>(update);
+  if (open && update) {
+    retainedUpdateRef.current = update;
+  }
+  const effectiveUpdate = open && update ? update : retainedUpdateRef.current;
+  if (!effectiveUpdate) return null;
 
-  const fromVer = currentVersion || update.currentVersion || "0.1.0";
-  const toVer = update.latestVersion || "";
-  const isLocalRebuild = mode === "local-daemon" && update.updateSource === "local-rebuild";
-  const sizeText = formatBytes(update.assetSizeBytes);
-  const dateText = formatDateLabel(update.publishedAt);
+  const fromVer = currentVersion || effectiveUpdate.currentVersion || "0.1.0";
+  const toVer = effectiveUpdate.latestVersion || "";
+  const isLocalRebuild = mode === "local-daemon" && effectiveUpdate.updateSource === "local-rebuild";
+  const sizeText = formatBytes(effectiveUpdate.assetSizeBytes);
+  const dateText = formatDateLabel(effectiveUpdate.publishedAt);
   const primaryLabel = "重新校验版本";
 
   return (
     <DemoModalFrame
+      open={open && Boolean(update)}
       width={560}
       testId="demo-upgrade-dialog"
       ariaLabel="发现无界扩展新版本"
@@ -409,11 +611,11 @@ export const DemoUpgradeDialog: React.FC<DemoUpgradeDialogProps> = ({
                 跳过 v{toVer}
               </button>
             ) : null}
-            {update.releaseUrl && onCopyReleaseUrl ? (
+            {effectiveUpdate.releaseUrl && onCopyReleaseUrl ? (
               <button
                 type="button"
                 data-testid="demo-copy-release-url-btn"
-                onClick={() => onCopyReleaseUrl(update.releaseUrl!)}
+                onClick={() => onCopyReleaseUrl(effectiveUpdate.releaseUrl!)}
                 className="demo-hover-btn box-border inline-flex h-8 items-center justify-center gap-1 whitespace-nowrap rounded-[8px] px-2 text-[12px] font-medium"
                 style={{ color: "var(--demo-muted)" }}
               >
@@ -435,9 +637,9 @@ export const DemoUpgradeDialog: React.FC<DemoUpgradeDialogProps> = ({
             >
               稍后
             </button>
-            {update.releaseUrl ? (
+            {effectiveUpdate.releaseUrl ? (
               <a
-                href={update.releaseUrl}
+                href={effectiveUpdate.releaseUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 data-testid="demo-open-release-link"
@@ -505,9 +707,9 @@ export const DemoUpgradeDialog: React.FC<DemoUpgradeDialogProps> = ({
           >
             {sizeText ? <span>{sizeText}</span> : null}
             {dateText ? <span>{dateText}</span> : null}
-            {update.releaseUrl ? (
+            {effectiveUpdate.releaseUrl ? (
               <a
-                href={update.releaseUrl}
+                href={effectiveUpdate.releaseUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-0.5 font-semibold hover:underline"
@@ -540,7 +742,7 @@ export const DemoUpgradeDialog: React.FC<DemoUpgradeDialogProps> = ({
           </span>
         </div>
 
-        {update.releaseNotes ? (
+        {effectiveUpdate.releaseNotes ? (
           <div className="flex flex-col gap-1">
             <div className="text-[12px] font-semibold" style={{ color: "var(--demo-muted)" }}>
               更新说明
@@ -554,7 +756,7 @@ export const DemoUpgradeDialog: React.FC<DemoUpgradeDialogProps> = ({
                 color: "var(--demo-muted)",
               }}
             >
-              {update.releaseNotes}
+              {effectiveUpdate.releaseNotes}
             </pre>
           </div>
         ) : null}

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppEnvironmentProvider, moteToast, type AppEnvironment } from "@boundless/workshop-sdk";
 import { MoteThemeProvider } from "@boundless/workshop-sdk";
@@ -277,7 +277,7 @@ function createEnginesTestHarness(opts?: {
       </MoteThemeProvider>,
     );
 
-  return { renderPage, callSpy, openJobDrawer, emitTopic };
+  return { renderPage, callSpy, openJobDrawer, emitTopic, clearHighlightEngine: navValue.clearHighlightEngine };
 }
 
 describe("EnginesPage", () => {
@@ -311,7 +311,7 @@ describe("EnginesPage", () => {
   });
 
   it("auto-clears conflicting filters when highlightEngineId targets a hidden engine", async () => {
-    const { renderPage } = createEnginesTestHarness({
+    const { renderPage, openJobDrawer, clearHighlightEngine } = createEnginesTestHarness({
       initialCategory: "doc",
       initialKeyword: "pdf",
       highlightEngineId: "ffmpeg",
@@ -320,6 +320,79 @@ describe("EnginesPage", () => {
 
     const ffmpegCard = await screen.findByTestId("engine-card-ffmpeg");
     expect(ffmpegCard.getAttribute("data-highlighted")).toBe("true");
+
+    // 顶栏常驻任务队列按钮可直接打开抽屉
+    fireEvent.click(screen.getByTestId("engines-open-job-drawer"));
+    expect(openJobDrawer).toHaveBeenCalledTimes(1);
+
+    // 点击高亮卡片清除高亮
+    fireEvent.click(ffmpegCard);
+    expect(clearHighlightEngine).toHaveBeenCalled();
+  });
+
+  it("supports rechecking native engine availability from disconnected empty state", async () => {
+    let available = false;
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, service: "boundlessd" }),
+    })) as unknown as typeof fetch;
+
+    const env = {
+      backend: {
+        call: vi.fn(async (method: string) =>
+          method === "engines.snapshot" ? buildFixtureSnapshot() : { jobs: [] },
+        ),
+        subscribe: vi.fn(() => () => {}),
+        isNativeBackendAvailable: () => available,
+        setNativeBackendAvailable: (next: boolean) => {
+          available = next;
+        },
+        getHttpBaseUrl: () => "http://127.0.0.1:18280",
+        setHttpBaseUrl: vi.fn(),
+      },
+      traceManager: {
+        get: () => "",
+        set: vi.fn(),
+        subscribe: () => () => {},
+      },
+    } as unknown as AppEnvironment;
+
+    const nav: NavigationContextValue = {
+      activeRoute: MainRouteIds.engines,
+      navigate: vi.fn(),
+      highlightEngineId: null,
+      clearHighlightEngine: vi.fn(),
+      openJobDrawer: vi.fn(),
+      openCommandPalette: vi.fn(),
+      openFileTray: vi.fn(),
+      fileTray: [],
+      addToFileTray: vi.fn(),
+      removeFromFileTray: vi.fn(),
+      clearFileTray: vi.fn(),
+      pendingRelay: null,
+      relayToWorkshop: vi.fn(),
+      consumeRelay: vi.fn(() => null),
+    };
+
+    try {
+      render(
+        <MoteThemeProvider>
+          <AppEnvironmentProvider value={env}>
+            <NavigationProvider value={nav}>
+              <EnginesPage />
+            </NavigationProvider>
+          </AppEnvironmentProvider>
+        </MoteThemeProvider>,
+      );
+
+      expect(await screen.findByTestId("engines-native-unavailable")).toBeTruthy();
+      fireEvent.click(screen.getByTestId("engines-recheck-native-btn"));
+      expect(await screen.findByTestId("engine-card-ffmpeg")).toBeTruthy();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 
   it("requires confirmation dialog before uninstalling managed engine or model", async () => {
@@ -407,20 +480,22 @@ describe("EnginesPage", () => {
     expect(await screen.findByTestId("engine-card-upscayl-ncnn")).toBeTruthy();
 
     // 推送运行中任务进度后，卡片原地展示进度条、stage/detail 与百分比
-    emitTopic("jobs.updated", {
-      job: {
-        id: "job_upscayl_1",
-        kind: "engine.install",
-        title: "安装引擎 · Real-ESRGAN",
-        status: "running",
-        progress: 42,
-        stage: "下载中",
-        detail: "21.0 / 50.0 MB",
-        outputPath: "",
-        errorMessage: "",
-        createdAt: 1,
-        updatedAt: 2,
-      },
+    act(() => {
+      emitTopic("jobs.updated", {
+        job: {
+          id: "job_upscayl_1",
+          kind: "engine.install",
+          title: "安装引擎 · Real-ESRGAN",
+          status: "running",
+          progress: 42,
+          stage: "下载中",
+          detail: "21.0 / 50.0 MB",
+          outputPath: "",
+          errorMessage: "",
+          createdAt: 1,
+          updatedAt: 2,
+        },
+      });
     });
     const progressEl = await screen.findByTestId("engine-progress-upscayl-ncnn");
     expect(progressEl.textContent).toContain("下载中");
@@ -445,8 +520,10 @@ describe("EnginesPage", () => {
     expect(infoSpy.mock.calls.some(([msg]) => String(msg).includes("SHA-256"))).toBe(false);
 
     // 对应后台安装任务被取消时，应自动触发兜底 rescan 同步状态
-    emitTopic("jobs.updated", {
-      job: { id: "job_upscayl_1", kind: "engine.install", status: "cancelled" },
+    act(() => {
+      emitTopic("jobs.updated", {
+        job: { id: "job_upscayl_1", kind: "engine.install", status: "cancelled" },
+      });
     });
     await waitFor(() => {
       expect(callSpy).toHaveBeenCalledWith("engines.rescan", {});
@@ -505,5 +582,56 @@ describe("EnginesPage", () => {
 
     warnSpy.mockRestore();
     successSpy.mockRestore();
+  });
+
+  it("R3-DEF-02 & R3-DEF-03: 浏览文件与打开受管目录失败时均明确 Toast 报错，取消保持静默", async () => {
+    const warnSpy = vi.spyOn(moteToast, "warning").mockImplementation(() => "w-err");
+    const errSpy = vi.spyOn(moteToast, "error").mockImplementation(() => "e-err");
+    const { renderPage, callSpy } = createEnginesTestHarness();
+    const origImpl = callSpy.getMockImplementation();
+    let pickMode: "fail" | "cancel" = "fail";
+    callSpy.mockImplementation(async (method: string, params?: Record<string, unknown>) => {
+      if (method === "host.pickFile") {
+        if (pickMode === "fail") throw new Error("未接入桌面对话框桥接");
+        return { path: null };
+      }
+      if (method === "host.openPath") {
+        throw new Error("打开目录失败");
+      }
+      return origImpl ? origImpl(method, params) : { ok: true };
+    });
+
+    try {
+      renderPage();
+      await screen.findByTestId("engine-card-ripgrep");
+
+      // 1) openEnginesDir 失败 -> error Toast
+      fireEvent.click(screen.getByLabelText("打开受管引擎目录"));
+      await waitFor(() => {
+        expect(errSpy).toHaveBeenCalledWith("打开目录失败", expect.anything());
+      });
+
+      // 2) pickBinaryAndFill 失败 -> warning Toast + 引导手填
+      fireEvent.click(screen.getByLabelText("绑定 ripgrep (rg) 本机自定义路径"));
+      fireEvent.click(await screen.findByRole("button", { name: "浏览" }));
+      await waitFor(() => {
+        expect(warnSpy).toHaveBeenCalledWith(
+          "未接入桌面对话框桥接，可手动填写路径",
+          expect.anything(),
+        );
+      });
+
+      // 3) pickBinaryAndFill 用户取消 (path: null) -> 保持静默不新增提示
+      warnSpy.mockClear();
+      pickMode = "cancel";
+      fireEvent.click(screen.getByRole("button", { name: "浏览" }));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(warnSpy).not.toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+      errSpy.mockRestore();
+    }
   });
 });

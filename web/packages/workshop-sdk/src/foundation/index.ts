@@ -65,6 +65,10 @@ export function classifyFileExt(extOrName: string): LocalFileKind {
   return "other";
 }
 
+export function isNativeFileDrag(e: { readonly dataTransfer?: DataTransfer | null }): boolean {
+  return Boolean(e.dataTransfer?.types && Array.from(e.dataTransfer.types).includes("Files"));
+}
+
 export interface SmartSniffHit {
   readonly id: string;
   readonly kind: string;

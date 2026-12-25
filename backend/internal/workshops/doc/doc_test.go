@@ -312,4 +312,75 @@ func TestDocRound4SafetyGuardsAndBatchOCR(t *testing.T) {
 	if batchRes.Items[0].Error == "" || batchRes.Items[1].Error == "" {
 		t.Fatalf("expected per-item error details, got %+v", batchRes.Items)
 	}
+
+	// 6. moveLibreOfficeOutput 去重移动产物且缺产物时显式报错
+	loTmp := filepath.Join(dir, "lo-tmp")
+	_ = os.MkdirAll(loTmp, 0o755)
+	_ = os.WriteFile(filepath.Join(loTmp, "report.pdf"), []byte("%PDF-new"), 0o600)
+	existingPDF := filepath.Join(dir, "report.pdf")
+	_ = os.WriteFile(existingPDF, []byte("%PDF-old"), 0o600)
+	moved, mvErr := moveLibreOfficeOutput(loTmp, filepath.Join(dir, "report.docx"), ".docx", "pdf", existingPDF)
+	if mvErr != nil {
+		t.Fatalf("moveLibreOfficeOutput failed: %v", mvErr)
+	}
+	if moved == existingPDF {
+		t.Fatalf("expected moveLibreOfficeOutput to deduplicate existing target, got %s", moved)
+	}
+	oldBytes, _ := os.ReadFile(existingPDF)
+	if string(oldBytes) != "%PDF-old" {
+		t.Fatalf("existing pdf was overwritten: %q", oldBytes)
+	}
+	emptyTmp := filepath.Join(dir, "lo-empty")
+	_ = os.MkdirAll(emptyTmp, 0o755)
+	if _, missErr := moveLibreOfficeOutput(emptyTmp, filepath.Join(dir, "report.docx"), ".docx", "pdf", existingPDF); missErr == nil {
+		t.Fatal("expected error when LibreOffice output is missing")
+	}
+}
+
+func TestFivePDFWriteOpsBlockSamePathAndDeduplicate(t *testing.T) {
+	dir := t.TempDir()
+	img := filepath.Join(dir, "page.png")
+	writeSolidPNG(t, img, color.RGBA{R: 59, G: 130, B: 246, A: 255})
+	rt := NewRuntime(nil, nil)
+	ctx := context.Background()
+
+	src := filepath.Join(dir, "source.pdf")
+	if _, err := rt.ImagesToPDF(ctx, []string{img}, src); err != nil {
+		t.Fatalf("ImagesToPDF failed: %v", err)
+	}
+	var pngBuf bytes.Buffer
+	stampImg := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	stampImg.Set(4, 4, color.RGBA{R: 220, G: 38, B: 38, A: 200})
+	_ = png.Encode(&pngBuf, stampImg)
+	stampB64 := base64.StdEncoding.EncodeToString(pngBuf.Bytes())
+
+	ops := []struct {
+		name string
+		run  func(out string) (PDFActionResult, error)
+	}{
+		{"ExtractPages", func(out string) (PDFActionResult, error) { return rt.ExtractPages(ctx, src, out, "1") }},
+		{"RotatePDF", func(out string) (PDFActionResult, error) { return rt.RotatePDF(ctx, src, out, 90, "1") }},
+		{"WatermarkPDF", func(out string) (PDFActionResult, error) { return rt.WatermarkPDF(ctx, src, out, "TEST", 0.3) }},
+		{"WatermarkPDFWithImage", func(out string) (PDFActionResult, error) {
+			return rt.WatermarkPDFWithImage(ctx, src, out, stampB64, 0.8, 0.5, 0, "1")
+		}},
+		{"EncryptPDF", func(out string) (PDFActionResult, error) { return rt.EncryptPDF(ctx, src, out, "pw1", "pw2") }},
+	}
+
+	for _, op := range ops {
+		if _, err := op.run(src); err == nil {
+			t.Fatalf("%s must block overwriting source PDF", op.name)
+		}
+		first, err := op.run("")
+		if err != nil {
+			t.Fatalf("%s first run failed: %v", op.name, err)
+		}
+		second, err := op.run(first.OutputPath)
+		if err != nil {
+			t.Fatalf("%s second run failed: %v", op.name, err)
+		}
+		if second.OutputPath == first.OutputPath {
+			t.Fatalf("%s must deduplicate existing output path, got same %s", op.name, second.OutputPath)
+		}
+	}
 }

@@ -76,7 +76,9 @@ async function saveFileInWeb(options: SaveFileDialogOptions): Promise<string | n
 }
 
 async function exportBatchAsZipInWeb(items: BatchExportFileItem[]): Promise<BatchExportResult> {
-  if (items.length === 0) return { directory: '浏览器下载', savedCount: 0, files: [] };
+  if (items.length === 0) {
+    return { directory: '浏览器下载', savedCount: 0, files: [], savedFileNames: [], failedItems: [] };
+  }
   const entries: Record<string, Uint8Array> = {};
   const encoder = new TextEncoder();
   for (const item of items) {
@@ -89,7 +91,14 @@ async function exportBatchAsZipInWeb(items: BatchExportFileItem[]): Promise<Batc
     new Blob([toBlobPart(zipped)], { type: 'application/zip' }),
     `picture-master-batch-${Date.now()}.zip`
   );
-  return { directory: '浏览器下载', savedCount: items.length, files: items.map((i) => i.fileName) };
+  const fileNames = items.map((i) => i.fileName);
+  return {
+    directory: '浏览器下载',
+    savedCount: items.length,
+    files: fileNames,
+    savedFileNames: fileNames,
+    failedItems: [],
+  };
 }
 
 function isPngMagicBytes(bytes: Uint8Array): boolean {

@@ -10,7 +10,31 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/xdd666t/boundless/backend/internal/core/jobs"
 )
+
+func TestMain(m *testing.M) {
+	if os.Getenv("BOUNDLESS_TEST_FAKE_UPSCAYL") == "1" {
+		var inPath, outPath string
+		for i := 1; i+1 < len(os.Args); i++ {
+			if os.Args[i] == "-i" {
+				inPath = os.Args[i+1]
+			}
+			if os.Args[i] == "-o" {
+				outPath = os.Args[i+1]
+			}
+		}
+		if strings.Contains(strings.ToLower(inPath), "b.png") {
+			_ = os.WriteFile(outPath, []byte("partial"), 0o600)
+			os.Exit(2)
+		}
+		_ = os.WriteFile(outPath, []byte("ok-image"), 0o600)
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
 
 func TestVisionInspectResizeAndConvert(t *testing.T) {
 	dir := t.TempDir()
@@ -115,5 +139,79 @@ func TestDeduplicatePathOver999AndBoundlessDefaults(t *testing.T) {
 	})
 	if err != nil || len(res.Items) != 1 || !strings.Contains(filepath.Base(res.Items[0].OutputPath), "_boundless") {
 		t.Fatalf("expected default _boundless suffix, got %+v err=%v", res, err)
+	}
+}
+
+func TestSubmitAIUpscaleBatchAtomicTempAndPartialProgress(t *testing.T) {
+	dir := t.TempDir()
+	outDir := filepath.Join(dir, "out")
+	_ = os.MkdirAll(outDir, 0o755)
+
+	inA := filepath.Join(dir, "a.png")
+	inB := filepath.Join(dir, "b.png")
+	inC := filepath.Join(dir, "c.png")
+	for _, p := range []string{inA, inB, inC} {
+		if err := os.WriteFile(p, []byte("src"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	binPath, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BOUNDLESS_TEST_FAKE_UPSCAYL", "1")
+
+	jm := jobs.NewManager(nil, 2, nil)
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = jm.Shutdown(ctx)
+	}()
+
+	rt := NewRuntime(func(engineID string) (string, bool) {
+		if engineID == "upscayl-ncnn" {
+			return binPath, true
+		}
+		return "", false
+	}, jm, nil)
+
+	rec, err := rt.SubmitAIUpscaleBatch(BatchUpscaleRequest{
+		InputPaths:   []string{inA, inB, inC},
+		OutputDir:    outDir,
+		Scale:        4,
+		OutputFormat: "png",
+	})
+	if err != nil {
+		t.Fatalf("SubmitAIUpscaleBatch submit failed: %v", err)
+	}
+
+	var final jobs.JobRecord
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, j := range jm.Snapshot() {
+			if j.ID == rec.ID {
+				final = j
+			}
+		}
+		if final.Status == jobs.StatusFailed || final.Status == jobs.StatusSucceeded {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if final.Status != jobs.StatusFailed {
+		t.Fatalf("expected failed job on b.png, got %+v", final)
+	}
+	if !strings.Contains(final.ErrorMessage, "已完成前 1/3 张") {
+		t.Fatalf("expected partial progress message '已完成前 1/3 张', got %q", final.ErrorMessage)
+	}
+
+	entries, _ := os.ReadDir(outDir)
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if len(names) != 1 || names[0] != "a_upscale_4x.png" {
+		t.Fatalf("expected only a_upscale_4x.png with zero temp/partial leftover, got %v", names)
 	}
 }

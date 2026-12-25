@@ -5,6 +5,7 @@ import {
   AppEnvironmentProvider,
   BackendClient,
   createMoteQueryClient,
+  isNativeFileDrag,
   MoteOverlayProvider,
   MoteThemeProvider,
   NavigationProvider,
@@ -15,6 +16,7 @@ import {
   useWorkshopBridge,
   WorkshopBridgeProvider,
   type FileRelayPayload,
+  type JobRecord,
   type LocalFileRef,
   type MainRouteId,
   type NavigationContextValue,
@@ -130,10 +132,20 @@ const WorkshopStage: React.FC<{
   const theme = useMoteTheme();
   const [localTray, setLocalTray] = useState<LocalFileRef[]>([]);
   const [activeRelay, setActiveRelay] = useState<FileRelayPayload | null>(null);
-  const [standaloneNative, setStandaloneNative] = useState(false);
+  const [standaloneNative, setStandaloneNative] = useState<boolean>(() =>
+    backend.isNativeBackendAvailable(),
+  );
   const [jobDrawerOpen, setJobDrawerOpen] = useState(false);
+  const [latestJobsSnapshot, setLatestJobsSnapshot] = useState<{
+    readonly seq: number;
+    readonly jobs: readonly JobRecord[];
+  } | null>(null);
   const unmountedRef = useRef(false);
   const processedRelayIdRef = useRef<string | null>(null);
+  const lastJobDrawerSeqRef = useRef(0);
+  const lastCloseJobDrawerSeqRef = useRef(0);
+  const lastReconnectSeqRef = useRef(0);
+  const syncJobSnapshotRef = useRef<((opts?: { suppressNextOpen?: boolean }) => void) | null>(null);
 
   useEffect(() => {
     unmountedRef.current = false;
@@ -150,12 +162,23 @@ const WorkshopStage: React.FC<{
   const nativeBackend = isEmbedded ? Boolean(bridge?.nativeBackend) : standaloneNative;
   const isActive = isEmbedded ? Boolean(bridge?.active) : true;
 
-  // 独立打开（非嵌入态）时自动探测同源 boundlessd 健康端点
+  // 独立打开（非嵌入态）时监听 nativeBackend 状态变化（供引擎中心「重新检测」联动）并自动探测同源健康端点
   useEffect(() => {
     if (isEmbedded || typeof window === "undefined") {
       setStandaloneProbing(false);
       return;
     }
+    const unsubNative = backend.subscribeNativeState(() => {
+      const next = backend.isNativeBackendAvailable();
+      setStandaloneNative(next);
+      if (next) {
+        void traceManager.hydrateFromBackend();
+      }
+    });
+    const onVisibility = () => {
+      backend.setEventStreamSuspended(document.hidden);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     let cancelled = false;
     setStandaloneProbing(true);
     void fetch("/api/health", { cache: "no-store" })
@@ -175,19 +198,46 @@ const WorkshopStage: React.FC<{
       });
     return () => {
       cancelled = true;
+      unsubNative();
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [isEmbedded, backend, traceManager]);
 
-  // 同步宿主推送的主题外观
+  // 嵌入态非活跃工坊挂起 SSE（保证单页 ≤ 1 条 /api/events 连接）
+  useEffect(() => {
+    if (!isEmbedded) return;
+    backend.setEventStreamSuspended(!isActive);
+  }, [backend, isActive, isEmbedded]);
+
+  // 同步宿主推送的主题外观（显式透传 resolvedDark，确保 system 模式下与宿主一致）
   useEffect(() => {
     if (!bridge || !isEmbedded) return;
     theme.applyAppearance({
       themeMode: bridge.theme.themeMode,
+      resolvedDark: bridge.theme.resolvedDark,
       accentColor: bridge.theme.accentColor,
       fontSize: bridge.theme.fontSize,
       uiScale: bridge.theme.uiScale,
     });
   }, [bridge, bridge?.theme, isEmbedded, theme]);
+
+  // 响应宿主顶栏点击活跃任务/队列按钮打开队列抽屉
+  useEffect(() => {
+    if (!bridge || !isEmbedded) return;
+    if (bridge.jobDrawerRequestSeq > lastJobDrawerSeqRef.current) {
+      lastJobDrawerSeqRef.current = bridge.jobDrawerRequestSeq;
+      setJobDrawerOpen(true);
+    }
+  }, [bridge, bridge?.jobDrawerRequestSeq, isEmbedded]);
+
+  // 响应宿主焦点按 Escape 转发关闭任务队列抽屉
+  useEffect(() => {
+    if (!bridge || !isEmbedded) return;
+    if (bridge.closeJobDrawerRequestSeq > lastCloseJobDrawerSeqRef.current) {
+      lastCloseJobDrawerSeqRef.current = bridge.closeJobDrawerRequestSeq;
+      setJobDrawerOpen(false);
+    }
+  }, [bridge, bridge?.closeJobDrawerRequestSeq, isEmbedded]);
 
   // 将宿主原生对话框请求挂载到 BackendClient
   useEffect(() => {
@@ -243,14 +293,108 @@ const WorkshopStage: React.FC<{
       });
   }, [bridge, bridge?.pendingRelay, backend, isEmbedded, workshopId]);
 
-  // 上报活跃后台任务数给宿主
+  // 上报活跃后台任务数给宿主，并在建立/恢复/激活/重连后通过去重后的 jobs.snapshot 校准
   useEffect(() => {
-    if (!bridge || !isEmbedded || !nativeBackend) return;
-    return backend.subscribe("jobs.updated", (payload) => {
-      const activeCount = Number((payload as { activeCount?: number })?.activeCount ?? 0);
-      bridge.emitJobStatus(activeCount);
+    if (!bridge || !isEmbedded || !nativeBackend || !isActive) return;
+    let cancelled = false;
+    let snapshotSeq = 0;
+    let inFlightSeq: number | null = null;
+    let needsResyncOnOpen = false;
+    let suppressNextOpenSync = false;
+
+    const extractActiveCount = (payload: unknown): number => {
+      const p = payload as { jobs?: Array<{ status?: string }>; activeCount?: number } | null;
+      if (typeof p?.activeCount === "number" && Number.isFinite(p.activeCount)) {
+        return Math.max(0, p.activeCount);
+      }
+      if (Array.isArray(p?.jobs)) {
+        return p.jobs.filter((j) => j?.status === "queued" || j?.status === "running").length;
+      }
+      return 0;
+    };
+
+    const syncJobSnapshot = (opts?: { suppressNextOpen?: boolean }) => {
+      if (opts?.suppressNextOpen) {
+        suppressNextOpenSync = true;
+      }
+      if (inFlightSeq !== null && inFlightSeq === snapshotSeq) return;
+      const seq = ++snapshotSeq;
+      inFlightSeq = seq;
+      void backend
+        .call("jobs.snapshot", {})
+        .then((res) => {
+          if (inFlightSeq === seq) inFlightSeq = null;
+          if (cancelled || seq !== snapshotSeq) return;
+          needsResyncOnOpen = false;
+          bridge.emitJobStatus(extractActiveCount(res));
+          const list = (res as { jobs?: JobRecord[] } | null)?.jobs;
+          if (Array.isArray(list)) {
+            setLatestJobsSnapshot({ seq, jobs: list });
+          }
+        })
+        .catch((err) => {
+          if (inFlightSeq === seq) inFlightSeq = null;
+          if (cancelled || seq !== snapshotSeq) return;
+          needsResyncOnOpen = true;
+          suppressNextOpenSync = false;
+          console.warn("[boundless/runtime] 同步后台任务快照失败:", err);
+        });
+    };
+    syncJobSnapshotRef.current = syncJobSnapshot;
+
+    const unsubUpdated = backend.subscribe("jobs.updated", (payload) => {
+      snapshotSeq += 1;
+      bridge.emitJobStatus(extractActiveCount(payload));
     });
-  }, [backend, bridge, isEmbedded, nativeBackend]);
+    const unsubSnapshot = backend.subscribe("jobs.snapshot", (payload) => {
+      snapshotSeq += 1;
+      bridge.emitJobStatus(extractActiveCount(payload));
+    });
+    const unsubOpen = backend.subscribeEventStreamOpen(({ isReconnect }) => {
+      if (suppressNextOpenSync && !needsResyncOnOpen) {
+        suppressNextOpenSync = false;
+        return;
+      }
+      if (isReconnect || needsResyncOnOpen) {
+        syncJobSnapshot();
+      }
+    });
+
+    // 激活进入时仅拉取 1 次快照，并抑制同批次恢复建连引发的重复 onopen 拉取
+    syncJobSnapshot({ suppressNextOpen: true });
+
+    return () => {
+      cancelled = true;
+      syncJobSnapshotRef.current = null;
+      unsubUpdated();
+      unsubSnapshot();
+      unsubOpen();
+    };
+  }, [backend, bridge, isActive, isEmbedded, nativeBackend]);
+
+  // 响应宿主无损轻重连：原地刷新 SSE 并单次校准任务快照与操作轨迹，绝不重建 iframe 或丢弃草稿
+  useEffect(() => {
+    if (!bridge || !isEmbedded) return;
+    if (bridge.reconnectRequestSeq > lastReconnectSeqRef.current) {
+      lastReconnectSeqRef.current = bridge.reconnectRequestSeq;
+      if (nativeBackend && isActive) {
+        const restarted = backend.reconnectEventStream();
+        syncJobSnapshotRef.current?.({ suppressNextOpen: restarted });
+        void traceManager.hydrateFromBackend();
+      }
+    }
+  }, [backend, bridge, bridge?.reconnectRequestSeq, isActive, isEmbedded, nativeBackend, traceManager]);
+
+  const notifyUser = useCallback(
+    (msg: string, tone: "info" | "success" | "warning" | "error" = "info") => {
+      if (isEmbedded && bridge?.hostCapabilities.hostToast) {
+        bridge.emitToast(msg, tone);
+      } else {
+        showMoteToast(msg, { tone });
+      }
+    },
+    [bridge, isEmbedded],
+  );
 
   const consumeRelay = useCallback(
     (route: MainRouteId): FileRelayPayload | null => {
@@ -293,16 +437,23 @@ const WorkshopStage: React.FC<{
       },
       openCommandPalette: () => bridge?.emitOpenCommandPalette(),
       canOpenSettings: isEmbedded ? Boolean(bridge?.hostCapabilities.settingsRoute) : false,
+      canOpenFileTray: isEmbedded ? Boolean(bridge?.hostCapabilities.fileTray) : false,
       openFileTray: () => {
-        if (isEmbedded) {
-          bridge?.emitToast("文件已同步至宿主暂存箱", "info");
+        if (isEmbedded && bridge?.hostCapabilities.fileTray) {
+          notifyUser("请在宿主侧栏打开全局暂存箱查看文件", "info");
+          return;
         }
+        notifyUser("当前宿主未启用全局暂存箱，文件已保留在本工坊", "info");
       },
       fileTray: localTray,
       addToFileTray: (files, sourceLabel) => {
         if (files.length === 0) return;
         setLocalTray((prev) => [...files, ...prev].slice(0, 60));
-        bridge?.emitAddToFileTray(toRelayedFiles(files), sourceLabel);
+        if (isEmbedded && bridge?.hostCapabilities.fileTray) {
+          bridge.emitAddToFileTray(toRelayedFiles(files), sourceLabel);
+          return;
+        }
+        notifyUser("当前宿主未启用全局暂存箱，文件已保留在本工坊", "info");
       },
       removeFromFileTray: (token) => {
         setLocalTray((prev) => prev.filter((f) => f.token !== token));
@@ -325,11 +476,13 @@ const WorkshopStage: React.FC<{
             textPayload: payload.textPayload,
             sourceLabel: payload.sourceLabel,
           });
+        } else {
+          showMoteToast("独立页面暂不支持跨工坊直传，请切换到对应工坊导入", { tone: "info" });
         }
       },
       consumeRelay,
     }),
-    [activeRelay, bridge, consumeRelay, isActive, isEmbedded, localTray, workshopId],
+    [activeRelay, bridge, consumeRelay, isActive, isEmbedded, localTray, notifyUser, workshopId],
   );
 
   const renderWorkshop = () => {
@@ -364,6 +517,19 @@ const WorkshopStage: React.FC<{
   return (
     <NavigationProvider value={navCtx}>
       <div
+        data-testid="workshop-runtime-root"
+        onDragOver={(e) => {
+          if (e.defaultPrevented || !isNativeFileDrag(e)) return;
+          e.preventDefault();
+          if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
+        }}
+        onDrop={(e) => {
+          if (e.defaultPrevented || !isNativeFileDrag(e)) return;
+          e.preventDefault();
+          showMoteToast("当前区域不支持直接拖入文件，请点击选择按钮或切到对应工坊导入", {
+            tone: "info",
+          });
+        }}
         className="flex h-screen w-screen flex-col overflow-hidden"
         style={{ backgroundColor: "var(--mote-app-bg)", color: "var(--mote-text-primary)" }}
       >
@@ -407,6 +573,8 @@ const WorkshopStage: React.FC<{
           onClose={() => setJobDrawerOpen(false)}
           backend={backend}
           nativeBackend={nativeBackend}
+          externalSnapshot={isEmbedded ? latestJobsSnapshot : null}
+          disableAutoReconnectFetch={isEmbedded}
         />
       </div>
     </NavigationProvider>
@@ -433,10 +601,14 @@ export const WorkshopRuntimeApp: React.FC = () => {
 
   const handleBackendConfigured = useCallback(
     (cfg: { apiBaseUrl?: string; sessionToken?: string; nativeBackend: boolean }) => {
-      env.backend.setHttpBaseUrl(cfg.apiBaseUrl ?? "");
-      env.backend.setSessionToken(cfg.sessionToken ?? "");
-      env.backend.setNativeBackendAvailable(cfg.nativeBackend);
-      if (cfg.nativeBackend) {
+      const nextUrl = (cfg.apiBaseUrl ?? "").trim().replace(/\/+$/, "");
+      const nextToken = (cfg.sessionToken ?? "").trim();
+      const nextNative = Boolean(cfg.nativeBackend);
+
+      env.backend.setHttpBaseUrl(nextUrl);
+      env.backend.setSessionToken(nextToken);
+      env.backend.setNativeBackendAvailable(nextNative);
+      if (nextNative) {
         void env.traceManager.hydrateFromBackend();
       }
     },

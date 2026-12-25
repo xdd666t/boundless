@@ -138,9 +138,24 @@ export const DocOcrWorkspace: React.FC<DocOcrWorkspaceProps> = ({
 
   const handleCopy = async () => {
     if (!editedText.trim()) return;
-    await env.backend.call("host.writeClipboard", { text: editedText }).catch(async () => {
-      await navigator.clipboard?.writeText?.(editedText);
-    });
+    let copiedOk = false;
+    try {
+      await env.backend.call("host.writeClipboard", { text: editedText });
+      copiedOk = true;
+    } catch {
+      if (typeof navigator !== "undefined" && typeof navigator.clipboard?.writeText === "function") {
+        try {
+          await navigator.clipboard.writeText(editedText);
+          copiedOk = true;
+        } catch {
+          copiedOk = false;
+        }
+      }
+    }
+    if (!copiedOk) {
+      onToast("复制剪贴板失败，请手动选中文本复制", "error");
+      return;
+    }
     setCopied(true);
     onToast("已复制全部 OCR 识别文本", "success");
     window.setTimeout(() => setCopied(false), 1500);

@@ -1,17 +1,36 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { SignJWT } from "jose";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AppEnvironmentProvider,
   createMoteQueryClient,
   MoteOverlayProvider,
+  moteToast,
   MoteThemeProvider,
   NavigationProvider,
   type AppEnvironment,
   type NavigationContextValue,
 } from "@boundless/workshop-sdk";
+import { JwtRegexCronStudio } from "../dev/JwtRegexCronStudio";
 import { FilesAndLanTab } from "../FilesAndLanTab";
 import { DiskCleanupStudio } from "../studios/DiskCleanupStudio";
 import { RipgrepSearchStudio } from "../studios/RipgrepSearchStudio";
+
+vi.mock("../dev/CodeMirrorEditor", () => ({
+  CodeMirrorEditor: ({
+    value,
+    onChange,
+  }: {
+    value: string;
+    onChange?: (next: string) => void;
+  }) => (
+    <textarea
+      data-testid="mock-codemirror"
+      value={value}
+      onChange={(e) => onChange?.(e.target.value)}
+    />
+  ),
+}));
 
 afterEach(() => {
   cleanup();
@@ -86,9 +105,12 @@ function createEnv(nativeAvailable = true, customCall?: (method: string, params?
 }
 
 describe("sysgeek round 3 components", () => {
-  it("guards age encryption with confirm passphrase mismatch warning and removes native <select>", () => {
+  it("guards age encryption with confirm passphrase mismatch warning and removes native <select>", async () => {
     const h = createEnv(true);
     const { container } = h.wrap(<FilesAndLanTab initialSub="age" />);
+    await waitFor(() => {
+      expect(h.call).toHaveBeenCalledWith("sys.lanShareStatus", {});
+    });
 
     const passInput = screen.getByLabelText("age 口令");
     const confirmInput = screen.getByLabelText("确认口令");
@@ -163,5 +185,58 @@ describe("sysgeek round 3 components", () => {
       expect(screen.getByText(/其中 1 组已勾选全部副本，移入回收站后将不保留任何一份/)).toBeTruthy();
     });
     expect(screen.queryByText(/Windows 回收站/)).toBeNull();
+  });
+
+  it("R3-DEF-01: JwtRegexCronStudio 签发 JWT 严格区分复制成功与失败提示", async () => {
+    const signSpy = vi.spyOn(SignJWT.prototype, "sign").mockResolvedValue("mock.jwt.token");
+    const toastSpy = vi.spyOn(moteToast, "success").mockImplementation(() => "s");
+    const warnSpy = vi.spyOn(moteToast, "warning").mockImplementation(() => "w");
+    const origClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+
+    try {
+      // 1) 后端与浏览器剪贴板均失败 -> warning 提示，绝不假报成功
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText: vi.fn(async () => { throw new Error("denied"); }) },
+        configurable: true,
+      });
+      const failEnv = createEnv(true, async (method) => {
+        if (method === "host.writeClipboard") throw new Error("no bridge");
+        return {};
+      });
+      failEnv.wrap(<JwtRegexCronStudio initialSub="jwt" />);
+      fireEvent.click(screen.getByRole("button", { name: "签发" }));
+      await waitFor(() => {
+        expect(warnSpy).toHaveBeenCalledWith(
+          "JWT 已签发，但复制剪贴板失败，请手动复制",
+          expect.anything(),
+        );
+      });
+      expect(toastSpy).not.toHaveBeenCalled();
+
+      cleanup();
+      toastSpy.mockClear();
+      warnSpy.mockClear();
+
+      // 2) 复制成功 -> success 提示
+      const okEnv = createEnv(true, async (method) => {
+        if (method === "host.writeClipboard") return { ok: true };
+        return {};
+      });
+      okEnv.wrap(<JwtRegexCronStudio initialSub="jwt" />);
+      fireEvent.click(screen.getByRole("button", { name: "签发" }));
+      await waitFor(() => {
+        expect(toastSpy).toHaveBeenCalledWith(
+          "JWT 已签发并复制到剪贴板",
+          expect.anything(),
+        );
+      });
+    } finally {
+      if (origClipboard) {
+        Object.defineProperty(navigator, "clipboard", origClipboard);
+      }
+      signSpy.mockRestore();
+      toastSpy.mockRestore();
+      warnSpy.mockRestore();
+    }
   });
 });

@@ -9,7 +9,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestDownloadFileSHA256AndZipSlipGuard(t *testing.T) {
@@ -125,5 +128,106 @@ func TestSafeJoinDestGuardsCrossPlatformTraversal(t *testing.T) {
 		if (err != nil) != tc.wantErr {
 			t.Errorf("safeJoinDest(%q): err=%v wantErr=%v", tc.entry, err, tc.wantErr)
 		}
+	}
+}
+
+func TestDownloadProgressThrottleAndFinalCallback(t *testing.T) {
+	chunk := make([]byte, 4096)
+	const chunkCount = 40
+	totalBytes := int64(len(chunk) * chunkCount)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Length", "163840")
+		flusher, _ := w.(http.Flusher)
+		for i := 0; i < chunkCount; i++ {
+			_, _ = w.Write(chunk)
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+	}))
+	defer srv.Close()
+
+	client := NewClient(0)
+	defer client.CloseIdleConnections()
+
+	var mu sync.Mutex
+	var calls [][2]int64
+	_, err := client.DownloadFile(context.Background(), DownloadOptions{
+		URLs:             []string{srv.URL},
+		DestPath:         filepath.Join(t.TempDir(), "throttled.bin"),
+		ProgressInterval: 200 * time.Millisecond,
+		OnProgress: func(downloaded, total int64) {
+			mu.Lock()
+			calls = append(calls, [2]int64{downloaded, total})
+			mu.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatalf("DownloadFile failed: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(calls) == 0 || len(calls) > 4 {
+		t.Fatalf("expected throttled progress callbacks (1..4), got %d: %v", len(calls), calls)
+	}
+	last := calls[len(calls)-1]
+	if last[0] != totalBytes || last[1] != totalBytes {
+		t.Fatalf("expected final callback to report 100%% (%d/%d), got %v", totalBytes, totalBytes, last)
+	}
+}
+
+func TestDownloadSlowStreamAndIdleTimeout(t *testing.T) {
+	slowSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		flusher, _ := w.(http.Flusher)
+		for i := 0; i < 4; i++ {
+			_, _ = w.Write([]byte("chunk-data"))
+			if flusher != nil {
+				flusher.Flush()
+			}
+			if i < 3 {
+				time.Sleep(40 * time.Millisecond)
+			}
+		}
+	}))
+	defer slowSrv.Close()
+
+	client := NewClient(0)
+	defer client.CloseIdleConnections()
+
+	slowDest := filepath.Join(t.TempDir(), "slow.bin")
+	if _, err := client.DownloadFile(context.Background(), DownloadOptions{
+		URLs:        []string{slowSrv.URL},
+		DestPath:    slowDest,
+		IdleTimeout: 100 * time.Millisecond,
+	}); err != nil {
+		t.Fatalf("expected continuous slow stream (> idleTimeout total) to succeed, got %v", err)
+	}
+
+	stallSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		flusher, _ := w.(http.Flusher)
+		_, _ = w.Write([]byte("start"))
+		if flusher != nil {
+			flusher.Flush()
+		}
+		<-r.Context().Done()
+	}))
+	defer stallSrv.Close()
+
+	stallDir := t.TempDir()
+	_, err := client.DownloadFile(context.Background(), DownloadOptions{
+		URLs:        []string{stallSrv.URL},
+		DestPath:    filepath.Join(stallDir, "stall.bin"),
+		IdleTimeout: 80 * time.Millisecond,
+	})
+	if err == nil || !strings.Contains(err.Error(), "空闲超时") {
+		t.Fatalf("expected idle timeout error for stalled stream, got %v", err)
+	}
+	entries, _ := os.ReadDir(stallDir)
+	if len(entries) != 0 {
+		t.Fatalf("expected temp part file cleaned up after idle timeout, found %v", entries)
 	}
 }

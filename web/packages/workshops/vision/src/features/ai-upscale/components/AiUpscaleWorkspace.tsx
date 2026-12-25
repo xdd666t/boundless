@@ -292,15 +292,17 @@ export const AiUpscaleWorkspace: React.FC<AiUpscaleWorkspaceProps> = ({ port }) 
               )}
               {ctrl.extras && (
                 <>
-                  <button
-                    type="button"
-                    onClick={() => void ctrl.pinOutputToTray()}
-                    className="upm-btn-secondary hidden h-7 whitespace-nowrap px-2 py-0 text-2xs sm:inline-flex"
-                    title="存入全局暂存箱"
-                  >
-                    <Inbox className="h-3 w-3 text-accent-ink" />
-                    暂存箱
-                  </button>
+                  {ctrl.extras.canOpenFileTray !== false && (
+                    <button
+                      type="button"
+                      onClick={() => void ctrl.pinOutputToTray()}
+                      className="upm-btn-secondary hidden h-7 whitespace-nowrap px-2 py-0 text-2xs sm:inline-flex"
+                      title="存入全局暂存箱"
+                    >
+                      <Inbox className="h-3 w-3 text-accent-ink" />
+                      暂存箱
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => void ctrl.relayOutputToOcr()}

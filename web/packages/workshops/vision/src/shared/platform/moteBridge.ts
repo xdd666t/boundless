@@ -1,4 +1,4 @@
-import type { AppEnvironment } from '@boundless/workshop-sdk';
+import { showMoteToast, type AppEnvironment } from '@boundless/workshop-sdk';
 import type { LocalFileRef } from '@boundless/workshop-sdk';
 import { MainRouteIds, type NavigationContextValue } from '@boundless/workshop-sdk';
 import type {
@@ -27,7 +27,20 @@ import type {
 import { createWebPlatformBridge } from './webBridge';
 
 const CACHE_PREFIX = 'mote:vision:kv:';
+const NO_DESKTOP_BRIDGE_MSG = '当前独立守护模式未接入桌面对话框桥接';
 const MEMORY_MIRROR = new Map<string, SyncDocument>();
+
+function isNoDesktopBridgeError(err: unknown): boolean {
+  const code =
+    err && typeof err === 'object' && 'code' in err && typeof err.code === 'string'
+      ? err.code
+      : '';
+  if (code && code !== 'RPC_ERROR') {
+    return false;
+  }
+  const msg = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  return msg.includes(NO_DESKTOP_BRIDGE_MSG);
+}
 const ALL_IMAGE_EXTS = [
   'png', 'jpg', 'jpeg', 'webp', 'avif', 'gif', 'bmp', 'tif', 'tiff', 'ico', 'svg', 'heic', 'heif', 'jxl', 'qoi',
 ];
@@ -230,6 +243,7 @@ export function createMotePlatformBridge(
     },
 
     async saveFileDialog(options: SaveFileDialogOptions): Promise<string | null> {
+      let pickedPath: string | null = null;
       try {
         const exts = options.filters?.flatMap((f) => f.extensions);
         const picked = await env.backend.call('vision.pickSavePath', {
@@ -237,27 +251,41 @@ export function createMotePlatformBridge(
           defaultName: options.defaultFileName || 'mote_output.png',
           extensions: exts,
         });
-        if (picked.path) {
-          const bytes = toExactUint8Array(options.content);
-          const resp = await env.backend.fetchBinaryResponse('/api/vision/write-file', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/octet-stream',
-              'X-Vision-Target-Path': encodeURIComponent(picked.path),
-              'X-Vision-File-Name': encodeURIComponent(options.defaultFileName || 'output.png'),
-            },
-            body: bytes.buffer,
-          });
-          if (!resp.ok) {
-            const errJson = (await resp.json().catch(() => null)) as { error?: string } | null;
-            throw new Error(errJson?.error || `写入文件失败 (${resp.status})`);
-          }
-          return picked.path;
-        }
-        if (isNative) return null;
+        pickedPath = picked.path ?? null;
       } catch (err) {
+        if (isNoDesktopBridgeError(err)) {
+          const downloaded = await webFallback.saveFileDialog(options);
+          if (downloaded) {
+            if (options.onDownloadFallback) {
+              options.onDownloadFallback(downloaded);
+            } else {
+              showMoteToast(`已通过浏览器下载 ${downloaded}`, { tone: 'info' });
+            }
+          }
+          return downloaded;
+        }
         if (isNative) throw err;
+        return webFallback.saveFileDialog(options);
       }
+
+      if (pickedPath) {
+        const bytes = toExactUint8Array(options.content);
+        const resp = await env.backend.fetchBinaryResponse('/api/vision/write-file', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'X-Vision-Target-Path': encodeURIComponent(pickedPath),
+            'X-Vision-File-Name': encodeURIComponent(options.defaultFileName || 'output.png'),
+          },
+          body: bytes.buffer,
+        });
+        if (!resp.ok) {
+          const errJson = (await resp.json().catch(() => null)) as { error?: string } | null;
+          throw new Error(errJson?.error || `写入文件失败 (${resp.status})`);
+        }
+        return pickedPath;
+      }
+      if (isNative) return null;
       return webFallback.saveFileDialog(options);
     },
 
@@ -265,45 +293,86 @@ export function createMotePlatformBridge(
       items: BatchExportFileItem[],
       title?: string,
     ): Promise<BatchExportResult | null> {
-      if (items.length === 0) return { directory: '', savedCount: 0, files: [] };
+      if (items.length === 0) {
+        return { directory: '', savedCount: 0, files: [], savedFileNames: [], failedItems: [] };
+      }
+      let pickedPath: string | null = null;
       try {
         const picked = await env.backend.call('host.pickDirectory', {
           title: title || '选择批量导出目录',
         });
-        if (picked.path) {
-          const savedFiles: string[] = [];
-          for (const item of items) {
-            const bytes = toExactUint8Array(item.content);
-            const resp = await env.backend.fetchBinaryResponse('/api/vision/write-file', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/octet-stream',
-                'X-Vision-Dir': encodeURIComponent(picked.path),
-                'X-Vision-File-Name': encodeURIComponent(item.fileName),
-              },
-              body: bytes.buffer,
-            });
-            if (resp.ok) {
-              const body = (await resp.json().catch(() => null)) as { result?: { path?: string } } | null;
-              savedFiles.push(body?.result?.path || item.fileName);
-            }
-          }
-          return { directory: picked.path, savedCount: savedFiles.length, files: savedFiles };
+        pickedPath = picked.path ?? null;
+      } catch (err) {
+        if (isNative) {
+          throw formatLocalFetchError(err, '选择导出目录失败');
         }
-        if (isNative) return null;
-      } catch {
-        // 浏览器开发态自动降级为打包 ZIP 下载
+        return webFallback.exportBatchToDirectory(items, title);
       }
-      return webFallback.exportBatchToDirectory(items, title);
+
+      if (!pickedPath) {
+        if (isNative) return null;
+        return webFallback.exportBatchToDirectory(items, title);
+      }
+
+      const savedFiles: string[] = [];
+      const savedFileNames: string[] = [];
+      const failedItems: Array<{ fileName: string; reason: string }> = [];
+
+      for (const item of items) {
+        try {
+          const bytes = toExactUint8Array(item.content);
+          const resp = await env.backend.fetchBinaryResponse('/api/vision/write-file', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/octet-stream',
+              'X-Vision-Dir': encodeURIComponent(pickedPath),
+              'X-Vision-File-Name': encodeURIComponent(item.fileName),
+            },
+            body: bytes.buffer,
+          });
+          if (resp.ok) {
+            const body = (await resp.json().catch(() => null)) as { result?: { path?: string } } | null;
+            savedFiles.push(body?.result?.path || item.fileName);
+            savedFileNames.push(item.fileName);
+          } else {
+            const errBody = (await resp.json().catch(() => null)) as {
+              error?: string | { message?: string };
+              message?: string;
+            } | null;
+            const parsedErr =
+              typeof errBody?.error === 'string'
+                ? errBody.error
+                : typeof errBody?.error?.message === 'string'
+                  ? errBody.error.message
+                  : typeof errBody?.message === 'string'
+                    ? errBody.message
+                    : '';
+            const reason = parsedErr.trim() || resp.statusText || `HTTP ${resp.status}`;
+            failedItems.push({ fileName: item.fileName, reason });
+          }
+        } catch (err) {
+          const reason = err instanceof Error ? err.message : String(err || '写入文件失败');
+          failedItems.push({ fileName: item.fileName, reason: reason || '写入文件失败' });
+        }
+      }
+
+      return {
+        directory: pickedPath,
+        savedCount: savedFiles.length,
+        files: savedFiles,
+        savedFileNames,
+        failedItems,
+      };
     },
 
     async copyText(text: string): Promise<void> {
       try {
         await env.backend.call('host.writeClipboard', { text });
+        return;
       } catch {
         // fallback below
       }
-      await webFallback.copyText(text).catch(() => {});
+      await webFallback.copyText(text);
     },
 
     isDarkTheme(): boolean {
@@ -383,6 +452,7 @@ export function createMotePlatformBridge(
   const extras: MoteVisionExtras = {
     isDesktopNative: isNative,
     canOpenSettings: nav.canOpenSettings ?? true,
+    canOpenFileTray: nav.canOpenFileTray ?? true,
 
     async getAvailability(): Promise<VisionEngineAvailability> {
       const raw = (await env.backend.call('vision.availability', {})) as Partial<VisionEngineAvailability>;
@@ -466,6 +536,7 @@ export function createMotePlatformBridge(
     },
 
     async pinToFileTray(items: readonly MoteVisionRelayItem[]): Promise<number> {
+      if (nav.canOpenFileTray === false) return 0;
       const refs = await ensureLocalFileRefs(env, items);
       if (refs.length > 0) nav.addToFileTray(refs, '视觉 AI 工坊');
       return refs.length;

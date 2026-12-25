@@ -37,5 +37,5 @@
 
 ## 3. 双向事件集
 
-- **Host → Workshop**：`boundless:init`、`boundless:theme`、`boundless:visibility`、`boundless:relay`、`boundless:navigate-subtab`、`boundless:host-response`
+- **Host → Workshop**：`boundless:init`、`boundless:theme`、`boundless:visibility`、`boundless:relay`、`boundless:navigate-subtab`、`boundless:open-job-drawer`、`boundless:close-job-drawer`、`boundless:reconnect`、`boundless:host-response`
 - **Workshop → Host**：`boundless:ready`、`boundless:navigate-workshop`、`boundless:relay-files`、`boundless:add-to-file-tray`、`boundless:toast`、`boundless:open-command-palette`、`boundless:open-settings`、`boundless:job-status`、`boundless:host-request`

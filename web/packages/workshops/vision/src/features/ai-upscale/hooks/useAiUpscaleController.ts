@@ -553,7 +553,7 @@ export function useAiUpscaleController(port: AiUpscaleHostPort) {
   }, [updateSettings]);
 
   const pinOutputToTray = useCallback(async () => {
-    if (!extras || !port.activeAsset) return;
+    if (!extras || extras.canOpenFileTray === false || !port.activeAsset) return;
     const asset = port.activeAsset;
     const out = asset.output;
     try {

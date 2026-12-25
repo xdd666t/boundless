@@ -13,6 +13,7 @@ import (
 	"time"
 
 	netutil "github.com/xdd666t/boundless/backend/internal/core/http"
+	"github.com/xdd666t/boundless/backend/internal/core/persistence"
 	"github.com/xdd666t/boundless/backend/internal/core/process"
 )
 
@@ -23,6 +24,8 @@ type ArchiveEntry struct {
 	IsDir       bool   `json:"isDir"`
 	Modified    string `json:"modified"`
 	Encrypted   bool   `json:"encrypted"`
+	IsSymlink   bool   `json:"-"`
+	LinkTarget  string `json:"-"`
 }
 
 type ArchiveListResult struct {
@@ -154,8 +157,18 @@ func parse7zSLT(raw string) ([]ArchiveEntry, int64) {
 			case "Folder":
 				ent.IsDir = strings.TrimSpace(v) == "+"
 			case "Attributes":
-				if strings.HasPrefix(strings.TrimSpace(v), "D") {
+				attr := strings.TrimSpace(v)
+				if strings.HasPrefix(attr, "D") {
 					ent.IsDir = true
+				}
+				if strings.ContainsRune(attr, 'L') || strings.HasPrefix(attr, "l") {
+					ent.IsSymlink = true
+				}
+			case "Symbolic Link":
+				target := strings.TrimSpace(v)
+				if target != "" {
+					ent.IsSymlink = true
+					ent.LinkTarget = target
 				}
 			case "Modified":
 				ent.Modified = strings.TrimSpace(v)
@@ -196,40 +209,28 @@ func (r *Runtime) ExtractArchive(ctx context.Context, req ArchiveExtractRequest)
 	}
 
 	if bin, ok := r.lookupBinary("7zz"); ok {
-		if !req.Overwrite {
-			listArgs := []string{"l", "-slt", "-ba"}
-			if req.Password != "" {
-				listArgs = append(listArgs, "-p"+req.Password)
-			} else {
-				listArgs = append(listArgs, "-p-")
-			}
-			listArgs = append(listArgs, clean)
-			listOut, listErr := process.RunOneShot(ctx, process.StartOptions{
-				Name:       "7zz-list",
-				Executable: bin,
-				Args:       listArgs,
-			})
-			entries, _ := parse7zSLT(listOut)
-			if listErr != nil && len(entries) == 0 {
-				return ArchiveActionResult{}, fmt.Errorf("7zz 预检归档清单失败: %w (%s)", listErr, strings.TrimSpace(listOut))
-			}
-			absOut, absErr := filepath.Abs(outDir)
-			if absErr != nil {
-				return ArchiveActionResult{}, absErr
-			}
-			for _, ent := range entries {
-				if ent.IsDir {
-					continue
-				}
-				dest := filepath.Join(absOut, filepath.FromSlash(ent.Path))
-				rel, relErr := filepath.Rel(absOut, dest)
-				if relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(rel) {
-					return ArchiveActionResult{}, fmt.Errorf("检测到恶意路径穿越条目: %s", ent.Path)
-				}
-				if _, statErr := os.Stat(dest); statErr == nil {
-					return ArchiveActionResult{}, fmt.Errorf("目标文件已存在，已拒绝覆盖: %s", ent.Path)
-				}
-			}
+		listArgs := []string{"l", "-slt", "-ba"}
+		if req.Password != "" {
+			listArgs = append(listArgs, "-p"+req.Password)
+		} else {
+			listArgs = append(listArgs, "-p-")
+		}
+		listArgs = append(listArgs, clean)
+		listOut, listErr := process.RunOneShot(ctx, process.StartOptions{
+			Name:       "7zz-list",
+			Executable: bin,
+			Args:       listArgs,
+		})
+		entries, _ := parse7zSLT(listOut)
+		if listErr != nil && len(entries) == 0 {
+			return ArchiveActionResult{}, fmt.Errorf("7zz 预检归档清单失败: %w (%s)", listErr, strings.TrimSpace(listOut))
+		}
+		absOut, absErr := filepath.Abs(outDir)
+		if absErr != nil {
+			return ArchiveActionResult{}, absErr
+		}
+		if err := validate7zEntries(entries, absOut, req.Overwrite); err != nil {
+			return ArchiveActionResult{}, err
 		}
 		overwriteFlag := "-aos"
 		if req.Overwrite {
@@ -270,6 +271,44 @@ func (r *Runtime) ExtractArchive(ctx context.Context, req ArchiveExtractRequest)
 		return ArchiveActionResult{}, err
 	}
 	return ArchiveActionResult{OutputPath: outDir, EngineUsed: "builtin-zip", Detail: "已安全解压 ZIP（含路径穿越防护）"}, nil
+}
+
+func isWindowsAbsPath(p string) bool {
+	return len(p) >= 2 && ((p[0] >= 'a' && p[0] <= 'z') || (p[0] >= 'A' && p[0] <= 'Z')) && p[1] == ':'
+}
+
+func escapesBaseDir(absBase, target string) bool {
+	rel, err := filepath.Rel(absBase, target)
+	return err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(rel)
+}
+
+// validate7zEntries 无论是否 Overwrite=true，均强制拦截 ../、绝对路径与逃逸符号链接。
+func validate7zEntries(entries []ArchiveEntry, absOut string, overwrite bool) error {
+	for _, ent := range entries {
+		norm := filepath.FromSlash(ent.Path)
+		if filepath.IsAbs(norm) || strings.HasPrefix(ent.Path, "/") || strings.HasPrefix(ent.Path, "\\") || isWindowsAbsPath(ent.Path) {
+			return fmt.Errorf("检测到恶意绝对路径条目: %s", ent.Path)
+		}
+		dest := filepath.Join(absOut, norm)
+		if escapesBaseDir(absOut, dest) {
+			return fmt.Errorf("检测到恶意路径穿越条目: %s", ent.Path)
+		}
+		if ent.IsSymlink {
+			if ent.LinkTarget == "" || filepath.IsAbs(filepath.FromSlash(ent.LinkTarget)) || strings.HasPrefix(ent.LinkTarget, "/") || strings.HasPrefix(ent.LinkTarget, "\\") || isWindowsAbsPath(ent.LinkTarget) {
+				return fmt.Errorf("检测到不安全的符号链接条目: %s", ent.Path)
+			}
+			resolved := filepath.Join(filepath.Dir(dest), filepath.FromSlash(ent.LinkTarget))
+			if escapesBaseDir(absOut, resolved) {
+				return fmt.Errorf("检测到逃逸目标目录的符号链接条目: %s", ent.Path)
+			}
+		}
+		if !overwrite && !ent.IsDir {
+			if _, statErr := os.Stat(dest); statErr == nil {
+				return fmt.Errorf("目标文件已存在，已拒绝覆盖: %s", ent.Path)
+			}
+		}
+	}
+	return nil
 }
 
 func extractZipEntries(files []*zip.File, absOut string, overwrite bool, maxSingleBytes int64, maxFiles int, maxTotalBytes int64) error {
@@ -375,6 +414,7 @@ func (r *Runtime) CreateArchive(ctx context.Context, req ArchiveCreateRequest) (
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
 		return ArchiveActionResult{}, fmt.Errorf("创建归档输出目录失败: %w", err)
 	}
+	outPath = persistence.DeduplicatePath(outPath)
 
 	if bin, ok := r.lookupBinary("7zz"); ok {
 		lvl := req.Level
@@ -401,7 +441,8 @@ func (r *Runtime) CreateArchive(ctx context.Context, req ArchiveCreateRequest) (
 		if err != nil {
 			return ArchiveActionResult{}, fmt.Errorf("7zz 压缩打包失败: %w (%s)", err, strings.TrimSpace(out))
 		}
-		if err = os.Rename(tmpOut, outPath); err != nil {
+		outPath = persistence.DeduplicatePath(outPath)
+		if err = persistence.RenameFileAtomic(tmpOut, outPath); err != nil {
 			return ArchiveActionResult{}, fmt.Errorf("保存归档文件失败: %w", err)
 		}
 		fi, _ := os.Stat(outPath)
@@ -474,7 +515,8 @@ func (r *Runtime) CreateArchive(ctx context.Context, req ArchiveCreateRequest) (
 	if err = tmpFile.Close(); err != nil {
 		return ArchiveActionResult{}, err
 	}
-	if err = os.Rename(tmpPath, outPath); err != nil {
+	outPath = persistence.DeduplicatePath(outPath)
+	if err = persistence.RenameFileAtomic(tmpPath, outPath); err != nil {
 		return ArchiveActionResult{}, err
 	}
 	cleanup = false

@@ -265,8 +265,25 @@ export const JwtRegexCronStudio: React.FC<{
         .sign(secretBytes);
       setJwtToken(token);
       setJwtVerifyStatus({ ok: true, msg: `已使用 ${jwtAlg} 签发新 JWT（2 小时有效）` });
-      void env.backend.call("host.writeClipboard", { text: token }).catch(() => {});
-      showMoteToast("JWT 已签发并复制到剪贴板");
+      let copied = false;
+      try {
+        await env.backend.call("host.writeClipboard", { text: token });
+        copied = true;
+      } catch {
+        if (typeof navigator !== "undefined" && typeof navigator.clipboard?.writeText === "function") {
+          try {
+            await navigator.clipboard.writeText(token);
+            copied = true;
+          } catch {
+            copied = false;
+          }
+        }
+      }
+      if (copied) {
+        showMoteToast("JWT 已签发并复制到剪贴板", { tone: "success" });
+      } else {
+        showMoteToast("JWT 已签发，但复制剪贴板失败，请手动复制", { tone: "warning" });
+      }
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : "JWT 签发失败");
     }

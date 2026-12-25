@@ -86,7 +86,10 @@ func (r *BoundlessRuntime) registerCoreRPC() {
 			return nil, err
 		}
 		files, pickErr := foundation.PickFiles(p.Title, p.DefaultDir, false, nil)
-		if pickErr != nil || len(files) == 0 {
+		if pickErr != nil {
+			return nil, pickErr
+		}
+		if len(files) == 0 {
 			return map[string]any{"path": nil}, nil
 		}
 		return map[string]any{"path": files[0]}, nil
@@ -105,7 +108,10 @@ func (r *BoundlessRuntime) registerCoreRPC() {
 			filters = []foundation.FileFilter{{Name: "支持的文件", Extensions: p.Extensions}}
 		}
 		files, pickErr := foundation.PickFiles(p.Title, p.DefaultDir, true, filters)
-		if pickErr != nil || files == nil {
+		if pickErr != nil {
+			return nil, pickErr
+		}
+		if files == nil {
 			return map[string]any{"paths": []string{}}, nil
 		}
 		return map[string]any{"paths": files}, nil
@@ -119,7 +125,10 @@ func (r *BoundlessRuntime) registerCoreRPC() {
 			return nil, err
 		}
 		dirs, pickErr := foundation.PickDirectories(p.Title, p.DefaultDir, false)
-		if pickErr != nil || len(dirs) == 0 {
+		if pickErr != nil {
+			return nil, pickErr
+		}
+		if len(dirs) == 0 {
 			return map[string]any{"path": nil}, nil
 		}
 		return map[string]any{"path": dirs[0]}, nil
@@ -143,7 +152,10 @@ func (r *BoundlessRuntime) registerCoreRPC() {
 			defPath = filepath.Base(src)
 		}
 		dest, err := foundation.SaveFileDialog(p.Title, defPath, nil)
-		if err != nil || dest == "" {
+		if err != nil {
+			return nil, err
+		}
+		if dest == "" {
 			return map[string]any{"savedPath": nil}, nil
 		}
 		if err = persistence.AtomicWriteFile(dest, data, 0o644); err != nil {
@@ -156,7 +168,9 @@ func (r *BoundlessRuntime) registerCoreRPC() {
 		if err != nil {
 			return nil, err
 		}
-		_ = foundation.WriteClipboardText(p.Text)
+		if err := foundation.WriteClipboardText(p.Text); err != nil {
+			return nil, err
+		}
 		return map[string]any{"ok": true}, nil
 	})
 	reg("host.readClipboard", func(_ context.Context, _ json.RawMessage) (any, error) {

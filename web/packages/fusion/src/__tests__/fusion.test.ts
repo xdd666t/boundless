@@ -605,4 +605,157 @@ describe("@boundless/fusion host SDK", () => {
     handle.destroy();
     host.remove();
   });
+
+  it("preserves queued cold-start relay files when metadata-only relay arrives and delivers queued open-job-drawer", () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+
+    const handle = mountBoundlessWorkshop(host, {
+      endpoint: "http://127.0.0.1:18280",
+      workshop: MOCK_MANIFEST.workshops[0]!,
+      nativeBackend: true,
+      theme: LIGHT_THEME,
+      initialRelay: {
+        id: "r-files",
+        targetWorkshopId: "vision",
+        subTab: "compress",
+        files: [
+          {
+            name: "photo.png",
+            ext: "png",
+            sizeBytes: 128,
+            mimeType: "image/png",
+            streamUrl: "http://127.0.0.1:18280/api/local-file/tok-1",
+          },
+        ],
+        sourceLabel: "拖拽投递",
+      },
+    });
+
+    // ready 前到达仅含 subTab 的空文件 relay：必须保留原有文件并合并 subTab
+    handle.relayFiles({
+      id: "r-tab-only",
+      targetWorkshopId: "vision",
+      subTab: "upscale",
+      files: [],
+    });
+    // ready 前请求打开任务队列抽屉：必须在 boundless:init 后补发
+    handle.openJobDrawer();
+
+    const postMessageSpy = vi.fn();
+    Object.defineProperty(handle.iframe, "contentWindow", {
+      value: { postMessage: postMessageSpy },
+      configurable: true,
+    });
+
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: "http://127.0.0.1:18280",
+        source: handle.iframe.contentWindow as Window,
+        data: { type: "boundless:ready", channel: handle.channel, workshopId: "vision" },
+      }),
+    );
+
+    expect(postMessageSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "boundless:init",
+        initialRelay: expect.objectContaining({
+          subTab: "upscale",
+          sourceLabel: "拖拽投递",
+          files: [expect.objectContaining({ name: "photo.png" })],
+        }),
+      }),
+      "http://127.0.0.1:18280",
+      [],
+    );
+    expect(postMessageSpy).toHaveBeenCalledWith(
+      { type: "boundless:open-job-drawer", channel: handle.channel },
+      "http://127.0.0.1:18280",
+      undefined,
+    );
+
+    // ready 后再次调用 openJobDrawer 与 reconnect 均立即透传且不重建 iframe
+    const sameIframe = handle.iframe;
+    postMessageSpy.mockClear();
+    handle.openJobDrawer();
+    handle.reconnect();
+    expect(handle.iframe).toBe(sameIframe);
+    expect(postMessageSpy).toHaveBeenCalledWith(
+      { type: "boundless:open-job-drawer", channel: handle.channel },
+      "http://127.0.0.1:18280",
+      undefined,
+    );
+    expect(postMessageSpy).toHaveBeenCalledWith(
+      { type: "boundless:reconnect", channel: handle.channel },
+      "http://127.0.0.1:18280",
+      undefined,
+    );
+
+    handle.destroy();
+    host.remove();
+  });
+
+  it("R4-P2-01: sniffs POSIX absolute file paths while rejecting protocol-relative URLs and pure routes", () => {
+    const pathWorkshops: BoundlessManifest["workshops"] = [
+      {
+        id: "doc",
+        label: "文档",
+        shortLabel: "文档",
+        description: "文档",
+        iconKey: "file-text",
+        order: 1,
+        defaultPinned: false,
+        requiresNativeBackend: false,
+        keywords: [],
+        entryPath: "/?workshop=doc",
+        smartSniffPresets: ["path-doc"],
+      },
+      {
+        id: "media",
+        label: "音视频",
+        shortLabel: "音视频",
+        description: "音视频",
+        iconKey: "film",
+        order: 2,
+        defaultPinned: false,
+        requiresNativeBackend: true,
+        keywords: [],
+        entryPath: "/?workshop=media",
+        smartSniffPresets: ["path-media"],
+      },
+      {
+        id: "vision",
+        label: "视觉",
+        shortLabel: "视觉",
+        description: "视觉",
+        iconKey: "image",
+        order: 3,
+        defaultPinned: false,
+        requiresNativeBackend: false,
+        keywords: [],
+        entryPath: "/?workshop=vision",
+        smartSniffPresets: ["path-image"],
+      },
+    ];
+
+    expect(sniffBoundlessSmartText(pathWorkshops, "/Users/alice/a.pdf")[0]).toMatchObject({
+      kind: "path",
+      targetWorkshopId: "doc",
+    });
+    expect(sniffBoundlessSmartText(pathWorkshops, "/home/bob/video.mp4")[0]).toMatchObject({
+      kind: "path",
+      targetWorkshopId: "media",
+    });
+    expect(sniffBoundlessSmartText(pathWorkshops, "/tmp/shot.png")[0]).toMatchObject({
+      kind: "path",
+      targetWorkshopId: "vision",
+    });
+
+    expect(sniffBoundlessSmartText(pathWorkshops, "//cdn.example.com/a.png")).toEqual([]);
+    expect(sniffBoundlessSmartText(pathWorkshops, "https://example.com/a.png")).toEqual([]);
+    expect(sniffBoundlessSmartText(pathWorkshops, "/api/v1")).toEqual([]);
+    expect(sniffBoundlessSmartText(pathWorkshops, "/users/profile")).toEqual([]);
+    expect(sniffBoundlessSmartText(pathWorkshops, "/api/v1.0")).toEqual([]);
+    expect(sniffBoundlessSmartText(pathWorkshops, "/users/john.doe")).toEqual([]);
+  });
 });

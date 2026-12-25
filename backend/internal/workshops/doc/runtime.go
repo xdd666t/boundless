@@ -178,6 +178,10 @@ func (r *Runtime) ExtractPages(ctx context.Context, inputPath, outputPath, pageR
 	if out == "" {
 		out = strings.TrimSuffix(clean, filepath.Ext(clean)) + "_extract.pdf"
 	}
+	if isSameFilePath(clean, out) {
+		return PDFActionResult{}, fmt.Errorf("输出路径不能与源 PDF 相同: %s", out)
+	}
+	out = deduplicateDocPath(out)
 	if err = os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
 		return PDFActionResult{}, err
 	}
@@ -200,6 +204,10 @@ func (r *Runtime) RotatePDF(ctx context.Context, inputPath, outputPath string, r
 	if out == "" {
 		out = strings.TrimSuffix(clean, filepath.Ext(clean)) + fmt.Sprintf("_rot%d.pdf", rotation)
 	}
+	if isSameFilePath(clean, out) {
+		return PDFActionResult{}, fmt.Errorf("输出路径不能与源 PDF 相同: %s", out)
+	}
+	out = deduplicateDocPath(out)
 	if err = os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
 		return PDFActionResult{}, err
 	}
@@ -299,6 +307,10 @@ func (r *Runtime) WatermarkPDF(ctx context.Context, inputPath, outputPath, text 
 	if out == "" {
 		out = strings.TrimSuffix(clean, filepath.Ext(clean)) + "_watermark.pdf"
 	}
+	if isSameFilePath(clean, out) {
+		return PDFActionResult{}, fmt.Errorf("输出路径不能与源 PDF 相同: %s", out)
+	}
+	out = deduplicateDocPath(out)
 	if err = os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
 		return PDFActionResult{}, err
 	}
@@ -354,6 +366,10 @@ func (r *Runtime) WatermarkPDFWithImage(ctx context.Context, inputPath, outputPa
 	if out == "" {
 		out = strings.TrimSuffix(clean, filepath.Ext(clean)) + "_stamped.pdf"
 	}
+	if isSameFilePath(clean, out) {
+		return PDFActionResult{}, fmt.Errorf("输出路径不能与源 PDF 相同: %s", out)
+	}
+	out = deduplicateDocPath(out)
 	if err = os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
 		return PDFActionResult{}, err
 	}
@@ -380,6 +396,10 @@ func (r *Runtime) EncryptPDF(ctx context.Context, inputPath, outputPath, userPW,
 	if out == "" {
 		out = strings.TrimSuffix(clean, filepath.Ext(clean)) + "_encrypted.pdf"
 	}
+	if isSameFilePath(clean, out) {
+		return PDFActionResult{}, fmt.Errorf("输出路径不能与源 PDF 相同: %s", out)
+	}
+	out = deduplicateDocPath(out)
 	if err = os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
 		return PDFActionResult{}, err
 	}

@@ -14,6 +14,7 @@ afterEach(() => {
 
 function createMockBackend(initialJobs: JobRecord[]) {
   const listeners = new Map<string, Set<(payload: unknown) => void>>();
+  const openListeners = new Set<(info: { isReconnect: boolean }) => void>();
   const call = vi.fn(async (method: string, params?: Record<string, unknown>) => {
     if (method === "jobs.snapshot") {
       return { jobs: initialJobs, activeCount: initialJobs.filter((j) => j.status === "running").length };
@@ -23,6 +24,9 @@ function createMockBackend(initialJobs: JobRecord[]) {
     }
     if (method === "jobs.clearCompleted") {
       return { removed: initialJobs.filter((j) => j.status === "succeeded").length };
+    }
+    if (method === "host.showInFolder" || method === "host.openPath" || method === "host.writeClipboard") {
+      return { ok: true };
     }
     return {};
   });
@@ -37,13 +41,23 @@ function createMockBackend(initialJobs: JobRecord[]) {
       set?.delete(cb);
     };
   });
+  const subscribeEventStreamOpen = vi.fn((cb: (info: { isReconnect: boolean }) => void) => {
+    openListeners.add(cb);
+    return () => {
+      openListeners.delete(cb);
+    };
+  });
   const emit = (topic: string, payload: unknown) => {
     listeners.get(topic)?.forEach((cb) => cb(payload));
   };
+  const emitOpen = (isReconnect: boolean) => {
+    openListeners.forEach((cb) => cb({ isReconnect }));
+  };
   return {
-    backend: { call, subscribe } as unknown as BackendClient,
+    backend: { call, subscribe, subscribeEventStreamOpen } as unknown as BackendClient,
     call,
     emit,
+    emitOpen,
   };
 }
 
@@ -136,5 +150,90 @@ describe("JobQueueDrawer", () => {
     );
     expect(screen.getByText(/后台任务队列仅在连接本地引擎后可用/)).toBeTruthy();
     expect(mock.call).not.toHaveBeenCalled();
+  });
+
+  it("supports reveal/open/copy path for succeeded jobs, fallback text + copy error for failed/cancelled, and reloads on SSE reconnect", async () => {
+    const mock = createMockBackend([
+      {
+        id: "job-ok",
+        kind: "media.export",
+        title: "导出视频",
+        status: "succeeded",
+        progress: 100,
+        stage: "已完成",
+        detail: "",
+        outputPath: "D:\\out\\video.mp4",
+        errorMessage: "",
+        createdAt: 10,
+        updatedAt: 20,
+      },
+      {
+        id: "job-fail-empty",
+        kind: "doc.convert",
+        title: "转换文档",
+        status: "failed",
+        progress: 20,
+        stage: "转换失败",
+        detail: "",
+        outputPath: "",
+        errorMessage: "",
+        createdAt: 11,
+        updatedAt: 21,
+      },
+      {
+        id: "job-cancel-empty",
+        kind: "vision.upscale",
+        title: "图片放大",
+        status: "cancelled",
+        progress: 40,
+        stage: "已取消",
+        detail: "",
+        outputPath: "",
+        errorMessage: "",
+        createdAt: 12,
+        updatedAt: 22,
+      },
+    ]);
+
+    render(
+      <MoteThemeProvider>
+        <MoteOverlayProvider>
+          <JobQueueDrawer open onClose={vi.fn()} backend={mock.backend} nativeBackend />
+        </MoteOverlayProvider>
+      </MoteThemeProvider>,
+    );
+
+    expect(await screen.findByTestId("job-item-job-ok")).toBeTruthy();
+    expect(screen.getByTestId("job-item-job-fail-empty").textContent).toContain(
+      "任务执行失败，未返回详细原因",
+    );
+    expect(screen.getByTestId("job-item-job-cancel-empty").textContent).toContain("任务已取消");
+
+    fireEvent.click(screen.getByTestId("job-reveal-job-ok"));
+    fireEvent.click(screen.getByTestId("job-open-job-ok"));
+    fireEvent.click(screen.getByTestId("job-copy-path-job-ok"));
+    await waitFor(() => {
+      expect(mock.call).toHaveBeenCalledWith("host.showInFolder", { path: "D:\\out\\video.mp4" });
+      expect(mock.call).toHaveBeenCalledWith("host.openPath", { path: "D:\\out\\video.mp4" });
+      expect(mock.call).toHaveBeenCalledWith("host.writeClipboard", { text: "D:\\out\\video.mp4" });
+      expect(screen.getByTestId("job-copy-path-job-ok").textContent).toContain("已复制");
+    });
+
+    fireEvent.click(screen.getByTestId("job-copy-error-job-fail-empty"));
+    await waitFor(() => {
+      expect(mock.call).toHaveBeenCalledWith("host.writeClipboard", {
+        text: "任务执行失败，未返回详细原因",
+      });
+    });
+
+    // SSE 重连后应重新拉取 jobs.snapshot
+    const callsBefore = mock.call.mock.calls.filter((c) => c[0] === "jobs.snapshot").length;
+    act(() => {
+      mock.emitOpen(true);
+    });
+    await waitFor(() => {
+      const callsAfter = mock.call.mock.calls.filter((c) => c[0] === "jobs.snapshot").length;
+      expect(callsAfter).toBe(callsBefore + 1);
+    });
   });
 });

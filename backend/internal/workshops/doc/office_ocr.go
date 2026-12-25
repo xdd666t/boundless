@@ -336,23 +336,24 @@ func (r *Runtime) ConvertDocument(ctx context.Context, req ConvertDocRequest) (C
 		}
 		if bin, ok := r.lookup("libreoffice"); ok {
 			outDir := filepath.Dir(outPath)
+			tmpDir, mkErr := os.MkdirTemp(outDir, ".boundless-lo-*")
+			if mkErr != nil {
+				return ConvertDocResult{}, fmt.Errorf("创建 LibreOffice 隔离临时目录失败: %w", mkErr)
+			}
+			defer func() { _ = os.RemoveAll(tmpDir) }()
 			out, err := process.RunOneShot(ctx, process.StartOptions{
 				Name:       "libreoffice",
 				Executable: bin,
-				Args:       []string{"--headless", "--convert-to", targetFmt, "--outdir", outDir, inPath},
+				Args:       []string{"--headless", "--convert-to", targetFmt, "--outdir", tmpDir, inPath},
 			})
 			if err != nil {
 				return ConvertDocResult{}, fmt.Errorf("LibreOffice 转换失败: %w (%s)", err, strings.TrimSpace(out))
 			}
-			generated := filepath.Join(outDir, strings.TrimSuffix(filepath.Base(inPath), origExt)+"."+targetFmt)
-			if strings.TrimSpace(req.OutputPath) != "" && generated != outPath {
-				if _, statErr := os.Stat(generated); statErr == nil {
-					if renErr := os.Rename(generated, outPath); renErr == nil {
-						generated = outPath
-					}
-				}
+			finalPath, moveErr := moveLibreOfficeOutput(tmpDir, inPath, origExt, targetFmt, outPath)
+			if moveErr != nil {
+				return ConvertDocResult{}, moveErr
 			}
-			return finalizeConvertResult(inPath, generated, "LibreOffice")
+			return finalizeConvertResult(inPath, finalPath, "LibreOffice")
 		}
 		if hint == "libreoffice" {
 			return ConvertDocResult{}, fmt.Errorf("未探测到本机 LibreOffice，请安装或在引擎中心绑定 soffice 路径")
@@ -373,6 +374,34 @@ func (r *Runtime) ConvertDocument(ctx context.Context, req ConvertDocRequest) (C
 		return ConvertDocResult{}, fmt.Errorf("Pandoc 转换失败: %w (%s)", err, strings.TrimSpace(out))
 	}
 	return finalizeConvertResult(inPath, outPath, "Pandoc")
+}
+
+func moveLibreOfficeOutput(tmpDir, inPath, origExt, targetFmt, desiredOut string) (string, error) {
+	expected := filepath.Join(tmpDir, strings.TrimSuffix(filepath.Base(inPath), origExt)+"."+targetFmt)
+	generated := ""
+	if info, err := os.Stat(expected); err == nil && !info.IsDir() {
+		generated = expected
+	} else {
+		entries, readErr := os.ReadDir(tmpDir)
+		if readErr != nil {
+			return "", fmt.Errorf("读取 LibreOffice 临时输出目录失败: %w", readErr)
+		}
+		suffix := "." + strings.ToLower(targetFmt)
+		for _, ent := range entries {
+			if !ent.IsDir() && strings.HasSuffix(strings.ToLower(ent.Name()), suffix) {
+				generated = filepath.Join(tmpDir, ent.Name())
+				break
+			}
+		}
+	}
+	if generated == "" {
+		return "", fmt.Errorf("LibreOffice 未生成预期 .%s 输出文件", targetFmt)
+	}
+	finalPath := persistence.DeduplicatePath(desiredOut)
+	if err := persistence.RenameFileAtomic(generated, finalPath); err != nil {
+		return "", fmt.Errorf("移动 LibreOffice 转换产物失败 (%s): %w", finalPath, err)
+	}
+	return finalPath, nil
 }
 
 func finalizeConvertResult(inPath, outPath, engineUsed string) (ConvertDocResult, error) {

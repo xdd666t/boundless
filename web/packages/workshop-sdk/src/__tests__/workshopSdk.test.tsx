@@ -16,8 +16,10 @@ import {
   MoteDropdownMenuItem,
   MoteDropdownMenuTrigger,
   MoteSelect,
+  MoteThemeProvider,
   OperationTraceManager,
   useAvailabilityQuery,
+  useMoteTheme,
 } from "../index";
 
 function parseHex(hex: string): [number, number, number] {
@@ -59,6 +61,7 @@ class MockEventSource {
   public readonly url: string;
   public readyState = MockEventSource.CONNECTING;
   public closed = false;
+  public onopen: ((ev: Event) => void) | null = null;
   public onmessage: ((ev: MessageEvent) => void) | null = null;
   public onerror: ((ev: Event) => void) | null = null;
 
@@ -247,5 +250,166 @@ describe("@boundless/workshop-sdk 共享层可靠性与对比度", () => {
 
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onCloseDialog).toHaveBeenCalledTimes(1);
+  });
+
+  it("BackendClient SSE 指数退避、5 次熔断、挂起/恢复、online/RPC/手动重连恢复与零泄漏清理", async () => {
+    vi.useFakeTimers();
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, result: { ok: true } }),
+    })) as unknown as typeof fetch;
+
+    try {
+      const client = new BackendClient({
+        baseUrl: "http://127.0.0.1:18280",
+        nativeBackend: true,
+      });
+      const openSpy = vi.fn();
+      const unsubOpen = client.subscribeEventStreamOpen(openSpy);
+      const topicSpy = vi.fn();
+      const unsubTopic = client.subscribe("jobs.updated", topicSpy);
+      expect(MockEventSource.instances).toHaveLength(1);
+
+      const failLast = () => {
+        const cur = MockEventSource.instances[MockEventSource.instances.length - 1]!;
+        cur.readyState = MockEventSource.CLOSED;
+        cur.onerror?.(new Event("error"));
+      };
+
+      // 前 4 次失败按 1s -> 2s -> 4s -> 8s 指数退避重试
+      for (const expectedDelay of [1000, 2000, 4000, 8000]) {
+        const before = MockEventSource.instances.length;
+        failLast();
+        vi.advanceTimersByTime(expectedDelay - 1);
+        expect(MockEventSource.instances).toHaveLength(before);
+        vi.advanceTimersByTime(1);
+        expect(MockEventSource.instances).toHaveLength(before + 1);
+      }
+
+      // 第 5 次连续失败进入熔断态 sseExhausted，不再无限重试且仅 warn 1 次
+      const countAtExhaust = MockEventSource.instances.length;
+      failLast();
+      expect(client.isEventStreamExhausted()).toBe(true);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(60000);
+      expect(MockEventSource.instances).toHaveLength(countAtExhaust);
+
+      // 浏览器 online 事件自动重置熔断并恢复建连
+      window.dispatchEvent(new Event("online"));
+      expect(client.isEventStreamExhausted()).toBe(false);
+      expect(MockEventSource.instances).toHaveLength(countAtExhaust + 1);
+
+      // onopen 触发重连回调并重置退避
+      const opened = MockEventSource.instances[MockEventSource.instances.length - 1]!;
+      opened.readyState = MockEventSource.OPEN;
+      opened.onopen?.(new Event("open"));
+      expect(openSpy).toHaveBeenLastCalledWith({ isReconnect: true });
+
+      // 再次连续失败 5 次熔断 -> 任意成功 RPC 自动恢复建连
+      for (let i = 0; i < 4; i += 1) {
+        failLast();
+        vi.advanceTimersByTime(10000);
+      }
+      failLast();
+      expect(client.isEventStreamExhausted()).toBe(true);
+      const countBeforeRpc = MockEventSource.instances.length;
+      await client.call("host.status", {});
+      expect(client.isEventStreamExhausted()).toBe(false);
+      expect(MockEventSource.instances).toHaveLength(countBeforeRpc + 1);
+
+      // 非活跃挂起关闭当前连接但保留监听，恢复时重建连接且可正常收到消息
+      const beforeSuspend = MockEventSource.instances[MockEventSource.instances.length - 1]!;
+      client.setEventStreamSuspended(true);
+      expect(beforeSuspend.closed).toBe(true);
+      expect(client.isEventStreamSuspended()).toBe(true);
+      client.setEventStreamSuspended(false);
+      expect(MockEventSource.instances).toHaveLength(countBeforeRpc + 2);
+      const resumed = MockEventSource.instances[MockEventSource.instances.length - 1]!;
+      resumed.onmessage?.(
+        new MessageEvent("message", {
+          data: JSON.stringify({ topic: "jobs.updated", payload: { activeCount: 1 } }),
+        }),
+      );
+      expect(topicSpy).toHaveBeenCalledWith({ activeCount: 1 });
+
+      // 显式 reconnectEventStream 立即重连并关闭旧实例
+      const prev = MockEventSource.instances[MockEventSource.instances.length - 1]!;
+      client.reconnectEventStream();
+      expect(prev.closed).toBe(true);
+      expect(MockEventSource.instances).toHaveLength(countBeforeRpc + 3);
+
+      // close() 取消挂起定时器并解绑 online 监听不再重连
+      failLast();
+      const countAtClose = MockEventSource.instances.length;
+      client.close();
+      window.dispatchEvent(new Event("online"));
+      vi.advanceTimersByTime(30000);
+      expect(MockEventSource.instances).toHaveLength(countAtClose);
+
+      unsubOpen();
+      unsubTopic();
+    } finally {
+      globalThis.fetch = origFetch;
+      warnSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("MoteThemeProvider 在 system 模式下尊重宿主显式传入的 resolvedDark 覆盖", () => {
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      configurable: true,
+      value: vi.fn().mockImplementation(() => ({
+        matches: false,
+        media: "(prefers-color-scheme: dark)",
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
+    });
+
+    try {
+      const ThemeProbe: React.FC = () => {
+        const theme = useMoteTheme();
+        return (
+          <div>
+            <span data-testid="resolved-dark">{String(theme.resolvedDark)}</span>
+            <button
+              type="button"
+              data-testid="force-dark"
+              onClick={() => theme.applyAppearance({ themeMode: "system", resolvedDark: true })}
+            />
+            <button
+              type="button"
+              data-testid="clear-to-light"
+              onClick={() => theme.applyAppearance({ themeMode: "light" })}
+            />
+          </div>
+        );
+      };
+
+      render(
+        <MoteThemeProvider>
+          <ThemeProbe />
+        </MoteThemeProvider>,
+      );
+
+      expect(screen.getByTestId("resolved-dark").textContent).toBe("false");
+      fireEvent.click(screen.getByTestId("force-dark"));
+      expect(screen.getByTestId("resolved-dark").textContent).toBe("true");
+      expect(document.documentElement.dataset.theme).toBe("dark");
+      fireEvent.click(screen.getByTestId("clear-to-light"));
+      expect(screen.getByTestId("resolved-dark").textContent).toBe("false");
+      expect(document.documentElement.dataset.theme).toBe("light");
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        writable: true,
+        configurable: true,
+        value: originalMatchMedia,
+      });
+    }
   });
 });

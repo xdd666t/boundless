@@ -468,3 +468,39 @@ func TestYTDLPParameterWhitelists(t *testing.T) {
 		t.Fatalf("expected missing yt-dlp error for valid download URL, got: %v", err)
 	}
 }
+
+func TestFFmpegTempCommitAndBatchErrorSummary(t *testing.T) {
+	dir := t.TempDir()
+	desired := filepath.Join(dir, "clip.mp4")
+	if err := os.WriteFile(desired, []byte("old-clip"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	tmp1 := prepareFFmpegTempPath(desired)
+	tmp2 := prepareFFmpegTempPath(desired)
+	if tmp1 == tmp2 || filepath.Ext(tmp1) != ".mp4" || !strings.Contains(filepath.Base(tmp1), ".part.mp4") {
+		t.Fatalf("unexpected ffmpeg temp paths: tmp1=%s tmp2=%s", tmp1, tmp2)
+	}
+	if err := os.WriteFile(tmp1, []byte("new-clip"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	finalPath, err := commitFFmpegTempFile(tmp1, desired)
+	if err != nil {
+		t.Fatalf("commitFFmpegTempFile failed: %v", err)
+	}
+	if finalPath == desired {
+		t.Fatalf("expected deduplicated destination, got %s", finalPath)
+	}
+	oldData, _ := os.ReadFile(desired)
+	if string(oldData) != "old-clip" {
+		t.Fatalf("existing file was overwritten: %q", oldData)
+	}
+	if _, statErr := os.Stat(tmp1); !os.IsNotExist(statErr) {
+		t.Fatalf("expected temp file removed after commit, err=%v", statErr)
+	}
+
+	batchErr := formatBatchTranscodeError(2, 5, "bad.mp4", fmt.Errorf("exit status 1"), "codec error")
+	if !strings.Contains(batchErr.Error(), "已完成 2/5 个") || !strings.Contains(batchErr.Error(), "bad.mp4") {
+		t.Fatalf("unexpected batch error message: %v", batchErr)
+	}
+}

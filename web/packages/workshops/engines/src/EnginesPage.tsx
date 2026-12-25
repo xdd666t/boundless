@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
@@ -6,12 +6,13 @@ import {
   ExternalLink,
   FolderOpen,
   Link2,
+  ListChecks,
   Loader2,
   RefreshCw,
   RotateCcw,
   Trash2,
 } from "lucide-react";
-import { useAppEnvironment } from "@boundless/workshop-sdk";
+import { showMoteToast, useAppEnvironment } from "@boundless/workshop-sdk";
 import { formatBytes, useScopedStore, useStore } from "@boundless/workshop-sdk";
 import { useMoteNavigation } from "@boundless/workshop-sdk";
 import type { EngineCategory, EngineStatusSnapshot } from "@boundless/workshop-sdk";
@@ -48,6 +49,7 @@ export const EnginesPage: React.FC = () => {
 };
 
 const EnginesPageView: React.FC = () => {
+  const env = useAppEnvironment();
   const nav = useMoteNavigation();
   const store = EnginesStoreContext.useStoreApi();
   const snapshot = useStore(store, (s) => s.snapshot);
@@ -61,20 +63,32 @@ const EnginesPageView: React.FC = () => {
   const busyModelIds = useStore(store, (s) => s.busyModelIds);
   const jobsById = useStore(store, (s) => s.jobsById);
   const cancellingJobIds = useStore(store, (s) => s.cancellingJobIds);
+  const [recheckingNative, setRecheckingNative] = useState(false);
   const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const scrolledHighlightRef = useRef<string | null>(null);
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const allEngines = snapshot?.engines ?? [];
   const allModels = snapshot?.models ?? [];
 
-  // 外部工坊通过 highlightEngineId 跳转进来时，自动解除遮蔽它的筛选并滚动到可视区域
+  const clearHighlightTimer = () => {
+    if (highlightTimerRef.current !== null) {
+      clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      clearHighlightTimer();
+    };
+  }, []);
+
+  // 外部工坊通过 highlightEngineId 跳转进来时，自动解除遮蔽筛选
   useEffect(() => {
     const targetId = nav.highlightEngineId;
     if (!targetId || allEngines.length === 0) return;
     store.getState().ensureEngineVisible(targetId);
-    const el = cardRefs.current[targetId];
-    if (el && typeof el.scrollIntoView === "function") {
-      el.scrollIntoView({ behavior: "smooth", block: "center" });
-    }
   }, [nav.highlightEngineId, allEngines.length, store]);
 
   const categoryItems = useMemo(() => {
@@ -103,6 +117,64 @@ const EnginesPageView: React.FC = () => {
       );
     });
   }, [allEngines, activeCategory, searchKeyword]);
+
+  // 卡片 ref 挂载完成后仅单次居中滚动，并在 3.5s 后自动清除高亮框
+  useEffect(() => {
+    const targetId = nav.highlightEngineId;
+    if (!targetId) {
+      scrolledHighlightRef.current = null;
+      clearHighlightTimer();
+      return;
+    }
+    const el = cardRefs.current[targetId];
+    if (!el || scrolledHighlightRef.current === targetId) return;
+    scrolledHighlightRef.current = targetId;
+    if (typeof el.scrollIntoView === "function") {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+    clearHighlightTimer();
+    highlightTimerRef.current = setTimeout(() => {
+      highlightTimerRef.current = null;
+      nav.clearHighlightEngine();
+    }, 3500);
+  }, [nav, nav.highlightEngineId, filteredEngines]);
+
+  const handleRecheckNative = async () => {
+    if (recheckingNative) return;
+    setRecheckingNative(true);
+    try {
+      const isAlreadyNative =
+        typeof env.backend.isNativeBackendAvailable === "function" &&
+        env.backend.isNativeBackendAvailable();
+      if (isAlreadyNative) {
+        await store.getState().loadSnapshot();
+        return;
+      }
+      const baseUrl =
+        (typeof env.backend.getHttpBaseUrl === "function" ? env.backend.getHttpBaseUrl() : "") ||
+        (typeof window !== "undefined" ? window.location.origin : "");
+      const resp = await fetch(`${baseUrl.replace(/\/+$/, "")}/api/health`, { cache: "no-store" });
+      const body = resp.ok
+        ? ((await resp.json().catch(() => null)) as { ok?: boolean; service?: string } | null)
+        : null;
+      if (body?.ok && body.service === "boundlessd") {
+        if (typeof env.backend.setHttpBaseUrl === "function" && baseUrl) {
+          env.backend.setHttpBaseUrl(baseUrl);
+        }
+        if (typeof env.backend.setNativeBackendAvailable === "function") {
+          env.backend.setNativeBackendAvailable(true);
+        }
+        await store.getState().loadSnapshot();
+        showMoteToast("已连接本地引擎", { tone: "success" });
+        return;
+      }
+      showMoteToast("仍未检测到本地引擎，请确认服务已启动后重试", { tone: "warning" });
+    } catch {
+      showMoteToast("仍未检测到本地引擎，请确认服务已启动后重试", { tone: "warning" });
+    } finally {
+      setRecheckingNative(false);
+    }
+  };
 
   const filteredModels = useMemo(() => {
     const kw = searchKeyword.trim().toLowerCase();
@@ -176,6 +248,16 @@ const EnginesPageView: React.FC = () => {
           <p className="text-xs leading-5" style={{ color: "var(--mote-text-secondary)" }}>
             当前为纯 Web 模式，无法读取或管理本机工具。请启动本地引擎后重新连接，即可浏览、下载和绑定开源组件。
           </p>
+          <MoteButton
+            size="sm"
+            variant="secondary"
+            data-testid="engines-recheck-native-btn"
+            disabled={recheckingNative}
+            icon={<RefreshCw size={12} className={recheckingNative ? "animate-spin" : ""} />}
+            onClick={() => void handleRecheckNative()}
+          >
+            {recheckingNative ? "检测中..." : "重新检测"}
+          </MoteButton>
         </MoteCard>
       </div>
     );
@@ -188,13 +270,19 @@ const EnginesPageView: React.FC = () => {
         <MoteFilterPills
           items={categoryItems}
           value={activeCategory}
-          onChange={(id) => store.getState().selectCategory(id)}
+          onChange={(id) => {
+            if (nav.highlightEngineId) nav.clearHighlightEngine();
+            store.getState().selectCategory(id);
+          }}
         />
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <MoteSearchInput
             value={searchKeyword}
-            onChange={(v) => store.getState().setSearchKeyword(v)}
+            onChange={(v) => {
+              if (nav.highlightEngineId) nav.clearHighlightEngine();
+              store.getState().setSearchKeyword(v);
+            }}
             placeholder="搜索引擎或模型..."
             ariaLabel="筛选开源引擎与模型"
             className="w-[180px]"
@@ -214,6 +302,16 @@ const EnginesPageView: React.FC = () => {
             <span className="hidden sm:inline">占用 {formatBytes(snapshot?.totalDiskBytes ?? 0)}</span>
           </div>
           <MoteIconButton
+            size="sm"
+            data-testid="engines-open-job-drawer"
+            title="打开后台任务队列"
+            aria-label="打开后台任务队列"
+            onClick={() => nav.openJobDrawer()}
+          >
+            <ListChecks size={14} />
+          </MoteIconButton>
+          <MoteIconButton
+            size="sm"
             title="打开受管引擎目录"
             aria-label="打开受管引擎目录"
             disabled={!snapshot?.enginesDir}
@@ -222,6 +320,7 @@ const EnginesPageView: React.FC = () => {
             <FolderOpen size={14} />
           </MoteIconButton>
           <MoteIconButton
+            size="sm"
             title="重新扫描全部引擎"
             aria-label="重新扫描全部引擎"
             disabled={rescanning}
@@ -277,7 +376,14 @@ const EnginesPageView: React.FC = () => {
               未找到匹配当前筛选条件的引擎或模型
             </span>
             {hasActiveFilter && (
-              <MoteButton size="sm" variant="secondary" onClick={() => store.getState().resetFilters()}>
+              <MoteButton
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  if (nav.highlightEngineId) nav.clearHighlightEngine();
+                  store.getState().resetFilters();
+                }}
+              >
                 清空筛选条件
               </MoteButton>
             )}
@@ -313,6 +419,9 @@ const EnginesPageView: React.FC = () => {
                 }}
                 data-testid={`engine-card-${item.spec.id}`}
                 data-highlighted={highlighted ? "true" : "false"}
+                onClick={() => {
+                  if (highlighted) nav.clearHighlightEngine();
+                }}
               >
                 <MoteCard
                   active={highlighted}

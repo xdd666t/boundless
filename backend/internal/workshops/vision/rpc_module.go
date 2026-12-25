@@ -116,7 +116,10 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar) {
 			filters = []foundation.FileFilter{{Name: "导出文件", Extensions: p.Extensions}}
 		}
 		dest, pickErr := foundation.SaveFileDialog(p.Title, p.DefaultName, filters)
-		if pickErr != nil || strings.TrimSpace(dest) == "" {
+		if pickErr != nil {
+			return nil, pickErr
+		}
+		if strings.TrimSpace(dest) == "" {
 			return map[string]any{"path": nil}, nil
 		}
 		return map[string]any{"path": dest}, nil

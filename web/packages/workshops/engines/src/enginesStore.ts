@@ -327,8 +327,9 @@ export function createEnginesStore(env: AppEnvironment): EnginesStoreApi {
           if (!disposed && res?.path) {
             set({ bindPathDraft: res.path, bindError: null });
           }
-        } catch {
-          // 浏览器调试环境允许手填路径
+        } catch (err) {
+          const detail = err instanceof Error && err.message.trim() ? err.message.trim() : "打开文件选择器失败";
+          showMoteToast(`${detail}，可手动填写路径`, { tone: "warning" });
         }
       },
 
@@ -399,7 +400,11 @@ export function createEnginesStore(env: AppEnvironment): EnginesStoreApi {
       openEnginesDir: () => {
         const dir = get().snapshot?.enginesDir;
         if (dir) {
-          void env.backend.call("host.openPath", { path: dir }).catch(() => {});
+          void env.backend.call("host.openPath", { path: dir }).catch((err) => {
+            showMoteToast(err instanceof Error ? err.message : "打开受管引擎目录失败", {
+              tone: "error",
+            });
+          });
         }
       },
 

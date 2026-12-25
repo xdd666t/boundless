@@ -18,6 +18,12 @@ interface RPCResponseEnvelope<T> {
 }
 
 const PURE_WEB_UNAVAILABLE_MSG = "当前为纯 Web 模式，该操作需连接本地引擎后使用";
+const SSE_BACKOFF_STEPS_MS = [1000, 2000, 4000, 8000, 10000] as const;
+const SSE_MAX_CONSECUTIVE_FAILURES = 5;
+
+export interface EventStreamOpenInfo {
+  readonly isReconnect: boolean;
+}
 
 export class BackendRpcError extends Error {
   public readonly code: string;
@@ -54,9 +60,17 @@ export class BackendClient {
   private hostActionDelegate: HostActionDelegate | null = null;
   private reqCounter = 0;
   private eventSource: EventSource | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private sseReconnectAttempts = 0;
+  private sseExhausted = false;
+  private eventStreamSuspended = false;
+  private onlineListenerAttached = false;
+  private hadEventStreamOpen = false;
+  private hadEventStreamError = false;
   private closed = false;
   private readonly topicListeners = new Map<string, Set<(payload: unknown) => void>>();
   private readonly nativeStateListeners = new Set<() => void>();
+  private readonly eventStreamOpenListeners = new Set<(info: EventStreamOpenInfo) => void>();
 
   public constructor(opts?: {
     baseUrl?: string;
@@ -85,6 +99,117 @@ export class BackendClient {
     return false;
   }
 
+  private emitEventStreamOpen(isReconnect: boolean): void {
+    const info: EventStreamOpenInfo = { isReconnect };
+    for (const listener of this.eventStreamOpenListeners) {
+      try {
+        listener(info);
+      } catch {
+        // isolate subscriber errors
+      }
+    }
+  }
+
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  private handleBrowserOnline = (): void => {
+    if (this.closed || !this.nativeBackend || this.eventStreamSuspended || !this.hasTopicListeners()) {
+      return;
+    }
+    if (this.sseExhausted || !this.eventSource) {
+      this.sseExhausted = false;
+      this.sseReconnectAttempts = 0;
+      this.clearReconnectTimer();
+      this.hadEventStreamError = true;
+      this.ensureEventStream();
+    }
+  };
+
+  private attachOnlineListener(): void {
+    if (this.onlineListenerAttached || typeof window === "undefined") return;
+    window.addEventListener("online", this.handleBrowserOnline);
+    this.onlineListenerAttached = true;
+  }
+
+  private detachOnlineListener(): void {
+    if (!this.onlineListenerAttached || typeof window === "undefined") return;
+    window.removeEventListener("online", this.handleBrowserOnline);
+    this.onlineListenerAttached = false;
+  }
+
+  private resetEventStreamBackoff(): void {
+    this.clearReconnectTimer();
+    this.sseReconnectAttempts = 0;
+    this.sseExhausted = false;
+    this.hadEventStreamOpen = false;
+    this.hadEventStreamError = false;
+  }
+
+  private scheduleEventStreamReconnect(): void {
+    if (
+      this.closed ||
+      this.eventStreamSuspended ||
+      this.sseExhausted ||
+      !this.nativeBackend ||
+      !this.hasTopicListeners()
+    ) {
+      return;
+    }
+    if (this.reconnectTimer !== null) return;
+    this.sseReconnectAttempts += 1;
+    if (this.sseReconnectAttempts >= SSE_MAX_CONSECUTIVE_FAILURES) {
+      this.sseExhausted = true;
+      console.warn(
+        `[boundless/sdk] SSE 连续重连失败 ${this.sseReconnectAttempts} 次，已暂停自动重试；等待网络恢复、后续 RPC 成功或手动重连。`,
+      );
+      return;
+    }
+    const idx = Math.min(this.sseReconnectAttempts - 1, SSE_BACKOFF_STEPS_MS.length - 1);
+    const delayMs = SSE_BACKOFF_STEPS_MS[idx]!;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (
+        !this.closed &&
+        !this.eventStreamSuspended &&
+        !this.sseExhausted &&
+        this.nativeBackend &&
+        this.hasTopicListeners()
+      ) {
+        this.ensureEventStream();
+      }
+    }, delayMs);
+  }
+
+  public isEventStreamSuspended(): boolean {
+    return this.eventStreamSuspended;
+  }
+
+  public isEventStreamExhausted(): boolean {
+    return this.sseExhausted;
+  }
+
+  public setEventStreamSuspended(suspended: boolean): boolean {
+    const next = Boolean(suspended);
+    if (next === this.eventStreamSuspended) return false;
+    this.eventStreamSuspended = next;
+    if (next) {
+      this.clearReconnectTimer();
+      this.closeEventStream();
+      return false;
+    }
+    if (!this.closed && this.nativeBackend && this.hasTopicListeners() && !this.sseExhausted) {
+      this.hadEventStreamError = this.hadEventStreamOpen || this.hadEventStreamError;
+      this.ensureEventStream();
+      return this.eventSource !== null;
+    }
+    return false;
+  }
+
   private closeEventStream(): void {
     if (!this.eventSource) return;
     this.eventSource.close();
@@ -92,12 +217,46 @@ export class BackendClient {
   }
 
   private rebuildEventStreamIfActive(): void {
-    if (!this.eventSource) return;
+    const shouldRebuild = this.eventSource !== null || this.reconnectTimer !== null;
+    this.resetEventStreamBackoff();
     this.closeEventStream();
-    if (!this.closed && this.nativeBackend && this.hasTopicListeners()) {
+    if (
+      shouldRebuild &&
+      !this.closed &&
+      !this.eventStreamSuspended &&
+      this.nativeBackend &&
+      this.hasTopicListeners()
+    ) {
       this.ensureEventStream();
     }
   }
+
+  public reconnectEventStream(): boolean {
+    this.clearReconnectTimer();
+    this.sseReconnectAttempts = 0;
+    this.sseExhausted = false;
+    this.hadEventStreamError = true;
+    this.closeEventStream();
+    if (
+      !this.closed &&
+      !this.eventStreamSuspended &&
+      this.nativeBackend &&
+      this.hasTopicListeners()
+    ) {
+      this.ensureEventStream();
+      return this.eventSource !== null;
+    }
+    return false;
+  }
+
+  public subscribeEventStreamOpen = (
+    listener: (info: EventStreamOpenInfo) => void,
+  ): (() => void) => {
+    this.eventStreamOpenListeners.add(listener);
+    return () => {
+      this.eventStreamOpenListeners.delete(listener);
+    };
+  };
 
   public subscribeNativeState = (listener: () => void): (() => void) => {
     this.nativeStateListeners.add(listener);
@@ -134,9 +293,14 @@ export class BackendClient {
     const next = Boolean(available);
     if (next === this.nativeBackend) return;
     this.nativeBackend = next;
-    if (next && this.hasTopicListeners()) {
-      this.ensureEventStream();
-    } else if (!next) {
+    if (next) {
+      this.attachOnlineListener();
+      if (!this.eventStreamSuspended && !this.sseExhausted && this.hasTopicListeners()) {
+        this.ensureEventStream();
+      }
+    } else {
+      this.detachOnlineListener();
+      this.resetEventStreamBackoff();
       this.closeEventStream();
     }
     this.emitNativeStateChange();
@@ -288,6 +452,14 @@ export class BackendClient {
         envelope?.error?.message ?? `RPC 调用失败 (${method})`,
       );
     }
+    if (this.sseExhausted) {
+      this.sseExhausted = false;
+      this.sseReconnectAttempts = 0;
+      if (!this.closed && this.nativeBackend && !this.eventStreamSuspended && this.hasTopicListeners()) {
+        this.hadEventStreamError = true;
+        this.ensureEventStream();
+      }
+    }
     return envelope.result as T;
   }
 
@@ -303,7 +475,10 @@ export class BackendClient {
     const wrapped = listener as (payload: unknown) => void;
     bucket.add(wrapped);
     if (this.nativeBackend) {
-      this.ensureEventStream();
+      this.attachOnlineListener();
+      if (!this.eventStreamSuspended && !this.sseExhausted) {
+        this.ensureEventStream();
+      }
     }
     return () => {
       bucket?.delete(wrapped);
@@ -311,18 +486,39 @@ export class BackendClient {
         this.topicListeners.delete(topic);
       }
       if (!this.hasTopicListeners()) {
+        this.resetEventStreamBackoff();
         this.closeEventStream();
       }
     };
   }
 
   private ensureEventStream(): void {
-    if (this.closed || this.eventSource || !this.nativeBackend || typeof window === "undefined") {
+    if (
+      this.closed ||
+      this.eventStreamSuspended ||
+      this.sseExhausted ||
+      this.eventSource ||
+      !this.nativeBackend ||
+      typeof window === "undefined"
+    ) {
       return;
     }
+    this.attachOnlineListener();
     if (typeof EventSource !== "function") return;
+    this.clearReconnectTimer();
     const qs = this.sessionToken ? `?token=${encodeURIComponent(this.sessionToken)}` : "";
     const es = new EventSource(`${this.getHttpBaseUrl()}/api/events${qs}`);
+    es.onopen = () => {
+      if (this.eventSource !== es) return;
+      const isReconnect =
+        this.hadEventStreamOpen || this.hadEventStreamError || this.sseReconnectAttempts > 0;
+      this.sseReconnectAttempts = 0;
+      this.sseExhausted = false;
+      this.clearReconnectTimer();
+      this.hadEventStreamOpen = true;
+      this.hadEventStreamError = false;
+      this.emitEventStreamOpen(isReconnect);
+    };
     es.onmessage = (msg) => {
       try {
         const parsed = JSON.parse(msg.data) as { topic?: string; payload?: unknown };
@@ -334,8 +530,12 @@ export class BackendClient {
       }
     };
     es.onerror = () => {
-      if (es.readyState === EventSource.CLOSED && this.eventSource === es) {
+      if (this.eventSource !== es) return;
+      this.hadEventStreamError = true;
+      if (es.readyState === EventSource.CLOSED) {
+        es.close();
         this.eventSource = null;
+        this.scheduleEventStreamReconnect();
       }
     };
     this.eventSource = es;
@@ -355,8 +555,11 @@ export class BackendClient {
 
   public close(): void {
     this.closed = true;
+    this.detachOnlineListener();
+    this.resetEventStreamBackoff();
     this.closeEventStream();
     this.topicListeners.clear();
     this.nativeStateListeners.clear();
+    this.eventStreamOpenListeners.clear();
   }
 }
