@@ -2,7 +2,7 @@
   "name": "boundless-web",
   "private": true,
   "license": "MIT",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
   "packageManager": "pnpm@12.23.0",
   "scripts": {
