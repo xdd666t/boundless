@@ -80,7 +80,7 @@ export const AiUpscaleWorkspace: React.FC<AiUpscaleWorkspaceProps> = ({ port }) 
       <WorkspaceHeader>
         <div className="flex min-w-0 items-center gap-2">
           <WorkspaceTitle
-            title="AI 极速超分"
+            title="GPU AI 超分"
             activeTool="upscale"
             orderedToolIds={port.orderedToolIds}
             showToolSwitcher={port.sidebarCollapsed}
@@ -123,21 +123,21 @@ export const AiUpscaleWorkspace: React.FC<AiUpscaleWorkspaceProps> = ({ port }) 
             </span>
           </button>
 
-          <button
-            type="button"
-            onClick={port.onOpenExport}
-            className="upm-btn-secondary h-7 px-2.5 text-2xs"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span className="hidden md:inline">导出中心</span>
-          </button>
-
           {port.onToggleInspector && (
             <InspectorToggleButton
               collapsed={Boolean(port.inspectorCollapsed)}
               onToggle={port.onToggleInspector}
             />
           )}
+
+          <button
+            type="button"
+            onClick={port.onOpenExport}
+            className="upm-btn-primary h-7 shrink-0 whitespace-nowrap px-2.5 py-0 text-xs"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">导出中心</span>
+          </button>
         </div>
       </WorkspaceHeader>
 
@@ -270,51 +270,54 @@ export const AiUpscaleWorkspace: React.FC<AiUpscaleWorkspaceProps> = ({ port }) 
           )}
         </div>
 
-        {activeAsset && (
-          <div className="flex shrink-0 items-center gap-1.5">
-            {activeOutput && (
-              <button
-                type="button"
-                onClick={handleReplaceSource}
-                className="upm-btn-secondary h-7 px-2 text-2xs"
-                title="用高清超分图替换当前源图，以便继续压缩、调色或裁切"
-              >
-                <RefreshCw className="h-3 w-3" />
-                覆盖源图
+        <div className="flex shrink-0 items-center gap-1.5">
+          {activeAsset && (
+            <>
+              {activeOutput && (
+                <button
+                  type="button"
+                  onClick={handleReplaceSource}
+                  className="upm-btn-secondary h-7 whitespace-nowrap px-2 py-0 text-2xs"
+                  title="用高清超分图替换当前源图，以便继续压缩、调色或裁切"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  覆盖源图
+                </button>
+              )}
+              {ctrl.extras && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void ctrl.pinOutputToTray()}
+                    className="upm-btn-secondary hidden h-7 whitespace-nowrap px-2 py-0 text-2xs sm:inline-flex"
+                    title="存入全局暂存箱"
+                  >
+                    <Inbox className="h-3 w-3 text-accent-ink" />
+                    暂存箱
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void ctrl.relayOutputToOcr()}
+                    className="upm-btn-secondary hidden h-7 whitespace-nowrap px-2 py-0 text-2xs lg:inline-flex"
+                    title="清晰超分后直通 PaddleOCR 离线识字"
+                  >
+                    <ScanText className="h-3 w-3" />
+                    送往 OCR
+                  </button>
+                </>
+              )}
+              <button type="button" onClick={handleCopyCurrent} className="upm-btn-secondary h-7 whitespace-nowrap px-2 py-0 text-2xs">
+                <Copy className="h-3 w-3" />
+                复制
               </button>
-            )}
-            {ctrl.extras && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => void ctrl.pinOutputToTray()}
-                  className="upm-btn-secondary hidden h-7 px-2 text-2xs sm:inline-flex"
-                  title="存入全局暂存箱"
-                >
-                  <Inbox className="h-3 w-3 text-accent-ink" />
-                  暂存箱
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void ctrl.relayOutputToOcr()}
-                  className="upm-btn-secondary hidden h-7 px-2 text-2xs lg:inline-flex"
-                  title="清晰超分后直通 PaddleOCR 离线识字"
-                >
-                  <ScanText className="h-3 w-3" />
-                  送往 OCR
-                </button>
-              </>
-            )}
-            <button type="button" onClick={handleCopyCurrent} className="upm-btn-secondary h-7 px-2 text-2xs">
-              <Copy className="h-3 w-3" />
-              复制
-            </button>
-            <button type="button" onClick={handleSaveCurrent} className="upm-btn-primary h-7 px-2.5 text-2xs">
-              <Save className="h-3 w-3" />
-              另存为
-            </button>
-          </div>
-        )}
+              <button type="button" onClick={handleSaveCurrent} className="upm-btn-primary h-7 whitespace-nowrap px-2.5 py-0 text-2xs">
+                <Save className="h-3 w-3" />
+                另存为
+              </button>
+            </>
+          )}
+          <span className="font-mono text-ink-subtle tabular-nums">队列 {port.assets.length} 张</span>
+        </div>
       </WorkspaceFooter>
     </main>
   );

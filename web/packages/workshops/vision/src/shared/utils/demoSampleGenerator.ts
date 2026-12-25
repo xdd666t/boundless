@@ -153,7 +153,7 @@ function drawEditorialOverlay(ctx: CanvasRenderingContext2D, w: number, h: numbe
   ctx.fillText('无界视觉工坊', 120, 236);
   ctx.fillStyle = 'rgba(226, 232, 240, 0.9)';
   ctx.font = '500 22px Inter, "PingFang SC", "Microsoft YaHei", sans-serif';
-  ctx.fillText('极致压缩 · 专业调色 · 精准裁剪 · 水印套壳', 120, 282);
+  ctx.fillText('智能压缩 · 专业调色 · 精准裁剪 · 水印套壳', 120, 282);
 
   ctx.fillStyle = 'rgba(148, 163, 184, 0.92)';
   ctx.font = '500 15px "JetBrains Mono", ui-monospace, monospace';

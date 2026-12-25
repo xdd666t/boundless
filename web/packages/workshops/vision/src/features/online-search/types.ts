@@ -71,7 +71,7 @@ export const ASPECT_FILTER_OPTIONS: ReadonlyArray<{
   label: string;
   shortLabel: string;
 }> = [
-  { value: 'all', label: '不限画幅', shortLabel: '画幅' },
+  { value: 'all', label: '不限画幅', shortLabel: '不限' },
   { value: 'wide', label: '横屏宽图', shortLabel: '横屏' },
   { value: 'tall', label: '竖屏长图', shortLabel: '竖屏' },
   { value: 'square', label: '方形构图', shortLabel: '方图' },

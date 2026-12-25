@@ -19,7 +19,7 @@ export const DOC_SIDEBAR_SPACES: ReadonlyArray<{
 }> = [
   { key: "all", label: "全部", compactLabel: "全", title: "全部 15 大文档与 Office 工坊" },
   { key: "pdf", label: "PDF", compactLabel: "PDF", title: "PDF 页面、转换、压缩、加解密与拼版" },
-  { key: "office", label: "办公", compactLabel: "办", title: "Word / Excel / PPT、差异比对与隐私体检" },
+  { key: "office", label: "办公", compactLabel: "办", title: "Word / Excel / PPT、差异比对与隐私检查" },
   { key: "native", label: "引擎", compactLabel: "引", title: "PaddleOCR 识字、万能互转与 Typst 排版" },
 ];
 

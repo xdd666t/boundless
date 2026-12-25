@@ -91,7 +91,7 @@ const DocSidebarResizeHandle: React.FC<{
     onPointerDown={onResizeStart}
     onDoubleClick={onResizeReset}
     title={`拖拽调整侧栏宽度，双击重置 ${DEFAULT_DOC_SIDEBAR_WIDTH}px`}
-    className="group absolute bottom-0 -right-[3px] top-0 z-20 flex w-[6px] cursor-col-resize justify-center"
+    className="group absolute bottom-0 right-0 top-0 z-20 flex w-[6px] cursor-col-resize justify-end"
   >
     <span
       className={cn(

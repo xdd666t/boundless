@@ -83,7 +83,7 @@ export const StatsModal: React.FC = () => {
               onClick={() => handleJumpTool('compress')}
               className="upm-btn-primary shrink-0 px-2.5 py-1 text-2xs"
             >
-              前往极致压缩
+              前往智能压缩
               <ArrowRight className="h-3 w-3" />
             </button>
           </div>

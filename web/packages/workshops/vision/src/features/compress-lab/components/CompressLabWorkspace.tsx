@@ -64,7 +64,7 @@ export const CompressLabWorkspace: React.FC<CompressLabWorkspaceProps> = ({ port
 
       <WorkspaceHeader>
         <WorkspaceTitle
-          title="极致压缩"
+          title="智能压缩"
           subtitle="· JPG / PNG / WebP / AVIF 智能体积瘦身与画质对比"
           activeTool={port.activeTool ?? 'compress'}
           orderedToolIds={port.orderedToolIds}
@@ -91,7 +91,7 @@ export const CompressLabWorkspace: React.FC<CompressLabWorkspaceProps> = ({ port
             type="button"
             disabled={assets.length === 0}
             onClick={port.onOpenExport}
-            className="upm-btn-primary shrink-0 whitespace-nowrap py-1.5 text-xs"
+            className="upm-btn-primary h-7 shrink-0 whitespace-nowrap px-2.5 py-0 text-xs"
           >
             <Download className="h-3.5 w-3.5" />
             导出中心
@@ -172,6 +172,7 @@ export const CompressLabWorkspace: React.FC<CompressLabWorkspaceProps> = ({ port
 
       <CompressFooterBar
         activeAsset={activeAsset}
+        assetsCount={assets.length}
         preview={ctrl.preview}
         isProcessing={ctrl.isProcessing}
         canReplaceSource={Boolean(port.onReplaceSource)}

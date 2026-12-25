@@ -39,6 +39,12 @@ export const BOUNDLESS_GITHUB_RELEASES_API =
   "https://api.github.com/repos/xdd666t/boundless/releases/latest";
 
 export function formatConnectionError(raw: string, target: string): string {
+  if (/请输入以 http|invalid url/i.test(raw)) {
+    return "请输入以 http:// 或 https:// 开头的服务地址";
+  }
+  if (/未返回有效的无界扩展清单|unexpected token|syntaxerror|not valid json|invalid json/i.test(raw)) {
+    return "该地址未返回有效的无界扩展清单";
+  }
   if (/failed to fetch|networkerror|load failed/i.test(raw)) {
     return `无法连接 ${target}，请确认本地引擎已启动`;
   }

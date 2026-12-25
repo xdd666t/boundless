@@ -90,7 +90,13 @@ function createToastActions(): Pick<WorkspaceSlice, 'pushToast' | 'dismissToast'
 function createNavigationActions(set: SetState, get: GetState) {
   return {
     setActiveTool: (tool: PictureStoreState['activeTool']) => {
-      set({ activeView: 'tool', activeTool: tool, sidebarSubPage: 'main', narrowDrawerOpen: false });
+      set({
+        activeView: 'tool',
+        activeTool: tool,
+        userNavigatedSinceBoot: true,
+        sidebarSubPage: 'main',
+        narrowDrawerOpen: false,
+      });
       pictureEventBus.emit('tool:changed', { toolId: tool });
       const pref = get().preferences;
       if (pref.lastActiveView !== 'tool' || pref.lastActiveTool !== tool) {
@@ -100,6 +106,7 @@ function createNavigationActions(set: SetState, get: GetState) {
     openOnlineSearch: (query?: string) => {
       set((s) => ({
         activeView: 'search',
+        userNavigatedSinceBoot: true,
         sidebarSubPage: 'main',
         narrowDrawerOpen: false,
         searchFocusNonce: s.searchFocusNonce + 1,
@@ -112,6 +119,7 @@ function createNavigationActions(set: SetState, get: GetState) {
     openReverseImageSearch: (seed: Omit<NonNullable<WorkspaceSlice['pendingReverseImageSeed']>, 'timestamp'>) => {
       set({
         activeView: 'search',
+        userNavigatedSinceBoot: true,
         sidebarSubPage: 'main',
         narrowDrawerOpen: false,
         pendingReverseImageSeed: { ...seed, timestamp: Date.now() },

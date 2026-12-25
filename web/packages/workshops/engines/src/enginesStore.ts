@@ -34,6 +34,7 @@ export interface EnginesStoreState {
   readonly rescanning: boolean;
   readonly bindModal: BindModalContext | null;
   readonly bindPathDraft: string;
+  readonly bindError: string | null;
   readonly submittingBind: boolean;
   readonly uninstallTarget: UninstallTarget | null;
   readonly uninstalling: boolean;
@@ -45,7 +46,7 @@ export interface EnginesStoreState {
   readonly setSearchKeyword: (kw: string) => void;
   readonly resetFilters: () => void;
   readonly ensureEngineVisible: (engineId: string) => void;
-  readonly rescan: () => Promise<void>;
+  readonly rescan: (targetEngineId?: string) => Promise<void>;
   readonly installEngine: (engineId: string, onOpenJobs?: () => void) => Promise<void>;
   readonly installModel: (modelId: string, onOpenJobs?: () => void) => Promise<void>;
   readonly openBindModal: (item: EngineStatusSnapshot) => void;
@@ -106,6 +107,7 @@ export function createEnginesStore(env: AppEnvironment): EnginesStoreApi {
       rescanning: false,
       bindModal: null,
       bindPathDraft: "",
+      bindError: null,
       submittingBind: false,
       uninstallTarget: null,
       uninstalling: false,
@@ -182,7 +184,7 @@ export function createEnginesStore(env: AppEnvironment): EnginesStoreApi {
         }
       },
 
-      rescan: async () => {
+      rescan: async (targetEngineId) => {
         if (get().rescanning) return;
         set({ rescanning: true });
         try {
@@ -190,7 +192,23 @@ export function createEnginesStore(env: AppEnvironment): EnginesStoreApi {
           if (!disposed && snap) {
             set({ snapshot: snap, loading: false, loadError: null });
           }
-          showMoteToast("已完成本机开源引擎重新扫描", { tone: "success" });
+          if (targetEngineId && snap && Array.isArray(snap.engines)) {
+            const target = snap.engines.find((e) => e.spec.id === targetEngineId);
+            const rawName = target?.spec.name ?? targetEngineId;
+            const name = rawName.replace(/\s*\(本机探测\)$/, "");
+            if (target && (target.status === "ready" || target.status === "builtin")) {
+              showMoteToast(
+                target.binaryPath
+                  ? `已检测到本机 ${name}：${target.binaryPath}`
+                  : `已检测到本机 ${name}，可直接使用`,
+                { tone: "success" },
+              );
+            } else {
+              showMoteToast(`未在本机检测到 ${name}，可手动绑定路径`, { tone: "warning" });
+            }
+          } else {
+            showMoteToast("已完成本机开源引擎重新扫描", { tone: "success" });
+          }
         } catch (err) {
           showMoteToast(err instanceof Error ? err.message : "扫描引擎失败", { tone: "error" });
         } finally {
@@ -237,16 +255,17 @@ export function createEnginesStore(env: AppEnvironment): EnginesStoreApi {
             currentPath: item.binaryPath,
           },
           bindPathDraft: item.source === "custom_path" ? item.binaryPath : "",
+          bindError: null,
           submittingBind: false,
         });
       },
 
       closeBindModal: () => {
         if (get().submittingBind) return;
-        set({ bindModal: null, bindPathDraft: "" });
+        set({ bindModal: null, bindPathDraft: "", bindError: null });
       },
 
-      setBindPathDraft: (val) => set({ bindPathDraft: val }),
+      setBindPathDraft: (val) => set({ bindPathDraft: val, bindError: null }),
 
       pickBinaryAndFill: async () => {
         try {
@@ -254,7 +273,7 @@ export function createEnginesStore(env: AppEnvironment): EnginesStoreApi {
             title: "选择本机已安装的引擎可执行文件",
           });
           if (!disposed && res?.path) {
-            set({ bindPathDraft: res.path });
+            set({ bindPathDraft: res.path, bindError: null });
           }
         } catch {
           // 浏览器调试环境允许手填路径
@@ -266,7 +285,7 @@ export function createEnginesStore(env: AppEnvironment): EnginesStoreApi {
         const modal = s.bindModal;
         if (!modal || s.submittingBind) return;
         const targetPath = (overridePath !== undefined ? overridePath : s.bindPathDraft).trim();
-        set({ submittingBind: true });
+        set({ submittingBind: true, bindError: null });
         try {
           const snap = (await env.backend.call("engines.bindCustomPath", {
             engineId: modal.engineId,
@@ -278,14 +297,15 @@ export function createEnginesStore(env: AppEnvironment): EnginesStoreApi {
               submittingBind: false,
               bindModal: null,
               bindPathDraft: "",
+              bindError: null,
             });
           }
           showMoteToast(targetPath ? "已更新引擎可执行路径" : "已清除自定义路径绑定", {
             tone: "success",
           });
         } catch (err) {
-          if (!disposed) set({ submittingBind: false });
-          showMoteToast(err instanceof Error ? err.message : "绑定路径失败", { tone: "error" });
+          const msg = err instanceof Error ? err.message : "绑定路径失败";
+          if (!disposed) set({ submittingBind: false, bindError: msg });
         }
       },
 

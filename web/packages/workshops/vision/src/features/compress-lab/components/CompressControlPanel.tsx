@@ -99,6 +99,7 @@ export const CompressControlPanel: React.FC<CompressControlPanelProps> = React.m
                 onClick={() => p.onChangeParams({ engine: opt.value })}
                 className={cn(
                   'truncate whitespace-nowrap rounded-lg border px-1 py-1 text-2xs font-medium transition',
+                  opt.value === 'auto' && 'col-span-3',
                   isDisabled
                     ? 'cursor-not-allowed border-line bg-[var(--mote-disabled-bg)] text-[var(--mote-disabled-fg)]'
                     : params.engine === opt.value

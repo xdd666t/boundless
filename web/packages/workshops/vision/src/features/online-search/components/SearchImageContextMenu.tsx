@@ -251,7 +251,7 @@ export const SearchImageContextMenu: React.FC<SearchImageContextMenuProps> = (p)
 
         <button type="button" role="menuitem" onClick={() => runAndClose(() => p.onOpenLightbox(p.index))} className={ITEM_CLS}>
           <Eye className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
-          <span className="flex-1 truncate">高清预览与透明体检</span>
+          <span className="flex-1 truncate">高清预览与透明底预览</span>
           <kbd className="font-mono text-3xs text-ink-subtle">Space</kbd>
         </button>
 

@@ -170,6 +170,7 @@ export const ExcelStudioWorkspace: React.FC<ExcelStudioWorkspaceProps> = ({
         <>
           <FileDropZone
             compact={Boolean(activeFile)}
+            hideExtBadges={Boolean(activeFile)}
             acceptedExtensions={EXCEL_EXTS}
             multiple={!activeFile}
             trayFiles={trayFiles}

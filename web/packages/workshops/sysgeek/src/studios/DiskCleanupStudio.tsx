@@ -136,29 +136,33 @@ export const DiskCleanupStudio: React.FC<{ readonly czkawkaReady: boolean }> = (
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-xs font-semibold">
+        <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
           <HardDrive size={14} style={{ color: "var(--mote-accent)" }} />
-          <span>磁盘空间深度清理（强制走系统回收站 · 绝不永久误删）</span>
+          <span>磁盘空间清理</span>
+          <span className="text-[11px] font-normal" style={{ color: "var(--mote-text-tertiary)" }}>
+            移入系统回收站，可随时还原
+          </span>
           <MoteBadge tone={czkawkaReady ? "success" : "neutral"} dot>
-            {czkawkaReady ? "czkawka-cli Rust 加速" : "内置 SHA-256 引擎"}
+            {czkawkaReady ? "增强查重就绪" : "基础查重可用"}
           </MoteBadge>
         </div>
         {!czkawkaReady && (
           <MoteButton size="sm" variant="soft" icon={<Cpu size={12} />} onClick={() => nav.navigate(MainRouteIds.engines, { highlightEngineId: "czkawka-cli" })}>
-            下载相似图查重引擎
+            安装相似图查重引擎
           </MoteButton>
         )}
       </div>
 
       <MoteSegmentedTabs
         variant="subtle"
+        className="w-fit self-start"
         value={mode}
         onChange={handleModeChange}
         items={[
-          { id: "duplicates", label: "重复文件 (SHA-256)" },
-          { id: "big_files", label: "超大文件 Top 150" },
-          { id: "empty_dirs", label: "空目录清理" },
-          { id: "similar_images", label: "相似图片 (czkawka)" },
+          { id: "duplicates", label: "重复文件" },
+          { id: "big_files", label: "超大文件" },
+          { id: "empty_dirs", label: "空目录" },
+          { id: "similar_images", label: "相似图片" },
         ]}
       />
 

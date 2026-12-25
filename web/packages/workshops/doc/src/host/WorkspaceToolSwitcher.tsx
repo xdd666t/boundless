@@ -19,7 +19,7 @@ const SPACE_PILL_LABELS: Record<string, string> = {
   "space-pdf": "PDF",
   "space-word": "Word",
   "space-excel": "表格",
-  "space-ppt-sec": "PPT/安全",
+  "space-ppt-sec": "PPT 与安全",
   "space-native": "本地引擎",
 };
 
@@ -115,12 +115,12 @@ export const WorkspaceToolSwitcher: React.FC<WorkspaceToolSwitcherProps> = ({
         aria-expanded={open}
         title={`${activeTool.name}（点击速切全部 15 大工坊）`}
         className={cn(
-          "flex min-w-0 items-center gap-2 rounded-lg px-2 py-1 transition-colors hover:bg-surface-hover",
+          "flex h-7 min-w-0 items-center gap-1.5 rounded-lg px-1.5 py-0 transition-colors hover:bg-surface-hover",
           open && "bg-surface-hover",
         )}
       >
-        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent-ink">
-          <CategoryIconGlyph icon={activeTool.icon} className="h-4 w-4" />
+        <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-accent-soft text-accent-ink">
+          <CategoryIconGlyph icon={activeTool.icon} className="h-3.5 w-3.5" />
         </div>
         <h1 className="truncate text-sm font-bold text-ink" title={activeTool.name}>
           {activeTool.name}

@@ -86,11 +86,16 @@ function hydratePreferencesSyncState(set: SetState, get: GetState): PicturePrefe
   const rawPrefs = prefsDoc?.preferences ?? (bridge.isUtools ? readBootPrefsMirror() : null);
   if (!rawPrefs) return null;
   const nextPrefs = normalizePreferences(rawPrefs);
+  const skipActiveSelection = get().userNavigatedSinceBoot;
   set({
     prefsSyncHydrated: true,
     preferences: nextPrefs,
-    activeView: nextPrefs.lastActiveView,
-    activeTool: nextPrefs.lastActiveTool,
+    ...(skipActiveSelection
+      ? {}
+      : {
+          activeView: nextPrefs.lastActiveView,
+          activeTool: nextPrefs.lastActiveTool,
+        }),
     inspectorCollapsed: nextPrefs.inspectorCollapsed,
   });
   return nextPrefs;
@@ -112,14 +117,19 @@ async function hydratePlatformState(set: SetState, get: GetState): Promise<void>
   const asyncPrefs = hasSavedPrefs ? normalizePreferences(prefsDoc?.preferences) : null;
   if (bridge.isUtools && asyncPrefs) writeBootPrefsMirror(asyncPrefs);
   const shouldRestorePrefs = !get().prefsSyncHydrated && asyncPrefs !== null;
+  const skipActiveSelection = get().userNavigatedSinceBoot;
   const nextPrefs = shouldRestorePrefs ? asyncPrefs : null;
   set({
     hydrated: true,
     ...(nextPrefs
       ? {
           preferences: nextPrefs,
-          activeView: nextPrefs.lastActiveView,
-          activeTool: nextPrefs.lastActiveTool,
+          ...(skipActiveSelection
+            ? {}
+            : {
+                activeView: nextPrefs.lastActiveView,
+                activeTool: nextPrefs.lastActiveTool,
+              }),
           inspectorCollapsed: nextPrefs.inspectorCollapsed,
         }
       : {}),
@@ -195,6 +205,7 @@ export const createPreferencesSlice: StateCreator<
 > = (set, get) => ({
   hydrated: false,
   prefsSyncHydrated: false,
+  userNavigatedSinceBoot: false,
   preferences: createInitialPreferences(),
   history: [],
   recipes: [...DEFAULT_PIPELINE_RECIPES],

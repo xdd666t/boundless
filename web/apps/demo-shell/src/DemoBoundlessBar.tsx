@@ -51,6 +51,7 @@ export interface DemoBoundlessBarProps {
   readonly busyAction: string | null;
   readonly update: DemoUpdateStatus | null;
   readonly endpointDraft: string;
+  readonly hideErrorBanner?: boolean;
   readonly onOpenRemoteDialog: () => void;
   readonly onPrimaryConnect: () => void;
   readonly onConnectPreset: (endpoint: string) => void;
@@ -78,6 +79,7 @@ export const DemoBoundlessBar: React.FC<DemoBoundlessBarProps> = ({
   busyAction,
   update,
   endpointDraft,
+  hideErrorBanner = false,
   onOpenRemoteDialog,
   onPrimaryConnect,
   onConnectPreset,
@@ -166,9 +168,11 @@ export const DemoBoundlessBar: React.FC<DemoBoundlessBarProps> = ({
           >
             {liveProgressText
               ? liveProgressText
-              : isMounted
-                ? `${snapshot.activeWorkshops.length}/${workshops.length} 个功能 · ${modeShortLabel(mode, nativeBackend)}`
-                : "视觉工坊 · 文档工坊 · 音视频转写 · 极客开发 · 引擎中心"}
+              : busyAction === "check-update"
+                ? "正在检查更新..."
+                : isMounted
+                  ? `${snapshot.activeWorkshops.length}/${workshops.length} 个功能 · ${modeShortLabel(mode, nativeBackend)}`
+                  : "视觉工坊 · 文档工坊 · 音视频转写 · 极客开发 · 引擎中心"}
           </span>
         </div>
 
@@ -179,6 +183,7 @@ export const DemoBoundlessBar: React.FC<DemoBoundlessBarProps> = ({
                 type="button"
                 data-testid="demo-connect-btn"
                 disabled={isBusy}
+                title={`连接 ${endpointDraft}`}
                 onClick={onPrimaryConnect}
                 className="inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2.5 text-[11px] font-semibold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
                 style={{ backgroundColor: "var(--demo-accent)" }}
@@ -201,12 +206,13 @@ export const DemoBoundlessBar: React.FC<DemoBoundlessBarProps> = ({
                 triggerTitle="更多挂载方式"
                 triggerTestId="demo-install-options-btn"
                 disabled={isBusy}
-                minWidth={232}
+                minWidth={204}
               >
                 {(close) => (
                   <>
                     <DemoPopoverMenuItem
                       testId="demo-preset-local"
+                      title={DEFAULT_LOCAL_ENDPOINT}
                       onClick={() => {
                         close();
                         onConnectPreset(DEFAULT_LOCAL_ENDPOINT);
@@ -216,11 +222,12 @@ export const DemoBoundlessBar: React.FC<DemoBoundlessBarProps> = ({
                         <MenuIconSlot>
                           <HardDrive size={12} style={{ color: "var(--demo-muted)" }} />
                         </MenuIconSlot>
-                        <span>本地引擎 (:18280)</span>
+                        <span>本地引擎</span>
                       </span>
                     </DemoPopoverMenuItem>
                     <DemoPopoverMenuItem
                       testId="demo-preset-web"
+                      title={DEFAULT_WEB_DEV_ENDPOINT}
                       onClick={() => {
                         close();
                         onConnectPreset(DEFAULT_WEB_DEV_ENDPOINT);
@@ -230,7 +237,7 @@ export const DemoBoundlessBar: React.FC<DemoBoundlessBarProps> = ({
                         <MenuIconSlot>
                           <Globe size={12} style={{ color: "var(--demo-muted)" }} />
                         </MenuIconSlot>
-                        <span>纯 Web 开发态 (:5190)</span>
+                        <span>纯 Web 开发态</span>
                       </span>
                     </DemoPopoverMenuItem>
                     <DemoPopoverMenuSeparator />
@@ -245,7 +252,7 @@ export const DemoBoundlessBar: React.FC<DemoBoundlessBarProps> = ({
                         <MenuIconSlot>
                           <Globe size={12} style={{ color: "var(--demo-accent-text)" }} />
                         </MenuIconSlot>
-                        <span>自定义远程地址 / 令牌</span>
+                        <span>连接自定义地址</span>
                       </span>
                     </DemoPopoverMenuItem>
                   </>
@@ -364,7 +371,7 @@ export const DemoBoundlessBar: React.FC<DemoBoundlessBarProps> = ({
                         <MenuIconSlot>
                           <Globe size={12} style={{ color: "var(--demo-muted)" }} />
                         </MenuIconSlot>
-                        <span>切换端点 / 令牌</span>
+                        <span>连接自定义地址</span>
                       </span>
                     </DemoPopoverMenuItem>
                     <DemoPopoverMenuSeparator />
@@ -436,7 +443,7 @@ export const DemoBoundlessBar: React.FC<DemoBoundlessBarProps> = ({
         </div>
       </div>
 
-      {snapshot.error && !isMounted ? (
+      {snapshot.error && !isMounted && !hideErrorBanner ? (
         <div
           data-testid="demo-connection-error"
           className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-[11px]"
@@ -448,15 +455,6 @@ export const DemoBoundlessBar: React.FC<DemoBoundlessBarProps> = ({
           <span className="min-w-0 flex-1 truncate">
             {formatConnectionError(snapshot.error, snapshot.endpoint || endpointDraft)}
           </span>
-          <div className="flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onConnectPreset(DEFAULT_WEB_DEV_ENDPOINT)}
-              className="font-semibold underline underline-offset-2 hover:opacity-80"
-            >
-              尝试纯 Web 开发态 (:5190)
-            </button>
-          </div>
         </div>
       ) : null}
     </section>

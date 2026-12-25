@@ -199,25 +199,29 @@ export const CropPanel: React.FC<CropPanelProps> = (p) => {
         <div className="space-y-1.5">
           <div className="text-2xs font-semibold text-ink">高频场景尺寸模板</div>
           <div className="grid grid-cols-2 gap-1">
-            {CROP_SCENE_PRESETS.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                title={item.dpiLabel ? `${item.label} · ${item.dpiLabel}` : `${item.label} (${item.sizeLabel})`}
-                onClick={() => p.onSelectPreset(item)}
-                className={cn(
-                  'flex flex-col rounded-lg border px-2 py-1.5 text-left transition',
-                  p.state.presetId === item.id
-                    ? 'border-accent bg-accent-soft text-accent-ink'
-                    : 'border-line bg-surface/80 text-ink-muted hover:text-ink'
-                )}
-              >
-                <span className="truncate text-2xs font-semibold">{item.label}</span>
-                <span className="truncate font-mono text-3xs">
-                  {item.dpiLabel ?? item.sizeLabel}
-                </span>
-              </button>
-            ))}
+            {CROP_SCENE_PRESETS.map((item, idx) => {
+              const isLoneTail = CROP_SCENE_PRESETS.length % 2 === 1 && idx === CROP_SCENE_PRESETS.length - 1;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  title={item.dpiLabel ? `${item.label} · ${item.dpiLabel}` : `${item.label} (${item.sizeLabel})`}
+                  onClick={() => p.onSelectPreset(item)}
+                  className={cn(
+                    'flex flex-col rounded-lg border px-2 py-1.5 text-left transition',
+                    isLoneTail && 'col-span-2',
+                    p.state.presetId === item.id
+                      ? 'border-accent bg-accent-soft text-accent-ink'
+                      : 'border-line bg-surface/80 text-ink-muted hover:text-ink'
+                  )}
+                >
+                  <span className="truncate text-2xs font-semibold">{item.label}</span>
+                  <span className="truncate font-mono text-3xs">
+                    {item.dpiLabel ?? item.sizeLabel}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
 

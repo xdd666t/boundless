@@ -47,7 +47,7 @@ export const visionFeatureManifest: FeatureManifest = {
       {
         id: "vision-compress",
         title: `视觉工坊 · 压图 / 裁剪 / 调色 / 标注 (${counts.image} 张)`,
-        subtitle: "直入视觉队列，支持卷帘对比、目标体积二分、WebGL2 调色与套壳",
+        subtitle: "直入视觉队列，支持对比预览、目标体积压缩、调色与套壳",
         targetRoute: VISION_ROUTE_ID,
         subTab: "compress",
         badge: "视觉工坊",
@@ -55,7 +55,7 @@ export const visionFeatureManifest: FeatureManifest = {
       {
         id: "vision-upscale",
         title: `离线 GPU AI 2×/4× 无损超分 (${counts.image} 张)`,
-        subtitle: "调用 Upscayl / Real-ESRGAN Vulkan GPU 引擎批量放大并回流对比",
+        subtitle: "调用本地 AI 引擎批量放大 2×/4× 并对比细节",
         targetRoute: VISION_ROUTE_ID,
         subTab: "upscale",
         engineId: "upscayl-ncnn",

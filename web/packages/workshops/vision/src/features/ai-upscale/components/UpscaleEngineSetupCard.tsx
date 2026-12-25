@@ -49,7 +49,7 @@ export const UpscaleEngineSetupCard: React.FC<UpscaleEngineSetupCardProps> = ({
               </div>
             ) : (
               <div className="mt-0.5 line-clamp-1 text-[10.5px] text-ink-muted">
-                本地显卡离线 2×–16× 无损超分 · 零上传隐私泄露
+                本地显卡离线放大，图片不上传云端
               </div>
             )}
           </div>

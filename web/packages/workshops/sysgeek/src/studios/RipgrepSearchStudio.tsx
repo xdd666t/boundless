@@ -82,14 +82,14 @@ export const RipgrepSearchStudio: React.FC<{ readonly ripgrepReady: boolean }> =
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-xs font-semibold">
           <Search size={14} style={{ color: "var(--mote-accent)" }} />
-          <span>Ripgrep 本地全文毫秒级检索台</span>
+          <span>本地全文搜索</span>
           <MoteBadge tone={ripgrepReady ? "success" : "neutral"} dot>
-            {ripgrepReady ? "rg 原生加速" : "内置 Go 流式检索"}
+            {ripgrepReady ? "增强引擎就绪" : "当前：基础检索"}
           </MoteBadge>
         </div>
         {!ripgrepReady && (
           <MoteButton size="sm" variant="soft" icon={<Cpu size={12} />} onClick={() => nav.navigate(MainRouteIds.engines, { highlightEngineId: "ripgrep" })}>
-            下载全文搜索引擎
+            安装增强检索 (rg)
           </MoteButton>
         )}
       </div>
@@ -174,7 +174,7 @@ export const RipgrepSearchStudio: React.FC<{ readonly ripgrepReady: boolean }> =
           </div>
         ) : (
           <div className="flex h-full min-h-[260px] items-center justify-center text-xs" style={{ color: "var(--mote-text-tertiary)" }}>
-            {meta ? "未找到匹配内容，可尝试关闭「区分大小写」或放宽文件过滤条件" : "选择代码库或本地文档目录，输入关键字或正则实现毫秒级精准全文定位"}
+            {meta ? "未找到匹配内容，可尝试关闭「区分大小写」或放宽文件过滤条件" : "选择代码库或本地文档目录，输入关键字或正则快速定位内容"}
           </div>
         )}
       </div>

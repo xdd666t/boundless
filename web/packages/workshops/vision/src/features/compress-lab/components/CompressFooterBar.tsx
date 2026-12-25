@@ -14,6 +14,7 @@ const RATING_TONE_CLASS: Record<SsimRatingTone, string> = {
 
 export interface CompressFooterBarProps {
   activeAsset: ImageAsset | null;
+  assetsCount: number;
   preview: CompressRunResult | null;
   isProcessing: boolean;
   canReplaceSource: boolean;
@@ -34,6 +35,7 @@ function buildSsimTooltip(preview: CompressRunResult): string {
 
 export const CompressFooterBar: React.FC<CompressFooterBarProps> = React.memo(({
   activeAsset,
+  assetsCount,
   preview,
   isProcessing,
   canReplaceSource,
@@ -59,7 +61,7 @@ export const CompressFooterBar: React.FC<CompressFooterBarProps> = React.memo(({
 
   return (
     <WorkspaceFooter data-testid="compress-footer-bar">
-      <div className="flex min-w-0 items-center gap-2 truncate font-mono tabular-nums">
+      <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden font-mono tabular-nums">
         {activeAsset && isKeptOriginal ? (
           <div className="flex min-w-0 items-center gap-2">
             <span className="truncate font-sans text-2xs font-medium text-warning">
@@ -116,7 +118,7 @@ export const CompressFooterBar: React.FC<CompressFooterBarProps> = React.memo(({
               </span>
             )}
             {preview?.durationMs !== undefined && (
-              <span className="hidden text-ink-subtle sm:inline">
+              <span className="hidden shrink-0 whitespace-nowrap text-ink-subtle min-[760px]:inline">
                 · {formatDurationMs(preview.durationMs)}
               </span>
             )}
@@ -126,43 +128,46 @@ export const CompressFooterBar: React.FC<CompressFooterBarProps> = React.memo(({
         )}
       </div>
 
-      {activeAsset && outBytes && (
-        <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            onClick={() => onCopy(outBytes, outMime)}
-            className="upm-btn-secondary px-2 py-0.5 text-2xs"
-          >
-            <Copy className="h-3 w-3" />
-            复制
-          </button>
-          {canReplaceSource && (
+      <div className="flex shrink-0 items-center gap-1.5">
+        {activeAsset && outBytes && (
+          <>
+            {canReplaceSource && (
+              <button
+                type="button"
+                onClick={onReplaceSource}
+                title="将压缩结果覆盖队列源图，便于送入下一工坊继续处理"
+                className="upm-btn-secondary h-7 whitespace-nowrap px-2 py-0 text-2xs"
+              >
+                <RefreshCw className="h-3 w-3" />
+                覆盖源图
+              </button>
+            )}
             <button
               type="button"
-              onClick={onReplaceSource}
-              title="将压缩结果覆盖队列源图，便于送入下一工坊继续处理"
-              className="upm-btn-secondary px-2 py-0.5 text-2xs"
+              onClick={() => onCopy(outBytes, outMime)}
+              className="upm-btn-secondary h-7 whitespace-nowrap px-2 py-0 text-2xs"
             >
-              <RefreshCw className="h-3 w-3" />
-              覆盖源图
+              <Copy className="h-3 w-3" />
+              复制
             </button>
-          )}
-          <button
-            type="button"
-            onClick={() =>
-              onSave(
-                outBytes,
-                buildOutputFileName(activeAsset.name, outFormat, '{name}_opt', 1),
-                outFormat
-              )
-            }
-            className="upm-btn-primary px-2 py-0.5 text-2xs"
-          >
-            <Save className="h-3 w-3" />
-            另存为
-          </button>
-        </div>
-      )}
+            <button
+              type="button"
+              onClick={() =>
+                onSave(
+                  outBytes,
+                  buildOutputFileName(activeAsset.name, outFormat, '{name}_opt', 1),
+                  outFormat
+                )
+              }
+              className="upm-btn-primary h-7 whitespace-nowrap px-2 py-0 text-2xs"
+            >
+              <Save className="h-3 w-3" />
+              另存为
+            </button>
+          </>
+        )}
+        <span className="font-mono text-ink-subtle tabular-nums">队列 {assetsCount} 张</span>
+      </div>
     </WorkspaceFooter>
   );
 });

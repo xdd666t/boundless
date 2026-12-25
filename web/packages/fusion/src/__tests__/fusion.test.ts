@@ -112,6 +112,64 @@ describe("@boundless/fusion host SDK", () => {
     expect(client.getSnapshot().manifest).toBeNull();
   });
 
+  it("preserves existing mounted session when switching to a failing or invalid endpoint", async () => {
+    const fetchA = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => "application/json" },
+      json: async () => MOCK_MANIFEST,
+    })) as unknown as typeof fetch;
+
+    const client = new BoundlessHostClient();
+    await client.connect({
+      endpoint: "http://127.0.0.1:18280",
+      sessionToken: "token-a",
+      fetchImpl: fetchA,
+    });
+    expect(client.getSnapshot().status).toBe("mounted");
+    expect(client.getSnapshot().activeWorkshops.map((w) => w.id)).toEqual(["vision", "media"]);
+
+    // 1) 非法 URL 切换失败 -> 原会话 A 完好无损
+    const afterInvalid = await client.connect({ endpoint: "not-a-valid-url" });
+    expect(afterInvalid.status).toBe("mounted");
+    expect(afterInvalid.endpoint).toBe("http://127.0.0.1:18280");
+    expect(afterInvalid.sessionToken).toBe("token-a");
+    expect(afterInvalid.activeWorkshops.map((w) => w.id)).toEqual(["vision", "media"]);
+    expect(afterInvalid.error).toBeNull();
+    expect(afterInvalid.switchError).toBe("请输入以 http:// 或 https:// 开头的服务地址");
+
+    // 2) 返回 HTML / 非 JSON 响应 -> 映射人话提示且原会话 A 完好无损
+    const fetchHtml = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => "text/html; charset=utf-8" },
+      json: async () => {
+        throw new SyntaxError("Unexpected token '<'");
+      },
+    })) as unknown as typeof fetch;
+    const afterHtml = await client.connect({
+      endpoint: "http://127.0.0.1:19999",
+      fetchImpl: fetchHtml,
+    });
+    expect(afterHtml.status).toBe("mounted");
+    expect(afterHtml.endpoint).toBe("http://127.0.0.1:18280");
+    expect(afterHtml.manifest).toEqual(MOCK_MANIFEST);
+    expect(afterHtml.error).toBeNull();
+    expect(afterHtml.switchError).toBe("该地址未返回有效的无界扩展清单");
+
+    // 3) Content-Type 缺失但 json() 抛出 SyntaxError -> 同样映射人话提示
+    const fetchBadJson = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => {
+        throw new SyntaxError("Unexpected token '<'");
+      },
+    })) as unknown as typeof fetch;
+    await expect(
+      discoverBoundlessManifest("http://127.0.0.1:19998", { fetchImpl: fetchBadJson }),
+    ).rejects.toThrow("该地址未返回有效的无界扩展清单");
+  });
+
   it("hides native-only workshops in pure-web mode by default", async () => {
     const webManifest: BoundlessManifest = {
       ...MOCK_MANIFEST,
@@ -147,6 +205,38 @@ describe("@boundless/fusion host SDK", () => {
       "https://www.bilibili.com/video/BV1xx411c7mD",
     );
     expect(hits[0]?.targetWorkshopId).toBe("media");
+
+    const docWorkshops: BoundlessManifest["workshops"] = [
+      {
+        id: "doc",
+        label: "文档工坊",
+        shortLabel: "文档工坊",
+        description: "文档处理",
+        iconKey: "file-text",
+        order: 30,
+        defaultPinned: false,
+        engineCategory: "doc",
+        requiresNativeBackend: false,
+        keywords: ["md", "doc", "pdf"],
+        entryPath: "/?workshop=doc&embedded=1",
+        dropRules: [
+          {
+            id: "doc-pdf-studio",
+            matchKinds: ["doc"],
+            titleTemplate: "文档工坊 ({count})",
+            subtitle: "文档处理",
+            subTab: "auto-doc",
+            badge: "文档",
+          },
+        ],
+      },
+    ];
+    expect(matchBoundlessDroppedFiles(docWorkshops, ["sample.md"], false)[0]?.subTab).toBe("word-studio");
+    expect(matchBoundlessDroppedFiles(docWorkshops, ["notes.html"], false)[0]?.subTab).toBe("word-studio");
+    expect(matchBoundlessDroppedFiles(docWorkshops, ["paper.epub"], false)[0]?.subTab).toBe("doc-engine-convert");
+    expect(matchBoundlessDroppedFiles(docWorkshops, ["book.xls"], false)[0]?.subTab).toBe("excel-studio");
+    expect(matchBoundlessDroppedFiles(docWorkshops, ["deck.ppt"], false)[0]?.subTab).toBe("ppt-studio");
+    expect(matchBoundlessDroppedFiles(docWorkshops, ["doc.pdf"], false)[0]?.subTab).toBe("pdf-pages");
 
     expect(renderBoundlessIconSvg("image", 16)).toContain("<svg");
   });

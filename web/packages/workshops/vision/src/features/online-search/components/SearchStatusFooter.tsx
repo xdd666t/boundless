@@ -128,7 +128,7 @@ export const SearchStatusFooter: React.FC<SearchStatusFooterProps> = ({
           </>
         ) : (
           <span className="truncate text-ink-subtle">
-            支持多源聚合、知识共享 CC 检索与透明体检；检索图片版权归原站所有，商用请核实授权
+            支持多源聚合与透明底预览，按 Space 快速查看原图
           </span>
         )}
       </div>
@@ -173,7 +173,7 @@ export const SearchStatusFooter: React.FC<SearchStatusFooterProps> = ({
               <kbd className="rounded border border-line bg-surface px-1 py-0.5 font-mono text-[9.5px] text-ink">
                 Space
               </kbd>{' '}
-              体检
+              预览
             </span>
             <span>
               <kbd className="rounded border border-line bg-surface px-1 py-0.5 font-mono text-[9.5px] text-ink">

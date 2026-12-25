@@ -23,7 +23,7 @@ export interface CompressPresetOption {
 export const COMPRESS_PRESETS: readonly CompressPresetOption[] = [
   { id: 'high', label: '高保真', desc: 'Q90 · 256色 · Lv.2', quality: 90, pngColors: 256, oxipngLevel: 2 },
   { id: 'balanced', label: '均衡推荐', desc: 'Q80 · 128色 · Lv.2', quality: 80, pngColors: 128, oxipngLevel: 2 },
-  { id: 'extreme', label: '极致瘦身', desc: 'Q62 · 64色 · Lv.3', quality: 62, pngColors: 64, oxipngLevel: 3 },
+  { id: 'extreme', label: '强力瘦身', desc: 'Q62 · 64色 · Lv.3', quality: 62, pngColors: 64, oxipngLevel: 3 },
 ];
 
 export interface CompressParams {

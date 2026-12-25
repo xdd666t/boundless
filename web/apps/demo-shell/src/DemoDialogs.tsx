@@ -7,7 +7,7 @@ import {
   type DemoUpdateStatus,
 } from "./demoTypes";
 
-interface ModalFrameProps {
+export interface ModalFrameProps {
   readonly width: number;
   readonly testId?: string;
   readonly ariaLabel: string;
@@ -18,7 +18,7 @@ interface ModalFrameProps {
   readonly children: React.ReactNode;
 }
 
-const DemoModalFrame: React.FC<ModalFrameProps> = ({
+export const DemoModalFrame: React.FC<ModalFrameProps> = ({
   width,
   testId,
   ariaLabel,
@@ -201,18 +201,28 @@ export const DemoRemoteEndpointDialog: React.FC<DemoRemoteEndpointDialogProps> =
             }}
           />
         </div>
-        {error ? (
-          <div
-            data-testid="demo-remote-error"
-            className="rounded-[8px] px-3 py-2 text-[11px] leading-snug"
-            style={{
-              backgroundColor: "var(--demo-danger-bg)",
-              color: "var(--demo-danger-fg)",
-            }}
-          >
-            {error}
-          </div>
-        ) : null}
+        <div className="flex h-[40px] items-center" aria-live="polite">
+          {error ? (
+            <div
+              data-testid="demo-remote-error"
+              title={error}
+              className="demo-fade-in line-clamp-2 w-full rounded-[8px] px-3 py-2 text-[11px] leading-[1.35]"
+              style={{
+                backgroundColor: "var(--demo-danger-bg)",
+                color: "var(--demo-danger-fg)",
+              }}
+            >
+              {error}
+            </div>
+          ) : (
+            <div
+              className="px-0.5 text-[11px] leading-[1.35]"
+              style={{ color: "var(--demo-tertiary)" }}
+            >
+              默认本地服务地址：http://127.0.0.1:18280
+            </div>
+          )}
+        </div>
       </div>
     </DemoModalFrame>
   );

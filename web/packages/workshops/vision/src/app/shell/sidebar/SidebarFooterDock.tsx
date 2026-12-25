@@ -61,7 +61,7 @@ export const SidebarFooterDock: React.FC = () => {
           {unexportedAssets.length > 0 && (
             <span
               data-testid="dock-export-badge"
-              className="pointer-events-none absolute right-0.5 top-0 flex h-[14px] min-w-[14px] items-center justify-center rounded-full bg-success px-1 font-mono text-[9px] font-bold leading-none text-white tabular-nums shadow-sm"
+              className="pointer-events-none absolute right-0.5 top-0 flex h-[14px] min-w-[14px] items-center justify-center rounded-full bg-[#15803D] px-1 font-mono text-[9px] font-bold leading-none text-white tabular-nums shadow-sm"
             >
               {unexportedAssets.length > 99 ? '99+' : unexportedAssets.length}
             </span>

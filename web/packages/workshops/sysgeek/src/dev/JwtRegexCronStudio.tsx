@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Clock, Copy, KeyRound, Regex as RegexIcon, ShieldAlert, ShieldCheck } from "lucide-react";
 import { SignJWT, decodeJwt, decodeProtectedHeader, jwtVerify } from "jose";
-import { isSafe as checkRedosSafe } from "redos-detector";
 import { Cron } from "croner";
 import cronstrue from "cronstrue/i18n";
 import { useAppEnvironment, useTraceState, useTraceString } from "@boundless/workshop-sdk";
@@ -29,6 +28,156 @@ const normalizeJwtSub = (raw: string): "jwt" | "regex" | "cron" =>
 
 const normalizeJwtAlg = (raw: string): "HS256" | "HS384" | "HS512" =>
   raw === "HS384" || raw === "HS512" ? raw : "HS256";
+
+function readQuantifierKind(pattern: string, start: number): { kind: "none" | "optional" | "bounded-repeat" | "unbounded"; end: number } {
+  const ch = pattern[start];
+  if (ch === "+" || ch === "*") {
+    const lazyEnd = pattern[start + 1] === "?" ? start + 2 : start + 1;
+    return { kind: "unbounded", end: lazyEnd };
+  }
+  if (ch === "?") {
+    const lazyEnd = pattern[start + 1] === "?" ? start + 2 : start + 1;
+    return { kind: "optional", end: lazyEnd };
+  }
+  if (ch === "{") {
+    const close = pattern.indexOf("}", start + 1);
+    if (close > start + 1) {
+      const body = pattern.slice(start + 1, close);
+      const m = /^(\d+)(?:,(\d*))?$/.exec(body);
+      if (m) {
+        const lazyEnd = pattern[close + 1] === "?" ? close + 2 : close + 1;
+        if (m[2] === "") return { kind: "unbounded", end: lazyEnd };
+        if (m[2] !== undefined) {
+          const lo = Number(m[1]);
+          const hi = Number(m[2]);
+          if (hi > lo && hi > 1) return { kind: "bounded-repeat", end: lazyEnd };
+        }
+        return { kind: "none", end: lazyEnd };
+      }
+    }
+  }
+  return { kind: "none", end: start };
+}
+
+function hasAmbiguousAlternation(groupContent: string): boolean {
+  let depth = 0;
+  let inClass = false;
+  const parts: string[] = [];
+  let start = 0;
+  for (let i = 0; i < groupContent.length; i++) {
+    const c = groupContent[i];
+    if (c === "\\") {
+      i++;
+      continue;
+    }
+    if (c === "[") inClass = true;
+    else if (c === "]") inClass = false;
+    else if (!inClass) {
+      if (c === "(") depth++;
+      else if (c === ")") depth = Math.max(0, depth - 1);
+      else if (c === "|" && depth === 0) {
+        parts.push(groupContent.slice(start, i));
+        start = i + 1;
+      }
+    }
+  }
+  if (parts.length === 0) return false;
+  parts.push(groupContent.slice(start));
+  const clean = parts.map((p) => p.replace(/[?*+]|\{\d+,\d*\}/g, "")).filter(Boolean);
+  for (let i = 0; i < clean.length; i++) {
+    for (let j = i + 1; j < clean.length; j++) {
+      const a = clean[i]!;
+      const b = clean[j]!;
+      if (a.startsWith(b) || b.startsWith(a)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 确定性检测指数级回溯（ReDoS）风险：
+ * 仅拦截外层带重复量词且内部含无界/嵌套量词或重叠分支的结构（如 (a+)+、(.+)+、(\w*)*、(a|a?)+、([^x]+)+），
+ * 不误杀邮箱、IPv4、手机号、URL 等常规线性正则。
+ */
+export function detectExponentialRedos(pattern: string): { safe: boolean; detail: string } {
+  interface GroupFrame {
+    start: number;
+    hasQuantifier: boolean;
+  }
+  const stack: GroupFrame[] = [];
+  let inClass = false;
+
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i]!;
+    if (ch === "\\") {
+      i++;
+      const q = readQuantifierKind(pattern, i + 1);
+      if (q.kind !== "none" && stack.length > 0 && q.kind !== "optional") {
+        stack[stack.length - 1]!.hasQuantifier = true;
+      }
+      if (q.end > i + 1) i = q.end - 1;
+      continue;
+    }
+    if (inClass) {
+      if (ch === "]") {
+        inClass = false;
+        const q = readQuantifierKind(pattern, i + 1);
+        if (q.kind !== "none" && stack.length > 0 && q.kind !== "optional") {
+          stack[stack.length - 1]!.hasQuantifier = true;
+        }
+        if (q.end > i + 1) i = q.end - 1;
+      }
+      continue;
+    }
+    if (ch === "[") {
+      inClass = true;
+      continue;
+    }
+    if (ch === "(") {
+      const isNonCap = pattern[i + 1] === "?" && (pattern[i + 2] === ":" || pattern[i + 2] === "=" || pattern[i + 2] === "!");
+      stack.push({ start: isNonCap ? i + 3 : i + 1, hasQuantifier: false });
+      continue;
+    }
+    if (ch === ")") {
+      const frame = stack.pop();
+      const q = readQuantifierKind(pattern, i + 1);
+      if (frame) {
+        const inner = pattern.slice(frame.start, i);
+        const outerRepeats = q.kind === "unbounded" || q.kind === "bounded-repeat";
+        if (outerRepeats && (frame.hasQuantifier || hasAmbiguousAlternation(inner))) {
+          return { safe: false, detail: "警告：存在 ReDoS 指数回溯风险！" };
+        }
+        if (stack.length > 0 && (frame.hasQuantifier || outerRepeats)) {
+          stack[stack.length - 1]!.hasQuantifier = true;
+        }
+      }
+      if (q.end > i + 1) i = q.end - 1;
+      continue;
+    }
+    if (ch === "+" || ch === "*" || ch === "{") {
+      const q = readQuantifierKind(pattern, i);
+      if ((q.kind === "unbounded" || q.kind === "bounded-repeat") && stack.length > 0) {
+        stack[stack.length - 1]!.hasQuantifier = true;
+      }
+      if (q.end > i) i = q.end - 1;
+    }
+  }
+  return { safe: true, detail: "安全（未检出嵌套量词）" };
+}
+
+export function formatJwtVerifyError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err ?? "");
+  if (/signature verification failed/i.test(raw)) {
+    return "签名无效：内容或密钥不匹配";
+  }
+  if (/"exp" claim timestamp check failed|expired/i.test(raw)) {
+    return "令牌已过期";
+  }
+  if (/compact jws|malformed|invalid token|must have/i.test(raw)) {
+    return "令牌格式无效，请检查三段式结构";
+  }
+  return raw || "验签失败";
+}
 
 function formatLocalDateTimeInput(d: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -134,7 +283,7 @@ export const JwtRegexCronStudio: React.FC<{
       await jwtVerify(jwtToken.trim(), secretBytes);
       setJwtVerifyStatus({ ok: true, msg: "HMAC 签名校验通过 · 未过期" });
     } catch (err) {
-      setJwtVerifyStatus({ ok: false, msg: err instanceof Error ? err.message : "验签失败" });
+      setJwtVerifyStatus({ ok: false, msg: formatJwtVerifyError(err) });
     }
   };
 
@@ -156,15 +305,9 @@ export const JwtRegexCronStudio: React.FC<{
       };
     }
 
-    let redosSafe = true;
-    let redosDetail = "安全（线性时间）";
-    try {
-      const check = checkRedosSafe(new RegExp(regexPat, regexFlags));
-      redosSafe = check.safe;
-      redosDetail = check.safe ? "安全（线性时间）" : "警告：存在 ReDoS 指数回溯风险！";
-    } catch {
-      redosDetail = "检测完成";
-    }
+    const check = detectExponentialRedos(regexPat);
+    const redosSafe = check.safe;
+    const redosDetail = check.detail;
 
     // 检测到高危 ReDoS 且测试文本较长时主动熔断执行，避免卡死桌面端主线程
     if (!redosSafe && regexText.length > 25) {
@@ -242,12 +385,13 @@ export const JwtRegexCronStudio: React.FC<{
     <div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto p-4">
       <MoteSegmentedTabs
         variant="subtle"
+        className="w-fit self-start"
         value={sub}
         onChange={setSub}
         items={[
-          { id: "jwt", label: "JWT 签发与验签", icon: <KeyRound size={12} /> },
-          { id: "regex", label: "正则测试 & 性能检测", icon: <RegexIcon size={12} /> },
-          { id: "cron", label: "Cron 未来 10 次触发 & 时间戳", icon: <Clock size={12} /> },
+          { id: "jwt", label: "JWT 验签", icon: <KeyRound size={12} /> },
+          { id: "regex", label: "正则测试", icon: <RegexIcon size={12} /> },
+          { id: "cron", label: "Cron 与时间戳", icon: <Clock size={12} /> },
         ]}
       />
 
@@ -270,24 +414,8 @@ export const JwtRegexCronStudio: React.FC<{
                 color: "var(--mote-text-primary)",
               }}
             />
-            <div className="flex flex-wrap items-end gap-2">
+            <div className="flex flex-col gap-2">
               <label className="flex flex-col gap-1">
-                <span className="text-[11px] font-medium" style={{ color: "var(--mote-text-secondary)" }}>
-                  签名算法
-                </span>
-                <MoteSelect
-                  compact
-                  aria-label="签名算法"
-                  className="w-[100px] shrink-0"
-                  value={jwtAlg}
-                  onChange={(e) => setJwtAlg(e.target.value as typeof jwtAlg)}
-                >
-                  <option value="HS256">HS256</option>
-                  <option value="HS384">HS384</option>
-                  <option value="HS512">HS512</option>
-                </MoteSelect>
-              </label>
-              <label className="flex min-w-[140px] flex-1 flex-col gap-1">
                 <span className="text-[11px] font-medium" style={{ color: "var(--mote-text-secondary)" }}>
                   签名密钥
                 </span>
@@ -298,15 +426,35 @@ export const JwtRegexCronStudio: React.FC<{
                     setJwtVerifyStatus(null);
                   }}
                   placeholder="请输入 HMAC 密钥"
-                  className="h-8 font-mono text-xs"
+                  className="h-8 w-full min-w-[220px] font-mono text-xs"
                 />
               </label>
-              <MoteButton size="sm" variant="secondary" disabled={!jwtToken.trim()} onClick={() => void handleVerifyJwt()}>
-                验签
-              </MoteButton>
-              <MoteButton size="sm" variant="primary" onClick={() => void handleSignJwt()}>
-                签发
-              </MoteButton>
+              <div className="flex flex-wrap items-end justify-between gap-2">
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] font-medium" style={{ color: "var(--mote-text-secondary)" }}>
+                    签名算法
+                  </span>
+                  <MoteSelect
+                    compact
+                    aria-label="签名算法"
+                    className="h-8 w-[108px] shrink-0"
+                    value={jwtAlg}
+                    onChange={(e) => setJwtAlg(e.target.value as typeof jwtAlg)}
+                  >
+                    <option value="HS256">HS256</option>
+                    <option value="HS384">HS384</option>
+                    <option value="HS512">HS512</option>
+                  </MoteSelect>
+                </label>
+                <div className="flex items-center gap-2">
+                  <MoteButton size="sm" variant="secondary" className="h-8" disabled={!jwtToken.trim()} onClick={() => void handleVerifyJwt()}>
+                    验签
+                  </MoteButton>
+                  <MoteButton size="sm" variant="primary" className="h-8" onClick={() => void handleSignJwt()}>
+                    签发
+                  </MoteButton>
+                </div>
+              </div>
             </div>
             {jwtVerifyStatus && (
               <MoteBadge tone={jwtVerifyStatus.ok ? "success" : "danger"}>{jwtVerifyStatus.msg}</MoteBadge>
@@ -318,12 +466,14 @@ export const JwtRegexCronStudio: React.FC<{
           <div className="flex flex-col gap-2.5 rounded-[12px] p-3.5" style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}>
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold">实时解码 Header & Payload</span>
-              {jwtDecoded?.ok && jwtDecoded.expired !== null && (
+              {jwtDecoded?.ok && jwtVerifyStatus && !jwtVerifyStatus.ok ? (
+                <MoteBadge tone="danger">签名无效（载荷仅供参考）</MoteBadge>
+              ) : jwtDecoded?.ok && jwtDecoded.expired !== null ? (
                 <MoteBadge tone={jwtDecoded.expired ? "danger" : "success"}>
                   {jwtDecoded.expired ? "Token 已过期" : "有效期内"} · 过期于{" "}
                   {new Date((jwtDecoded.payload.exp as number) * 1000).toLocaleString("zh-CN", { hour12: false })}
                 </MoteBadge>
-              )}
+              ) : null}
             </div>
             {jwtDecoded?.ok ? (
               <>
@@ -397,7 +547,7 @@ export const JwtRegexCronStudio: React.FC<{
       {sub === "cron" && (
         <div className="grid gap-4 lg:grid-cols-2">
           <div className="flex flex-col gap-3 rounded-[12px] p-4" style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}>
-            <span className="text-xs font-semibold">Cron 计划解析与未来 10 次触发时间 (croner)</span>
+            <span className="text-xs font-semibold">Cron 计划解析与未来 10 次触发时间</span>
             <MoteInput value={cronExpr} onChange={(e) => setCronExpr(e.target.value)} className="font-mono text-xs" />
             <div className="flex flex-wrap gap-1.5">
               {["*/5 * * * *", "0 9 * * 1-5", "0 0 1 * *", "30 23 * * 0"].map((ex) => (

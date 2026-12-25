@@ -74,7 +74,6 @@ export const WorkspaceTitle: React.FC<WorkspaceTitleProps> = ({
             onClick={() => setOpen((v) => !v)}
             aria-label="切换工坊"
             aria-expanded={open}
-            title="点击快速切换搜图或视觉工具"
             className={cn(
               'ml-0 inline-flex shrink-0 items-center gap-1 rounded-lg px-1.5 py-1 transition-colors hover:bg-surface-hover',
               open && 'bg-surface-hover'
@@ -279,13 +278,13 @@ export const WorkspaceAssetQuickSwitcher: React.FC<WorkspaceAssetQuickSwitcherPr
   return (
     <div
       data-testid="workspace-asset-pill"
-      className="flex shrink-0 items-center gap-0.5 rounded-lg border border-line bg-sidebar/75 p-0.5"
+      className="flex h-7 shrink-0 items-center overflow-hidden rounded-lg border border-line bg-sidebar/75"
     >
       <button
         type="button"
         disabled={assets.length <= 1 || !onSelectAdjacent}
         onClick={() => onSelectAdjacent?.(-1)}
-        className="upm-icon-btn h-6 w-5 shrink-0 disabled:opacity-35"
+        className="upm-icon-btn h-7 w-6 shrink-0 rounded-none disabled:opacity-35"
         title="上一张图片 ([)"
         aria-label="上一张图片"
       >
@@ -300,7 +299,7 @@ export const WorkspaceAssetQuickSwitcher: React.FC<WorkspaceAssetQuickSwitcherPr
         aria-expanded={open}
         title={current ? `${current.name}（点击展开队列速切）` : '展开队列速切'}
         className={cn(
-          'flex h-6 items-center gap-1.5 rounded-md px-1.5 transition hover:bg-surface-hover',
+          'flex h-7 items-center gap-1.5 rounded-none px-1.5 transition hover:bg-surface-hover',
           open && 'bg-surface-hover'
         )}
       >
@@ -333,7 +332,7 @@ export const WorkspaceAssetQuickSwitcher: React.FC<WorkspaceAssetQuickSwitcherPr
         type="button"
         disabled={assets.length <= 1 || !onSelectAdjacent}
         onClick={() => onSelectAdjacent?.(1)}
-        className="upm-icon-btn h-6 w-5 shrink-0 disabled:opacity-35"
+        className="upm-icon-btn h-7 w-6 shrink-0 rounded-none disabled:opacity-35"
         title="下一张图片 (])"
         aria-label="下一张图片"
       >

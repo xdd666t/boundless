@@ -27,7 +27,7 @@ export const SidebarSearchEntry: React.FC<SidebarSearchEntryProps> = ({
         data-testid="sidebar-online-search-entry"
         onClick={onClick}
         aria-current={active ? 'page' : undefined}
-        title={isMac ? '全网搜图找素材（快捷键 ⇧⌘F）' : '全网搜图找素材（快捷键 Ctrl+Shift+F）'}
+        title={isMac ? '全网搜图找素材（快捷键 9 或 ⇧⌘F）' : '全网搜图找素材（快捷键 9 或 Ctrl+Shift+F）'}
         className={cn(
           'group flex h-8 w-full items-center gap-2 rounded-[8px] border px-2 text-[12.5px] transition-colors',
           active

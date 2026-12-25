@@ -80,7 +80,7 @@ export function applySingleCompressOutcome(params: {
     ? '（照片/有损图转 PNG 易膨胀，建议用智能保持 / JPG / WebP / AVIF）'
     : '';
   onPushToast(
-    `${res.engineLabel}完成：${formatBytes(asset.originalSize)} → ${formatBytes(res.size)} (${formatDelta(asset.originalSize, res.size)})${hint}`,
+    `压缩完成 · ${formatBytes(asset.originalSize)}→${formatBytes(res.size)} (${formatDelta(asset.originalSize, res.size)})${hint}`,
     res.size > asset.originalSize ? 'warning' : 'success'
   );
 }

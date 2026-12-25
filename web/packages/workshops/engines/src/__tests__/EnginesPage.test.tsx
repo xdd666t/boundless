@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AppEnvironmentProvider, type AppEnvironment } from "@boundless/workshop-sdk";
+import { AppEnvironmentProvider, moteToast, type AppEnvironment } from "@boundless/workshop-sdk";
 import { MoteThemeProvider } from "@boundless/workshop-sdk";
 import { MainRouteIds, NavigationProvider, type NavigationContextValue } from "@boundless/workshop-sdk";
 import type { EngineHubSnapshot } from "@boundless/workshop-sdk";
@@ -16,7 +16,7 @@ function buildFixtureSnapshot(overrides?: Partial<EngineHubSnapshot>): EngineHub
     enginesDir: "C:\\Users\\test\\AppData\\Local\\Mote\\engines",
     totalDiskBytes: 120 * 1024 * 1024,
     readyCount: 2,
-    totalCount: 4,
+    totalCount: 5,
     engines: [
       {
         spec: {
@@ -74,6 +74,25 @@ function buildFixtureSnapshot(overrides?: Partial<EngineHubSnapshot>): EngineHub
         diskBytes: 5 * 1024 * 1024,
         canUninstall: true,
         canInstallAuto: true,
+      },
+      {
+        spec: {
+          id: "libreoffice",
+          name: "LibreOffice (本机探测)",
+          category: "doc",
+          tier: "system_probe",
+          license: "MPL-2.0",
+          summary: "探测复用本机 LibreOffice",
+          repoUrl: "https://www.libreoffice.org",
+          approxSizeMB: 0,
+        },
+        status: "not_installed",
+        source: "",
+        binaryPath: "",
+        versionText: "",
+        diskBytes: 0,
+        canUninstall: false,
+        canInstallAuto: false,
       },
       {
         spec: {
@@ -268,6 +287,9 @@ describe("EnginesPage", () => {
 
     expect(await screen.findByTestId("engine-card-ffmpeg")).toBeTruthy();
     expect(screen.getByTestId("model-card-sherpa-sensevoice-zh-en")).toBeTruthy();
+    expect(screen.getByTestId("engines-summary-pill").textContent).toContain("已装 2/5");
+    expect(screen.getByTestId("engines-summary-pill").textContent).toContain("占用");
+    expect(screen.getByRole("button", { name: "探测" })).toBeTruthy();
 
     // 切到“系统极客”分类：应只保留 ripgrep，隐藏 media 模型
     fireEvent.click(screen.getByRole("button", { name: /系统极客/ }));
@@ -283,6 +305,9 @@ describe("EnginesPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "清空筛选条件" }));
     expect(await screen.findByTestId("engine-card-ffmpeg")).toBeTruthy();
     expect(screen.getByTestId("model-card-sherpa-sensevoice-zh-en")).toBeTruthy();
+    expect(screen.getByTestId("engines-summary-pill").textContent).toContain("已装 2/5");
+    expect(screen.getByTestId("engines-summary-pill").textContent).toContain("占用");
+    expect(screen.getByRole("button", { name: "探测" })).toBeTruthy();
   });
 
   it("auto-clears conflicting filters when highlightEngineId targets a hidden engine", async () => {
@@ -343,6 +368,32 @@ describe("EnginesPage", () => {
     });
   });
 
+  it("displays bind error inside modal without closing and shows dynamic placeholder", async () => {
+    const { renderPage, callSpy } = createEnginesTestHarness();
+    callSpy.mockImplementationOnce(async () => buildFixtureSnapshot());
+    renderPage();
+
+    await screen.findByTestId("engine-card-ffmpeg");
+    fireEvent.click(screen.getByLabelText("绑定 FFmpeg 本机自定义路径"));
+    const input = (await screen.findByLabelText("引擎可执行文件路径")) as HTMLInputElement;
+    expect(input.placeholder).toContain("FFmpeg");
+
+    const origImpl = callSpy.getMockImplementation();
+    callSpy.mockImplementation(async (method: string, params?: Record<string, unknown>) => {
+      if (method === "engines.bindCustomPath") {
+        throw new Error("指定的引擎可执行文件不存在：C:\\missing.exe");
+      }
+      return origImpl ? origImpl(method, params) : { ok: true };
+    });
+
+    fireEvent.change(input, { target: { value: "C:\\missing.exe" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存验证" }));
+
+    expect((await screen.findByTestId("engines-bind-error")).textContent).toContain(
+      "指定的引擎可执行文件不存在",
+    );
+  });
+
   it("allows clicking installing status button to open job drawer and retries on load failure", async () => {
     const { renderPage, openJobDrawer, emitTopic, callSpy } = createEnginesTestHarness({
       failInitialLoad: true,
@@ -365,5 +416,57 @@ describe("EnginesPage", () => {
     await waitFor(() => {
       expect(callSpy).toHaveBeenCalledWith("engines.rescan", {});
     });
+  });
+
+  it("reports engine-specific probe feedback for LibreOffice when missing and when detected", async () => {
+    const warnSpy = vi.spyOn(moteToast, "warning").mockImplementation(() => "w1");
+    const successSpy = vi.spyOn(moteToast, "success").mockImplementation(() => "s1");
+
+    const { renderPage, callSpy } = createEnginesTestHarness();
+    renderPage();
+
+    await screen.findByTestId("engine-card-libreoffice");
+
+    // 1) 未检测到本机 LibreOffice
+    fireEvent.click(screen.getByRole("button", { name: "探测" }));
+    await waitFor(() => {
+      expect(warnSpy).toHaveBeenCalledWith(
+        "未在本机检测到 LibreOffice，可手动绑定路径",
+        expect.anything(),
+      );
+    });
+
+    // 2) 探测到本机 LibreOffice
+    const origImpl = callSpy.getMockImplementation();
+    callSpy.mockImplementation(async (method: string, params?: Record<string, unknown>) => {
+      if (method === "engines.rescan") {
+        const snap = buildFixtureSnapshot();
+        return {
+          ...snap,
+          engines: snap.engines.map((e) =>
+            e.spec.id === "libreoffice"
+              ? {
+                  ...e,
+                  status: "ready",
+                  source: "system",
+                  binaryPath: "C:\\Program Files\\LibreOffice\\program\\soffice.exe",
+                }
+              : e,
+          ),
+        };
+      }
+      return origImpl ? origImpl(method, params) : { ok: true };
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "探测" }));
+    await waitFor(() => {
+      expect(successSpy).toHaveBeenCalledWith(
+        "已检测到本机 LibreOffice：C:\\Program Files\\LibreOffice\\program\\soffice.exe",
+        expect.anything(),
+      );
+    });
+
+    warnSpy.mockRestore();
+    successSpy.mockRestore();
   });
 });

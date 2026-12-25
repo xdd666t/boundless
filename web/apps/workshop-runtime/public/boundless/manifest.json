@@ -46,7 +46,7 @@
             "image"
           ],
           "titleTemplate": "视觉工坊 · 压图 / 裁剪 / 调色 / 标注 ({count} 张)",
-          "subtitle": "直入视觉队列，支持卷帘对比、目标体积二分、WebGL2 调色与套壳",
+          "subtitle": "直入视觉队列，支持对比预览、目标体积压缩、调色与套壳",
           "subTab": "compress",
           "badge": "视觉工坊"
         },
@@ -56,7 +56,7 @@
             "image"
           ],
           "titleTemplate": "离线 GPU AI 2×/4× 无损超分 ({count} 张)",
-          "subtitle": "调用 Upscayl / Real-ESRGAN Vulkan GPU 引擎批量放大并回流对比",
+          "subtitle": "调用本地 AI 引擎批量放大 2×/4× 并对比细节",
           "subTab": "upscale",
           "engineId": "upscayl-ncnn",
           "badge": "GPU 超分",
@@ -176,7 +176,7 @@
           "label": "PDF 压缩与修复",
           "shortLabel": "PDF 压缩",
           "category": "文档 · PDF",
-          "description": "QPDF 无损瘦身、均衡/极限压缩、结构修复线性化与画质对比",
+          "description": "无损瘦身、均衡/强力压缩、结构修复与画质对比",
           "keywords": [
             "compress",
             "qpdf",
@@ -291,10 +291,10 @@
           "id": "doc-tool:privacy-scrub",
           "targetRoute": "doc",
           "subTab": "privacy-scrub",
-          "label": "文档隐私体检与抹除",
-          "shortLabel": "隐私体检",
+          "label": "文档隐私检查与抹除",
+          "shortLabel": "隐私检查",
           "category": "文档 · PPT/安全",
-          "description": "批量体检 PDF/Office 作者、公司、批注与修订痕迹，抹除后二次复检",
+          "description": "批量检查 PDF/Office 作者、公司、批注与修订痕迹，抹除后二次复检",
           "keywords": [
             "privacy",
             "scrub",
@@ -306,10 +306,10 @@
           "id": "doc-tool:doc-ocr",
           "targetRoute": "doc",
           "subTab": "doc-ocr",
-          "label": "PaddleOCR 离线识字",
+          "label": "离线 OCR 识别",
           "shortLabel": "离线 OCR",
           "category": "文档 · 本地引擎",
-          "description": "100% 离线高精度中英日韩 OCR、支持粘贴截图与扫描件 PDF 逐页识字",
+          "description": "离线中英日韩文字识别，支持粘贴截图与扫描件 PDF 逐页识字",
           "keywords": [
             "ocr",
             "paddleocr",
@@ -320,10 +320,10 @@
           "id": "doc-tool:doc-engine-convert",
           "targetRoute": "doc",
           "subTab": "doc-engine-convert",
-          "label": "万能引擎互转与 Typst",
-          "shortLabel": "引擎互转/Typst",
+          "label": "格式转换与排版",
+          "shortLabel": "引擎与排版",
           "category": "文档 · 本地引擎",
-          "description": "本机 LibreOffice/Pandoc 批转与 Typst 双栏毫秒级实时排版预览",
+          "description": "调用本机 LibreOffice / Pandoc 批转，内置 Typst 双栏实时排版预览",
           "keywords": [
             "pandoc",
             "libreoffice",
@@ -348,7 +348,7 @@
             "doc"
           ],
           "titleTemplate": "文档与 Office 深度工坊 ({count} 份)",
-          "subtitle": "PDF 页面编排/水印骑缝章/QPDF 压缩加密，Word/Excel/PPT 专业工坊",
+          "subtitle": "PDF 编排、水印签章与压缩加密，以及 Word / Excel / PPT 处理",
           "subTab": "auto-doc",
           "badge": "文档 Office"
         }

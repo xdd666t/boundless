@@ -242,7 +242,7 @@ const StepParamFields: React.FC<{
           <option value="keep">保持原格式</option>
           <option value="jpg">JPEG 通用兼容</option>
           <option value="webp">WebP 现代高效</option>
-          <option value="avif">AVIF 极致压缩</option>
+          <option value="avif">AVIF 高效压缩</option>
           <option value="png-lossy">PNG 高效有损</option>
           <option value="png">PNG 无损优化</option>
         </select>

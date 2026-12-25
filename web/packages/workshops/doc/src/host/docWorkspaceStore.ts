@@ -58,9 +58,10 @@ export function resolveRelayToolId(subTab?: string, firstExt?: string): ToolId {
     if (mapped) return mapped;
   }
   const ext = (firstExt ?? "").toLowerCase();
-  if (ext === "docx") return "word-studio";
-  if (ext === "xlsx" || ext === "csv" || ext === "tsv") return "excel-studio";
-  if (ext === "pptx") return "ppt-studio";
+  if (["docx", "doc", "md", "markdown", "html", "htm", "txt"].includes(ext)) return "word-studio";
+  if (["xlsx", "xls", "csv", "tsv"].includes(ext)) return "excel-studio";
+  if (["pptx", "ppt"].includes(ext)) return "ppt-studio";
+  if (["epub", "tex", "rtf", "typ"].includes(ext)) return "doc-engine-convert";
   if (["png", "jpg", "jpeg", "webp", "bmp"].includes(ext)) return "image-to-pdf";
   return "pdf-pages";
 }

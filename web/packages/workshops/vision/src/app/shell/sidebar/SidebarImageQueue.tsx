@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownWideNarrow,
   CheckSquare,
-  ImagePlus,
   MoreHorizontal,
   Plus,
   RotateCcw,
@@ -366,11 +365,8 @@ export const SidebarImageQueue: React.FC<SidebarImageQueueProps> = (p) => {
 
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 pt-0.5">
         {p.assets.length === 0 ? (
-          <div className="pt-1.5">
-            <button type="button" onClick={p.onImportFiles} title="拖入、点击导入或按 Ctrl+V 粘贴图片" className="group flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-line-strong/80 bg-surface/45 px-2.5 py-2.5 text-[11.5px] font-medium text-ink-muted transition hover:border-accent/60 hover:bg-surface-hover/60 hover:text-ink">
-              <ImagePlus className="h-3.5 w-3.5 shrink-0 text-ink-subtle transition group-hover:text-accent-ink" strokeWidth={1.85} />
-              <span className="truncate">拖入或点击加图</span>
-            </button>
+          <div className="px-1.5 pt-2 text-[11px] leading-relaxed text-ink-subtle">
+            可将图片拖入此处，或点击右上方 + 添加
           </div>
         ) : visibleAssets.length === 0 ? (
           <div className="flex flex-col items-center gap-1.5 rounded-lg border border-dashed border-line px-2 py-4 text-center text-3xs text-ink-subtle">

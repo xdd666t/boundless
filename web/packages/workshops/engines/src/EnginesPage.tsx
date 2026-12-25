@@ -204,12 +204,12 @@ const EnginesPageView: React.FC = () => {
           >
             <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: "var(--mote-success)" }} />
             <span>
-              {snapshot?.readyCount ?? 0}/{snapshot?.totalCount ?? 0}
+              已装 {snapshot?.readyCount ?? 0}/{snapshot?.totalCount ?? 0}
             </span>
-            <span className="hidden sm:inline" style={{ color: "var(--mote-border-strong)" }}>
+            <span className="hidden sm:inline" style={{ color: "var(--mote-text-tertiary)" }}>
               ·
             </span>
-            <span className="hidden sm:inline">{formatBytes(snapshot?.totalDiskBytes ?? 0)}</span>
+            <span className="hidden sm:inline">占用 {formatBytes(snapshot?.totalDiskBytes ?? 0)}</span>
           </div>
           <MoteIconButton
             title="打开受管引擎目录"
@@ -220,8 +220,8 @@ const EnginesPageView: React.FC = () => {
             <FolderOpen size={14} />
           </MoteIconButton>
           <MoteIconButton
-            title="重新探测本机 PATH"
-            aria-label="重新探测本机 PATH"
+            title="重新扫描全部引擎"
+            aria-label="重新扫描全部引擎"
             disabled={rescanning}
             onClick={() => void store.getState().rescan()}
           >
@@ -445,6 +445,16 @@ const EnginesPageView: React.FC = () => {
                         >
                           {item.status === "error" ? "重试安装" : "安装"}
                         </MoteButton>
+                      ) : !isReady && !item.canInstallAuto && item.spec.tier === "system_probe" ? (
+                        <MoteButton
+                          size="sm"
+                          variant="secondary"
+                          disabled={rescanning}
+                          icon={<RefreshCw size={12} className={rescanning ? "animate-spin" : ""} />}
+                          onClick={() => void store.getState().rescan(item.spec.id)}
+                        >
+                          {rescanning ? "探测中..." : "探测"}
+                        </MoteButton>
                       ) : isReady ? (
                         <span
                           className="inline-flex h-7 items-center gap-1 rounded-[8px] px-2 text-[11px] font-semibold"
@@ -472,7 +482,7 @@ const EnginesPageView: React.FC = () => {
               {filteredModels.length} 就绪)
             </span>
             <span className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-              配合 Sherpa-ONNX 实现 100% 本地无网语音转文字与字幕打轴
+              配合 Sherpa-ONNX 在本地离线完成语音转文字与字幕生成
             </span>
           </div>
           <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(340px, 1fr))" }}>
@@ -594,6 +604,7 @@ const EnginesDialogsHost: React.FC = () => {
   const store = EnginesStoreContext.useStoreApi();
   const bindModal = EnginesStoreContext.useSelector((s) => s.bindModal);
   const bindPathDraft = EnginesStoreContext.useSelector((s) => s.bindPathDraft);
+  const bindError = EnginesStoreContext.useSelector((s) => s.bindError);
   const submittingBind = EnginesStoreContext.useSelector((s) => s.submittingBind);
   const uninstallTarget = EnginesStoreContext.useSelector((s) => s.uninstallTarget);
   const uninstalling = EnginesStoreContext.useSelector((s) => s.uninstalling);
@@ -660,7 +671,11 @@ const EnginesDialogsHost: React.FC = () => {
                   void store.getState().submitCustomPath();
                 }
               }}
-              placeholder="例如 C:\Tools\ffmpeg.exe（留空清除绑定）"
+              placeholder={
+                bindModal
+                  ? `填写 ${bindModal.engineName} 可执行文件路径（留空清除绑定）`
+                  : "填写本机可执行文件路径（留空清除绑定）"
+              }
               aria-label="引擎可执行文件路径"
             />
             <MoteButton
@@ -670,6 +685,25 @@ const EnginesDialogsHost: React.FC = () => {
             >
               浏览
             </MoteButton>
+          </div>
+          <div className="flex h-[38px] items-center" aria-live="polite">
+            {bindError ? (
+              <div
+                data-testid="engines-bind-error"
+                title={bindError}
+                className="line-clamp-2 w-full rounded-[8px] px-2.5 py-1.5 text-[11px] leading-[1.35]"
+                style={{
+                  backgroundColor: "var(--mote-danger-soft)",
+                  color: "var(--mote-danger)",
+                }}
+              >
+                {bindError}
+              </div>
+            ) : (
+              <div className="px-0.5 text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                留空并保存可清除已有自定义绑定
+              </div>
+            )}
           </div>
         </div>
       </MoteDialogFrame>

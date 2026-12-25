@@ -38,6 +38,7 @@ export interface ColorRetouchWorkspaceProps {
 
 const ColorRetouchFooter: React.FC<{
   assetName: string | null;
+  assetsCount: number;
   originalSize: number;
   width: number;
   height: number;
@@ -55,7 +56,7 @@ const ColorRetouchFooter: React.FC<{
         type="button"
         disabled={!p.assetName || p.untouched || p.busy}
         onClick={p.onResetAll}
-        className="upm-btn-secondary shrink-0 whitespace-nowrap px-2 py-0.5 text-2xs"
+        className="upm-btn-secondary h-7 shrink-0 whitespace-nowrap px-2 py-0 text-2xs"
       >
         <RotateCcw className="h-3 w-3" />
         重置全部
@@ -77,20 +78,21 @@ const ColorRetouchFooter: React.FC<{
             {p.engineMode === 'webgl2' ? 'GPU 加速' : '兼容渲染'}
             {p.width > 0 && p.height > 0 && ` · ${p.width}×${p.height}`}
           </span>
-          <button type="button" disabled={p.busy} onClick={p.onReplace} className="upm-btn-secondary whitespace-nowrap px-2 py-0.5 text-2xs">
+          <button type="button" disabled={p.busy} onClick={p.onReplace} className="upm-btn-secondary h-7 whitespace-nowrap px-2 py-0 text-2xs">
             <RefreshCw className="h-3 w-3" />
             覆盖源图
           </button>
-          <button type="button" disabled={p.busy} onClick={p.onCopy} className="upm-btn-secondary whitespace-nowrap px-2 py-0.5 text-2xs">
+          <button type="button" disabled={p.busy} onClick={p.onCopy} className="upm-btn-secondary h-7 whitespace-nowrap px-2 py-0 text-2xs">
             <Copy className="h-3 w-3" />
             复制
           </button>
-          <button type="button" disabled={p.busy} onClick={p.onSave} className="upm-btn-primary whitespace-nowrap px-2 py-0.5 text-2xs">
+          <button type="button" disabled={p.busy} onClick={p.onSave} className="upm-btn-primary h-7 whitespace-nowrap px-2 py-0 text-2xs">
             <Save className="h-3 w-3" />
             另存为
           </button>
         </>
       )}
+      <span className="font-mono text-ink-subtle tabular-nums">队列 {p.assetsCount} 张</span>
     </div>
   </WorkspaceFooter>
 );
@@ -121,7 +123,7 @@ const ColorRetouchHeader: React.FC<{ port: ColorRetouchHostPort }> = ({ port }) 
           onToggle={port.onToggleInspector}
         />
       )}
-      <button type="button" disabled={port.assets.length === 0} onClick={port.onOpenExport} className="upm-btn-primary shrink-0 whitespace-nowrap py-1.5 text-xs">
+      <button type="button" disabled={port.assets.length === 0} onClick={port.onOpenExport} className="upm-btn-primary h-7 shrink-0 whitespace-nowrap px-2.5 py-0 text-xs">
         <Download className="h-3.5 w-3.5" />
         导出中心
       </button>
@@ -338,6 +340,7 @@ export const ColorRetouchWorkspace: React.FC<ColorRetouchWorkspaceProps> = ({ po
 
       <ColorRetouchFooter
         assetName={activeAsset?.name ?? null}
+        assetsCount={port.assets.length}
         originalSize={activeAsset?.originalSize ?? 0}
         width={activeAsset?.width ?? 0}
         height={activeAsset?.height ?? 0}

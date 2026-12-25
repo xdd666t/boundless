@@ -20,6 +20,7 @@ export interface FileDropZoneProps {
   onRejectedFiles?: (rejectedNames: string[]) => void;
   compact?: boolean;
   hideExtBadges?: boolean;
+  primaryActionVariant?: 'primary' | 'secondary';
   className?: string;
 }
 
@@ -181,6 +182,8 @@ const FullDropCard: React.FC<{
   isDragOver: boolean;
   trayCount: number;
   trayPickerOpen: boolean;
+  acceptsImage: boolean;
+  primaryActionVariant: 'primary' | 'secondary';
   onBrowse: () => void;
   onToggleTrayPicker: () => void;
   dragHandlers: Pick<
@@ -194,6 +197,8 @@ const FullDropCard: React.FC<{
   isDragOver,
   trayCount,
   trayPickerOpen,
+  acceptsImage,
+  primaryActionVariant,
   onBrowse,
   onToggleTrayPicker,
   dragHandlers,
@@ -254,7 +259,10 @@ const FullDropCard: React.FC<{
         <button
           type="button"
           onClick={onBrowse}
-          className="om-btn-primary px-3 py-1.5 text-xs"
+          className={cn(
+            primaryActionVariant === 'secondary' ? 'om-btn-secondary' : 'om-btn-primary',
+            'px-3 py-1.5 text-xs'
+          )}
         >
           <FolderOpen className="h-3.5 w-3.5" />
           选择本地文件
@@ -272,7 +280,9 @@ const FullDropCard: React.FC<{
         )}
       </div>
       <p className="mt-3 text-3xs text-ink-subtle">
-        拖入文件自动匹配工具 · 空白处 Ctrl+V 贴图 · Ctrl+K 速切工坊
+        {acceptsImage
+          ? '拖入文件自动匹配工具 · 空白处 Ctrl+V 贴图 · Ctrl+K 速切工坊'
+          : '拖入文件自动匹配工具 · Ctrl+K 速切工坊'}
       </p>
     </div>
   </div>
@@ -288,6 +298,7 @@ export const FileDropZone: React.FC<FileDropZoneProps> = ({
   onRejectedFiles,
   compact = false,
   hideExtBadges = false,
+  primaryActionVariant = 'primary',
   className,
 }) => {
   const bridge = usePlatform();
@@ -298,9 +309,12 @@ export const FileDropZone: React.FC<FileDropZoneProps> = ({
   const dragCounterRef = useRef(0);
 
   const compatibleTrayFiles = trayFiles.filter((f) => isAccepted(f.name, acceptedExtensions));
+  const acceptsImage = acceptedExtensions.some((e) =>
+    ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif'].includes(e.toLowerCase())
+  );
   const extBadges = hideExtBadges
     ? []
-    : acceptedExtensions.slice(0, compact ? 3 : 7).map((e) => `.${e.toUpperCase()}`);
+    : acceptedExtensions.slice(0, compact ? 3 : 14).map((e) => `.${e.toUpperCase()}`);
 
   const toggleTrayPicker = () => {
     setTrayPickerOpen((prev) => {
@@ -428,6 +442,8 @@ export const FileDropZone: React.FC<FileDropZoneProps> = ({
           isDragOver={isDragOver}
           trayCount={compatibleTrayFiles.length}
           trayPickerOpen={trayPickerOpen}
+          acceptsImage={acceptsImage}
+          primaryActionVariant={primaryActionVariant}
           onBrowse={() => void handleBrowse()}
           onToggleTrayPicker={toggleTrayPicker}
           dragHandlers={dragHandlers}

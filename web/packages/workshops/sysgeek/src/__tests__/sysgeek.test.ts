@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { evaluateJsonPath, generateGoStruct, generateTypeScript, sortJsonDeep } from "../dev/JsonStudioPro";
 import { parseData, stringifyData } from "../dev/FormatConvertStudio";
 import { runPipeOp } from "../dev/DiffPipelineStudio";
+import { detectExponentialRedos, formatJwtVerifyError } from "../dev/JwtRegexCronStudio";
 import { sysgeekFeatureManifest } from "../manifest";
 
 describe("sysgeek-ui JsonStudioPro helpers", () => {
@@ -88,6 +89,30 @@ describe("sysgeek-ui DiffPipelineStudio runPipeOp", () => {
     expect(runPipeOp(hex, "hex_dec")).toBe("boundless中文");
     expect(() => runPipeOp("zzzz", "hex_dec")).toThrow(/无效的十六进制/);
     expect(() => runPipeOp("abc", "hex_dec")).toThrow(/无效的十六进制/);
+  });
+});
+
+describe("sysgeek-ui JwtRegexCronStudio helpers", () => {
+  it("allows default email/phone/ipv4/url regexes while blocking true exponential ReDoS", () => {
+    expect(detectExponentialRedos("[\\w.-]+@[\\w.-]+\\.[a-zA-Z]{2,}").safe).toBe(true);
+    expect(detectExponentialRedos("1[3-9]\\d{9}").safe).toBe(true);
+    expect(detectExponentialRedos("\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b").safe).toBe(true);
+    expect(detectExponentialRedos("https?:\\/\\/[^\\s]+").safe).toBe(true);
+
+    expect(detectExponentialRedos("(a+)+$").safe).toBe(false);
+    expect(detectExponentialRedos("(.+)+").safe).toBe(false);
+    expect(detectExponentialRedos("(\\w*)*").safe).toBe(false);
+    expect(detectExponentialRedos("(a|a?)+").safe).toBe(false);
+    expect(detectExponentialRedos("([^x]+)+").safe).toBe(false);
+  });
+
+  it("maps english JWT verify errors to concise Chinese messages", () => {
+    expect(formatJwtVerifyError(new Error("signature verification failed"))).toBe(
+      "签名无效：内容或密钥不匹配",
+    );
+    expect(formatJwtVerifyError(new Error('"exp" claim timestamp check failed'))).toBe(
+      "令牌已过期",
+    );
   });
 });
 

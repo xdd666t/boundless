@@ -66,6 +66,7 @@ export const WorkshopBridgeProvider: React.FC<WorkshopBridgeProviderProps> = ({
   const [pendingRelay, setPendingRelay] = useState<BoundlessRelayPayload | null>(null);
   const [highlightEngineId, setHighlightEngineId] = useState<string | null>(null);
 
+  const pendingRelayRef = useRef<BoundlessRelayPayload | null>(null);
   const parentOriginRef = useRef<string>("*");
   const reqSeqRef = useRef(0);
   const pendingRequestsRef = useRef(
@@ -103,7 +104,10 @@ export const WorkshopBridgeProvider: React.FC<WorkshopBridgeProviderProps> = ({
           setActive(Boolean(msg.active));
           setTheme(msg.theme);
           setHostCapabilities(msg.hostCapabilities ?? {});
-          if (msg.initialRelay) setPendingRelay(msg.initialRelay);
+          if (msg.initialRelay) {
+            pendingRelayRef.current = msg.initialRelay;
+            setPendingRelay(msg.initialRelay);
+          }
           if (msg.highlightEngineId) setHighlightEngineId(msg.highlightEngineId);
           onBackendConfiguredRef.current?.({
             apiBaseUrl: msg.apiBaseUrl,
@@ -118,6 +122,7 @@ export const WorkshopBridgeProvider: React.FC<WorkshopBridgeProviderProps> = ({
           setActive(Boolean(msg.active));
           break;
         case "boundless:relay":
+          pendingRelayRef.current = msg.payload;
           setPendingRelay(msg.payload);
           break;
         case "boundless:navigate-subtab":
@@ -125,12 +130,14 @@ export const WorkshopBridgeProvider: React.FC<WorkshopBridgeProviderProps> = ({
             setHighlightEngineId(msg.highlightEngineId ?? null);
           }
           if (msg.subTab) {
-            setPendingRelay({
+            const nextRelay: BoundlessRelayPayload = {
               id: `subtab-${Date.now()}`,
               targetWorkshopId: workshopId,
               subTab: msg.subTab,
               files: [],
-            });
+            };
+            pendingRelayRef.current = nextRelay;
+            setPendingRelay(nextRelay);
           }
           break;
         case "boundless:host-response": {
@@ -173,11 +180,10 @@ export const WorkshopBridgeProvider: React.FC<WorkshopBridgeProviderProps> = ({
   }, [embedded, active, channel, postToHost]);
 
   const consumePendingRelay = useCallback((): BoundlessRelayPayload | null => {
-    let captured: BoundlessRelayPayload | null = null;
-    setPendingRelay((cur) => {
-      captured = cur;
-      return null;
-    });
+    const captured = pendingRelayRef.current;
+    if (!captured) return null;
+    pendingRelayRef.current = null;
+    setPendingRelay(null);
     return captured;
   }, []);
 

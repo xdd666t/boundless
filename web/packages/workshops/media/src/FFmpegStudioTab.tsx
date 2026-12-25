@@ -232,14 +232,12 @@ export const FFmpegStudioTab: React.FC<{
                 </MoteButton>
               </div>
               {files.length === 0 ? (
-                <button
-                  type="button"
-                  onClick={onAddFiles}
-                  className="rounded-[10px] px-3 py-5 text-center text-[11px] leading-relaxed cursor-pointer"
-                  style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px dashed var(--mote-border-strong)", color: "var(--mote-text-tertiary)" }}
+                <div
+                  className="rounded-[10px] px-3 py-3 text-center text-[11px] leading-relaxed"
+                  style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px dashed var(--mote-border)", color: "var(--mote-text-tertiary)" }}
                 >
-                  点击选择或拖入音视频文件
-                </button>
+                  {avail.ffmpegReady ? "拖入或点击右上角「添加文件」" : "安装 FFmpeg 后即可添加处理"}
+                </div>
               ) : (
                 <div className="flex max-h-[124px] flex-col gap-1 overflow-y-auto">
                   {files.map((f, idx) => (
@@ -346,22 +344,32 @@ export const FFmpegStudioTab: React.FC<{
                       </MoteSelect>
                     </label>
 
-                    <div className="flex items-center justify-between rounded-[9px] px-2.5 py-2" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
-                      <span>EBU R128 响度均衡</span>
+                    <div
+                      className="flex items-center justify-between rounded-[9px] px-2.5 py-2"
+                      style={{ backgroundColor: "var(--mote-surface-subtle)" }}
+                      title="自动平衡不同片段的音量大小（EBU R128 标准）"
+                    >
+                      <div>
+                        <div>响度均衡</div>
+                        <div className="text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>自动统一音量大小</div>
+                      </div>
                       <MoteSwitch checked={loudnorm} onChange={setLoudnorm} ariaLabel="响度均衡" />
                     </div>
                   </>
                 ) : (
                   <>
                     <label className="flex flex-col gap-1">
-                      <span style={{ color: "var(--mote-text-secondary)" }}>
-                        硬件编码加速 {avail.hwEncoders.length > 0 ? `(实测可用 ${avail.hwEncoders.length} 项)` : "(仅 CPU)"}
+                      <span
+                        style={{ color: "var(--mote-text-secondary)" }}
+                        title="无可用 GPU 时自动使用 CPU 软编"
+                      >
+                        编码方式 {avail.hwEncoders.length > 0 ? `(可用 ${avail.hwEncoders.length} 项硬编)` : ""}
                       </span>
                       <MoteSelect value={safeEncoder} onChange={(e) => setEncoder(e.target.value)} className="w-full">
-                        <option value="auto">自动优选 GPU 硬编（无则 CPU）</option>
-                        <option value="cpu">强制 CPU 软编（画质最稳）</option>
+                        <option value="auto">自动优选（有 GPU 用硬编）</option>
+                        <option value="cpu">CPU 软编（兼容最稳）</option>
                         {avail.hwEncoders.map((hw) => (
-                          <option key={hw} value={hw}>{hw} (GPU 硬件加速)</option>
+                          <option key={hw} value={hw}>{hw}（硬编）</option>
                         ))}
                       </MoteSelect>
                     </label>
@@ -400,7 +408,12 @@ export const FFmpegStudioTab: React.FC<{
                     ) : (
                       <label className="flex flex-col gap-1">
                         <div className="flex justify-between">
-                          <span style={{ color: "var(--mote-text-secondary)" }}>画质 CRF（越小越清晰）</span>
+                          <span
+                            style={{ color: "var(--mote-text-secondary)" }}
+                            title="恒定质量系数（CRF）：数值越小画质越高、体积越大，推荐 20–26"
+                          >
+                            画质系数 CRF（越小越清晰）
+                          </span>
                           <span className="font-mono font-semibold" style={{ color: "var(--mote-accent-text)" }}>{crf}</span>
                         </div>
                         <input type="range" min={16} max={34} value={crf} onChange={(e) => setCrf(Number(e.target.value))} className="w-full cursor-pointer" />
@@ -442,8 +455,15 @@ export const FFmpegStudioTab: React.FC<{
                       </label>
                     </div>
 
-                    <div className="flex items-center justify-between rounded-[9px] px-2.5 py-2" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
-                      <span>EBU R128 响度均衡</span>
+                    <div
+                      className="flex items-center justify-between rounded-[9px] px-2.5 py-2"
+                      style={{ backgroundColor: "var(--mote-surface-subtle)" }}
+                      title="自动平衡不同片段的音量大小（EBU R128 标准）"
+                    >
+                      <div>
+                        <div>响度均衡</div>
+                        <div className="text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>自动统一音量大小</div>
+                      </div>
                       <MoteSwitch checked={loudnorm} onChange={setLoudnorm} ariaLabel="响度均衡" />
                     </div>
                     <div className="flex items-center justify-between rounded-[9px] px-2.5 py-2" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
@@ -497,14 +517,12 @@ export const FFmpegStudioTab: React.FC<{
 
           <div className="pt-2.5" style={{ borderTop: "1px solid var(--mote-border)" }}>
             {!avail.ffmpegReady ? (
-              <MoteButton
-                variant="soft"
-                className="w-full"
-                icon={<Cpu size={13} />}
-                onClick={() => nav.navigate(MainRouteIds.engines, { highlightEngineId: "ffmpeg" })}
+              <div
+                className="rounded-[9px] px-2.5 py-2 text-center text-[11px]"
+                style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-tertiary)" }}
               >
-                前往引擎中心安装 FFmpeg
-              </MoteButton>
+                请先在右侧安装 FFmpeg 后执行处理
+              </div>
             ) : (
               <MoteButton
                 variant="primary"
@@ -595,9 +613,24 @@ export const FFmpegStudioTab: React.FC<{
             <p className="max-w-[380px] text-xs leading-5" style={{ color: "var(--mote-text-tertiary)" }}>
               支持本地流畅预览、缩略图胶片与波形双柄裁剪、硬件加速批量压制、目标体积反推码率与字幕烧录。
             </p>
-            <MoteButton variant="primary" icon={<Plus size={14} />} onClick={onAddFiles}>
-              选择本地音视频文件
-            </MoteButton>
+            {!avail.ffmpegReady ? (
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <MoteButton
+                  variant="primary"
+                  icon={<Cpu size={14} />}
+                  onClick={() => nav.navigate(MainRouteIds.engines, { highlightEngineId: "ffmpeg" })}
+                >
+                  前往引擎中心安装 FFmpeg
+                </MoteButton>
+                <MoteButton variant="secondary" icon={<Plus size={14} />} onClick={onAddFiles}>
+                  选择本地文件
+                </MoteButton>
+              </div>
+            ) : (
+              <MoteButton variant="primary" icon={<Plus size={14} />} onClick={onAddFiles}>
+                选择本地音视频文件
+              </MoteButton>
+            )}
           </div>
         )}
       </div>

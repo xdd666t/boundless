@@ -204,6 +204,34 @@ input[type="range"] {
   scrollbar-gutter: stable;
 }
 
+/* Sonner 轻提示：避开底栏（40px）与画布底部浮动工具条（~46px），关闭按钮严禁飘出框外 */
+html body [data-sonner-toaster][data-y-position="bottom"] {
+  bottom: 104px;
+}
+html body [data-sonner-toaster][dir] [data-sonner-toast].mote-sonner-toast {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  max-width: min(420px, calc(100vw - 32px));
+}
+html body [data-sonner-toaster][dir] [data-sonner-toast][data-styled="true"] [data-close-button].mote-sonner-close {
+  position: static;
+  transform: none;
+  left: auto;
+  right: auto;
+  top: auto;
+  margin-left: auto;
+  order: 99;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+}
+html body [data-sonner-toaster][dir] [data-sonner-toast][data-styled="true"] [data-close-button].mote-sonner-close:hover {
+  background-color: var(--mote-surface-hover);
+}
+
 /* 双程平滑弹层过渡（保留轻量局部动画 + 统一 Radix Presence 双程进退场） */
 @keyframes moteFadeIn {
   from { opacity: 0; }

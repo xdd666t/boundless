@@ -253,6 +253,40 @@ describe("DemoShellApp 完整交互参考 UI", () => {
     expect(toastStack).not.toContain("无界扩展已暂停");
   });
 
+  it("暂停态侧栏保留置灰固定项并提示恢复，弹窗提交非法地址仅在弹窗内报错且不毁原会话", async () => {
+    const client = createMountedClient();
+    render(<DemoShellApp client={client} autoConnect={false} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("demo-boundless-status-badge").textContent).toBe("v0.1.0");
+    });
+
+    // 暂停后侧栏保留置灰固定项，而非显示"暂未固定无界工坊"
+    fireEvent.click(screen.getByTestId("demo-manage-menu-btn"));
+    fireEvent.click(screen.getByTestId("demo-pause-item"));
+    expect(screen.getByTestId("demo-sidebar-paused-note").textContent).toContain("已暂停 · 保留 2 项固定");
+    expect(screen.getByTestId("demo-nav-paused-vision")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("demo-resume-btn"));
+
+    // 弹窗提交非法地址：仅弹窗内显示错误，背景无红条、无 Toast、原会话 A 完好保留
+    fireEvent.click(screen.getByTestId("demo-manage-menu-btn"));
+    fireEvent.click(screen.getByTestId("demo-switch-endpoint-item"));
+    fireEvent.change(screen.getByTestId("demo-remote-url-input"), {
+      target: { value: "not-a-valid-url" },
+    });
+    fireEvent.click(screen.getByTestId("demo-remote-connect-btn"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("demo-remote-error").textContent).toBe(
+        "请输入以 http:// 或 https:// 开头的服务地址",
+      );
+    });
+    expect(screen.queryByTestId("demo-connection-error")).toBeNull();
+    expect(client.getSnapshot().status).toBe("mounted");
+    expect(screen.getByTestId("demo-card-vision")).toBeTruthy();
+    expect(screen.getByTestId("demo-nav-vision")).toBeTruthy();
+  });
+
   it("React StrictMode 首屏挂载只触发一次 autoConnect 请求", async () => {
     const client = new BoundlessHostClient();
     const connectSpy = vi.spyOn(client, "connect").mockResolvedValue(client.getSnapshot());
@@ -264,5 +298,36 @@ describe("DemoShellApp 完整交互参考 UI", () => {
     await waitFor(() => {
       expect(connectSpy).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("拖拽投递弹窗支持 dialog/Esc 关闭，暂停态提示并支持立即恢复保留文件", async () => {
+    const client = createMountedClient();
+    const { container } = render(<DemoShellApp client={client} autoConnect={false} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("demo-boundless-status-badge").textContent).toBe("v0.1.0");
+    });
+
+    // 先暂停扩展
+    fireEvent.click(screen.getByTestId("demo-manage-menu-btn"));
+    fireEvent.click(screen.getByTestId("demo-pause-item"));
+
+    // 拖入文件
+    const root = container.firstElementChild as HTMLElement;
+    const sampleFile = new File(["# demo"], "sample.md", { type: "text/markdown" });
+    fireEvent.drop(root, { dataTransfer: { files: [sampleFile], types: ["Files"] } });
+
+    const dialog = await screen.findByTestId("demo-drop-relay-dialog");
+    expect(dialog.getAttribute("role")).toBe("dialog");
+    expect(dialog.textContent).toContain("无界扩展已暂停，恢复后即可投递处理");
+
+    // 点击立即恢复后保留弹窗与待投递文件
+    fireEvent.click(screen.getByTestId("demo-drop-resume-btn"));
+    await waitFor(() => {
+      expect(screen.getByTestId("demo-drop-relay-dialog").textContent).not.toContain("无界扩展已暂停");
+    });
+
+    // Esc 关闭弹窗
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByTestId("demo-drop-relay-dialog")).toBeNull();
   });
 });

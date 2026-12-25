@@ -48,7 +48,7 @@ const PipelineWorkspaceHeaderBar: React.FC<{ port: PipelineBatchHostPort }> = ({
       {port.onToggleInspector && (
         <InspectorToggleButton collapsed={Boolean(port.inspectorCollapsed)} onToggle={port.onToggleInspector} />
       )}
-      <button type="button" disabled={port.assets.length === 0} onClick={port.onOpenExport} className="upm-btn-primary shrink-0 whitespace-nowrap py-1.5 text-xs">
+      <button type="button" disabled={port.assets.length === 0} onClick={port.onOpenExport} className="upm-btn-primary h-7 shrink-0 whitespace-nowrap px-2.5 py-0 text-xs">
         <Download className="h-3.5 w-3.5" />
         导出中心
       </button>

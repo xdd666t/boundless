@@ -113,7 +113,7 @@ export const CropStageCanvas: React.FC<CropStageCanvasProps> = ({
           const c = cropper.getCoordinates();
           if (c) onChangeCoords({ left: c.left, top: c.top, width: c.width, height: c.height });
         }}
-        className="h-full w-full rounded-xl bg-slate-800/85 dark:bg-slate-950/90"
+        className="h-full w-full rounded-xl bg-transparent"
       />
       {(cropState.maskShape === 'rounded' || cropState.maskShape === 'squircle') && (
         <div className="pointer-events-none absolute left-5 top-5 rounded-full border border-white/25 bg-slate-900/85 px-2.5 py-0.5 text-3xs font-medium text-white">

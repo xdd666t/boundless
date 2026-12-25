@@ -63,7 +63,7 @@ const VALID_SYS_TOOLS = new Set<SysToolId>([
 ]);
 
 const normalizeSysTool = (raw: string): SysToolId =>
-  VALID_SYS_TOOLS.has(raw as SysToolId) ? (raw as SysToolId) : "archive";
+  VALID_SYS_TOOLS.has(raw as SysToolId) ? (raw as SysToolId) : "dev-json";
 
 const TOOL_GROUPS: readonly {
   readonly title: string;
@@ -72,20 +72,20 @@ const TOOL_GROUPS: readonly {
   {
     title: "磁盘与安全引擎",
     items: [
-      { id: "archive", label: "7-Zip 安全归档", icon: <Archive size={13} /> },
-      { id: "search", label: "Ripgrep 极速搜索", icon: <Search size={13} /> },
-      { id: "cleanup", label: "磁盘清理/回收站", icon: <HardDrive size={13} /> },
-      { id: "files", label: "快传/重命名/age", icon: <FolderLock size={13} /> },
+      { id: "archive", label: "压缩归档", icon: <Archive size={13} /> },
+      { id: "search", label: "全文搜索", icon: <Search size={13} /> },
+      { id: "cleanup", label: "磁盘清理", icon: <HardDrive size={13} /> },
+      { id: "files", label: "快传与加密", icon: <FolderLock size={13} /> },
     ],
   },
   {
     title: "开发工具台",
     items: [
-      { id: "dev-json", label: "JSON / Path / 类型", icon: <Braces size={13} /> },
-      { id: "dev-convert", label: "YAML/TOML/XML/SQL", icon: <ArrowLeftRight size={13} /> },
-      { id: "dev-jwt", label: "JWT / 正则 / Cron", icon: <KeyRound size={13} /> },
-      { id: "dev-crypto", label: "国密 / Hash / TOTP", icon: <ShieldCheck size={13} /> },
-      { id: "dev-diff", label: "代码 Diff / 管道", icon: <GitCompare size={13} /> },
+      { id: "dev-json", label: "JSON 工作台", icon: <Braces size={13} /> },
+      { id: "dev-convert", label: "格式转换", icon: <ArrowLeftRight size={13} /> },
+      { id: "dev-jwt", label: "JWT 与正则", icon: <KeyRound size={13} /> },
+      { id: "dev-crypto", label: "加密与校验", icon: <ShieldCheck size={13} /> },
+      { id: "dev-diff", label: "差异与管道", icon: <GitCompare size={13} /> },
     ],
   },
 ];

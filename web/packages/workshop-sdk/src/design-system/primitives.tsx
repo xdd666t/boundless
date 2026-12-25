@@ -52,7 +52,7 @@ export function MoteSegmentedTabs<T extends string>({
     <div
       role="tablist"
       className={cn(
-        "inline-flex flex-wrap items-center gap-1 rounded-full p-1",
+        "inline-flex shrink-0 flex-wrap items-center gap-1 rounded-full p-1",
         className,
       )}
       style={{
@@ -71,7 +71,7 @@ export function MoteSegmentedTabs<T extends string>({
             aria-selected={active}
             data-testid={item.testId}
             onClick={() => onChange(item.id)}
-            className="mote-focus-ring inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium cursor-pointer transition-all duration-150 whitespace-nowrap shrink-0"
+            className="mote-focus-ring inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium cursor-pointer transition-all duration-150 whitespace-nowrap shrink-0 no-underline"
             style={{
               backgroundColor: active
                 ? variant === "surface"
@@ -79,6 +79,8 @@ export function MoteSegmentedTabs<T extends string>({
                   : "var(--mote-surface)"
                 : "transparent",
               color: active ? "var(--mote-accent-text)" : "var(--mote-text-secondary)",
+              border: "none",
+              textDecoration: "none",
               boxShadow:
                 active && variant === "subtle" ? "var(--mote-shadow-pill)" : "none",
             }}

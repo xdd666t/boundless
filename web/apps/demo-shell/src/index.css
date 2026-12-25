@@ -82,11 +82,11 @@ body,
 @keyframes demoPopIn {
   from {
     opacity: 0;
-    transform: translateY(4px) scale(0.98);
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(0);
   }
 }
 
@@ -141,4 +141,39 @@ body,
 
 .demo-nav-row[data-selected="true"]:hover {
   background-color: var(--demo-surface);
+}
+
+/* 统一键盘焦点环（跟随主题强调色，替代浏览器默认粗糙黑框） */
+button:focus-visible,
+a:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+input:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--demo-accent) 76%, transparent);
+  outline-offset: 2px;
+}
+
+/* 双主题克制细滚动条 */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--demo-muted) 32%, transparent) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  background-color: color-mix(in srgb, var(--demo-muted) 28%, transparent);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--demo-muted) 48%, transparent);
 }

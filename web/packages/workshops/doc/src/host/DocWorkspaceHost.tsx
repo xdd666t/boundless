@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Cpu, Inbox, LayoutGrid, Loader2, MoreHorizontal, Pin, ShieldCheck } from "lucide-react";
+import { AlertTriangle, Cpu, Inbox, LayoutGrid, Loader2, MoreHorizontal, Pin, ShieldCheck } from "lucide-react";
 import { MainRouteIds } from "@boundless/workshop-sdk";
 import { DOC_ROUTE_ID } from "../manifest";
 import {
@@ -166,7 +166,51 @@ export const DocWorkspaceHost: React.FC = () => {
 
   const isPinned = ctrl.pinnedToolIds.includes(ctrl.activeToolId);
   const showHeaderToolSwitcher = isNarrow || ctrl.sidebar.sidebarCollapsed;
-  const acceptedFormatsLabel = `支持格式：${ctrl.activeTool.acceptedExtensions.map((e) => e.toUpperCase()).join(" · ")}`;
+  const acceptedExtsUpper = ctrl.activeTool.acceptedExtensions.map((e) => e.toUpperCase());
+  const acceptedFormatsLabel = `支持格式：${acceptedExtsUpper.join(" · ")}`;
+  const acceptedFormatsCompact =
+    acceptedExtsUpper.length > 4
+      ? `支持 ${acceptedExtsUpper.slice(0, 3).join(" / ")} 等 ${acceptedExtsUpper.length} 种格式`
+      : acceptedFormatsLabel;
+
+  const footerDepStatus = (() => {
+    if (ctrl.activeToolId === "doc-ocr" && !ctrl.avail.paddleOcrReady) {
+      return {
+        ready: false,
+        text: "需先安装 PaddleOCR",
+        title: "点击前往引擎中心安装 PaddleOCR-json",
+        engineId: "paddleocr-json",
+      };
+    }
+    if (ctrl.activeToolId === "doc-engine-convert") {
+      const missing: string[] = [];
+      if (!ctrl.avail.pandocReady) missing.push("Pandoc");
+      if (!ctrl.avail.typstReady) missing.push("Typst");
+      if (!ctrl.avail.libreOfficeReady) missing.push("LibreOffice");
+      if (missing.length === 3) {
+        return {
+          ready: false,
+          text: "需先安装转换或排版引擎",
+          title: "点击前往引擎中心安装 Pandoc、Typst 或探测 LibreOffice",
+          engineId: "pandoc",
+        };
+      }
+      if (missing.length > 0) {
+        return {
+          ready: false,
+          text: `部分引擎未安装（缺 ${missing.join("、")}）`,
+          title: `未检测到：${missing.join("、")}，点击前往引擎中心管理`,
+          engineId: !ctrl.avail.pandocReady ? "pandoc" : !ctrl.avail.typstReady ? "typst" : "libreoffice",
+        };
+      }
+    }
+    return {
+      ready: true,
+      text: "本地离线就绪",
+      title: "当前工具依赖已就绪，文件在本地处理",
+      engineId: undefined,
+    };
+  })();
 
   const handleFooterTrayDrop = async (e: React.DragEvent<HTMLButtonElement>) => {
     if (!isNativeFileDrag(e)) return;
@@ -260,7 +304,7 @@ export const DocWorkspaceHost: React.FC = () => {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            {showHeaderToolSwitcher && (
+            {!isNarrow && ctrl.sidebar.sidebarCollapsed && (
               <button
                 type="button"
                 data-testid="doc-catalog-trigger"
@@ -367,13 +411,32 @@ export const DocWorkspaceHost: React.FC = () => {
 
         <WorkspaceFooterBar>
           <div className="flex min-w-0 items-center gap-2">
-            <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-medium text-emerald-700 dark:text-emerald-300">
-              <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-              100% 本地离线引擎就绪
-            </span>
-            <span className="shrink-0 text-line">|</span>
+            {footerDepStatus.ready ? (
+              <span
+                title={footerDepStatus.title}
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-medium text-emerald-700 dark:text-emerald-300"
+              >
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                {footerDepStatus.text}
+              </span>
+            ) : (
+              <button
+                type="button"
+                title={footerDepStatus.title}
+                onClick={() =>
+                  ctrl.nav.navigate(MainRouteIds.engines, {
+                    highlightEngineId: footerDepStatus.engineId,
+                  })
+                }
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap font-medium text-amber-700 transition-opacity hover:opacity-80 dark:text-amber-300"
+              >
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                {footerDepStatus.text}
+              </button>
+            )}
+            <span aria-hidden="true" className="h-3 w-px shrink-0 bg-ink-muted/60" />
             <span className="truncate text-ink-subtle" title={acceptedFormatsLabel}>
-              {acceptedFormatsLabel}
+              {acceptedFormatsCompact}
             </span>
           </div>
 

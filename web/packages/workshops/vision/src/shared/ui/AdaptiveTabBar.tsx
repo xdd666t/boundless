@@ -130,7 +130,7 @@ export function AdaptiveTabBar<T extends string = string>({
   }, [overflowItems.length, menuOpen]);
 
   const tabBaseClass = cn(
-    'flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-2xs font-medium transition',
+    'flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-2xs font-medium transition',
     itemClassName
   );
 

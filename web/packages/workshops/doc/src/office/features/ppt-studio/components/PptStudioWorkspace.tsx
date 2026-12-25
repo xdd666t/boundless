@@ -22,7 +22,7 @@ import { PptImagesToPptTab } from './PptImagesToPptTab';
 const TABS: Array<{ id: PptStudioTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'compress', label: '压缩瘦身', icon: Minimize2 },
   { id: 'extract', label: '素材讲稿', icon: Images },
-  { id: 'images-to-ppt', label: '图生PPT', icon: Presentation },
+  { id: 'images-to-ppt', label: '图生 PPT', icon: Presentation },
 ];
 
 const IMG_EXTS = ['png', 'jpg', 'jpeg', 'webp'];
@@ -136,7 +136,7 @@ export const PptStudioWorkspace: React.FC<PptStudioWorkspaceProps> = ({
 
   return (
     <div className="space-y-3">
-      <div role="tablist" aria-label="PPT 工坊模式" className="grid grid-cols-3 gap-1 rounded-xl border border-line bg-sidebar/60 p-1">
+      <div role="tablist" aria-label="PPT 工坊模式" className="inline-flex w-fit flex-wrap items-center gap-1 rounded-xl border border-line bg-sidebar/60 p-1">
         {TABS.map((t) => {
           const Icon = t.icon;
           const active = tab === t.id;

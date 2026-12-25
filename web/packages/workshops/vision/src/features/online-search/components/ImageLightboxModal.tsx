@@ -332,7 +332,7 @@ export const ImageLightboxModal: React.FC<ImageLightboxModalProps> = (p) => {
   const isEnqueued = Boolean(p.enqueuedMap[item.id]);
 
   return (
-    <MoteLightbox open={open} onClose={p.onClose} ariaLabel="高清图片预览与透明体检" overlayClassName="p-4">
+    <MoteLightbox open={open} onClose={p.onClose} ariaLabel="高清图片预览与透明底预览" overlayClassName="p-4">
       <div
         data-testid="online-lightbox-dialog"
         className="flex h-full max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-white/15 bg-slate-950/95 text-white shadow-modal"

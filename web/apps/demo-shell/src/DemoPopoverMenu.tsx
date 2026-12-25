@@ -53,14 +53,18 @@ export const DemoPopoverMenu: React.FC<DemoPopoverMenuProps> = ({
       <button
         type="button"
         data-testid={triggerTestId}
+        data-open={open ? "true" : "false"}
         aria-label={triggerAriaLabel}
         aria-haspopup="menu"
         aria-expanded={open}
         title={triggerTitle ?? triggerAriaLabel}
         disabled={disabled}
         onClick={() => setOpen((v) => !v)}
-        className="demo-hover-btn inline-flex h-7 w-7 items-center justify-center rounded-[7px] border-0 bg-transparent disabled:cursor-not-allowed disabled:opacity-45"
-        style={{ color: "var(--demo-muted)" }}
+        className="demo-hover-btn inline-flex h-7 w-7 items-center justify-center rounded-[7px] border-0 disabled:cursor-not-allowed disabled:opacity-45"
+        style={{
+          color: open ? "var(--demo-accent-text)" : "var(--demo-muted)",
+          backgroundColor: open ? "var(--demo-hover)" : "transparent",
+        }}
       >
         {trigger}
       </button>
@@ -68,7 +72,7 @@ export const DemoPopoverMenu: React.FC<DemoPopoverMenuProps> = ({
       {open && (
         <div
           role="menu"
-          className="demo-pop-in absolute right-0 top-[calc(100%+4px)] z-[1400] rounded-[10px] border p-1"
+          className="demo-pop-in absolute right-0 top-[calc(100%+4px)] z-[1400] origin-top-right box-border rounded-[10px] border p-1"
           style={{
             minWidth,
             backgroundColor: "var(--demo-surface)",

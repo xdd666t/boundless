@@ -165,20 +165,40 @@ const VisionWorkspaceContent: React.FC = () => {
               filePath: ref.path,
             };
           } catch {
-            return null;
+            if (!ref.streamUrl) return null;
+            try {
+              const resp = await fetch(ref.streamUrl);
+              if (!resp.ok) return null;
+              const buf = await resp.arrayBuffer();
+              return {
+                fileName: ref.name,
+                mimeType: ref.mimeType || resp.headers.get('content-type') || 'application/octet-stream',
+                bytes: new Uint8Array(buf),
+                filePath: ref.path,
+              };
+            } catch {
+              return null;
+            }
           }
         })
       ).then(async (items) => {
         const valid = items.filter((x): x is ImportedImageFile => Boolean(x));
-        if (valid.length === 0) return;
+        if (valid.length === 0) {
+          pictureStore.getState().pushToast('未能读取投递的图片文件', 'warning');
+          return;
+        }
         const res = await pictureStore.getState().importFiles(valid);
         if (res.added.length > 0) {
           pictureStore
             .getState()
             .pushToast(
-              `已接收来自${relay.sourceLabel || '全局投递'}的 ${res.added.length} 张图片`,
+              `已接收${relay.sourceLabel ? `${relay.sourceLabel}的` : '拖入的'} ${res.added.length} 张图片`,
               'success'
             );
+        } else if (res.rejected.length > 0) {
+          pictureStore
+            .getState()
+            .pushToast(res.rejected[0]?.reason || '投递的文件格式不受支持', 'warning');
         }
       });
     }

@@ -131,8 +131,8 @@ export const ExcelSplitTab: React.FC<ExcelSplitTabProps> = ({
             ))}
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <label htmlFor="excel-split-header-row" className="text-2xs font-medium text-ink-subtle">
+          <div className="flex shrink-0 items-center gap-1.5">
+            <label htmlFor="excel-split-header-row" className="shrink-0 whitespace-nowrap text-2xs font-medium text-ink-subtle">
               表头行
             </label>
             <select

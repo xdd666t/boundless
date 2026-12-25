@@ -11,6 +11,8 @@ export interface BoundlessHostSnapshot {
   readonly enabledWorkshopIds: readonly string[];
   readonly activeWorkshops: readonly BoundlessWorkshopManifest[];
   readonly error: string | null;
+  readonly connecting?: boolean;
+  readonly switchError?: string | null;
 }
 
 export interface ConnectBoundlessOptions {
@@ -33,6 +35,8 @@ export class BoundlessHostClient {
     enabledWorkshopIds: [],
     activeWorkshops: [],
     error: null,
+    connecting: false,
+    switchError: null,
   };
   private includeNativeOnly = false;
   private inflightConnect: {
@@ -58,12 +62,13 @@ export class BoundlessHostClient {
   private recomputeActive(
     manifest: BoundlessManifest | null,
     enabledIds: readonly string[],
+    includeNativeOnly = this.includeNativeOnly,
   ): readonly BoundlessWorkshopManifest[] {
     if (!manifest) return [];
     const allowSet = new Set(enabledIds);
     return manifest.workshops.filter((w) => {
       if (!allowSet.has(w.id)) return false;
-      if (w.requiresNativeBackend && !manifest.capabilities.nativeBackend && !this.includeNativeOnly) {
+      if (w.requiresNativeBackend && !manifest.capabilities.nativeBackend && !includeNativeOnly) {
         return false;
       }
       return true;
@@ -71,7 +76,35 @@ export class BoundlessHostClient {
   }
 
   public async connect(opts: ConnectBoundlessOptions): Promise<BoundlessHostSnapshot> {
-    const endpoint = normalizeBoundlessEndpoint(opts.endpoint);
+    const hasMountedSession = this.snapshot.status === "mounted" && this.snapshot.manifest !== null;
+    let endpoint: string;
+    try {
+      endpoint = normalizeBoundlessEndpoint(opts.endpoint);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (hasMountedSession) {
+        this.snapshot = {
+          ...this.snapshot,
+          connecting: false,
+          switchError: msg,
+        };
+      } else {
+        this.snapshot = {
+          status: "error",
+          endpoint: opts.endpoint.trim() || null,
+          sessionToken: opts.sessionToken,
+          manifest: null,
+          enabledWorkshopIds: [],
+          activeWorkshops: [],
+          error: msg,
+          connecting: false,
+          switchError: null,
+        };
+      }
+      this.emit();
+      return this.snapshot;
+    }
+
     if (
       this.inflightConnect &&
       this.inflightConnect.endpoint === endpoint &&
@@ -80,14 +113,25 @@ export class BoundlessHostClient {
       return this.inflightConnect.promise;
     }
 
-    this.includeNativeOnly = Boolean(opts.includeNativeOnlyInWebMode);
-    this.snapshot = {
-      ...this.snapshot,
-      status: "connecting",
-      endpoint,
-      sessionToken: opts.sessionToken,
-      error: null,
-    };
+    const nextIncludeNativeOnly = Boolean(opts.includeNativeOnlyInWebMode);
+    if (hasMountedSession) {
+      // 隔离探测：切换端点期间绝不提前清空已有健康会话与侧栏固定项
+      this.snapshot = {
+        ...this.snapshot,
+        connecting: true,
+        switchError: null,
+      };
+    } else {
+      this.snapshot = {
+        ...this.snapshot,
+        status: "connecting",
+        endpoint,
+        sessionToken: opts.sessionToken,
+        error: null,
+        connecting: true,
+        switchError: null,
+      };
+    }
     this.emit();
 
     const task = (async (): Promise<BoundlessHostSnapshot> => {
@@ -97,27 +141,41 @@ export class BoundlessHostClient {
           opts.enabledWorkshopIds && opts.enabledWorkshopIds.length > 0
             ? opts.enabledWorkshopIds.filter((id) => manifest.workshops.some((w) => w.id === id))
             : manifest.workshops.map((w) => w.id);
+        this.includeNativeOnly = nextIncludeNativeOnly;
         this.snapshot = {
           status: "mounted",
           endpoint,
           sessionToken: opts.sessionToken,
           manifest,
           enabledWorkshopIds: defaultEnabled,
-          activeWorkshops: this.recomputeActive(manifest, defaultEnabled),
+          activeWorkshops: this.recomputeActive(manifest, defaultEnabled, nextIncludeNativeOnly),
           error: null,
+          connecting: false,
+          switchError: null,
         };
         this.emit();
         return this.snapshot;
       } catch (err) {
-        this.snapshot = {
-          status: "error",
-          endpoint,
-          sessionToken: opts.sessionToken,
-          manifest: null,
-          enabledWorkshopIds: [],
-          activeWorkshops: [],
-          error: err instanceof Error ? err.message : String(err),
-        };
+        const msg = err instanceof Error ? err.message : String(err);
+        if (this.snapshot.status === "mounted" && this.snapshot.manifest !== null) {
+          this.snapshot = {
+            ...this.snapshot,
+            connecting: false,
+            switchError: msg,
+          };
+        } else {
+          this.snapshot = {
+            status: "error",
+            endpoint,
+            sessionToken: opts.sessionToken,
+            manifest: null,
+            enabledWorkshopIds: [],
+            activeWorkshops: [],
+            error: msg,
+            connecting: false,
+            switchError: null,
+          };
+        }
         this.emit();
         return this.snapshot;
       }
@@ -161,6 +219,8 @@ export class BoundlessHostClient {
       enabledWorkshopIds: [],
       activeWorkshops: [],
       error: null,
+      connecting: false,
+      switchError: null,
     };
     this.emit();
   }

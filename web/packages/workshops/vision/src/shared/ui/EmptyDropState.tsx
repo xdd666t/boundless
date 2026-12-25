@@ -78,8 +78,8 @@ export const EmptyDropState: React.FC<EmptyDropStateProps> = ({
             <kbd className={kbdCls}>{isMac ? '⌘K' : 'Ctrl+K'}</kbd> 命令
           </span>
           <span aria-hidden="true">·</span>
-          <span>
-            <kbd className={kbdCls}>9</kbd> 搜图
+          <span title="也可按数字键 9 打开全网搜图">
+            <kbd className={kbdCls}>{isMac ? '⇧⌘F' : 'Ctrl+Shift+F'}</kbd> 搜图
           </span>
         </div>
       </div>

@@ -20,7 +20,7 @@ import { WordPreviewTab } from './WordPreviewTab';
 
 const TABS: Array<{ id: WordStudioTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'preview', label: '预览转换', icon: Eye },
-  { id: 'md-to-word', label: 'MD转Word', icon: FileCode2 },
+  { id: 'md-to-word', label: 'MD 转 Word', icon: FileCode2 },
   { id: 'merge', label: '合并文档', icon: Merge },
   { id: 'media', label: '提取原图', icon: Images },
 ];
@@ -169,7 +169,7 @@ export const WordStudioWorkspace: React.FC<WordStudioWorkspaceProps> = ({
 
   return (
     <div className="space-y-3">
-      <div role="tablist" aria-label="Word 工坊模式" className="grid grid-cols-4 gap-1 rounded-xl border border-line bg-sidebar/60 p-1">
+      <div role="tablist" aria-label="Word 工坊模式" className="inline-flex w-fit flex-wrap items-center gap-1 rounded-xl border border-line bg-sidebar/60 p-1">
         {TABS.map((t) => {
           const Icon = t.icon;
           const active = tab === t.id;

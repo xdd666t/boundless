@@ -148,7 +148,7 @@ export const QueueItemRow: React.FC<QueueItemRowProps> = React.memo((p) => {
         >
           <span className="min-w-0 truncate">
             {output
-              ? `原 ${formatBytes(asset.originalSize)} → ${formatBytes(output.size)}`
+              ? `${formatBytes(asset.originalSize)}→${formatBytes(output.size)}`
               : `${compactDimText} · ${formatBytes(asset.originalSize)}`}
           </span>
           {output && (

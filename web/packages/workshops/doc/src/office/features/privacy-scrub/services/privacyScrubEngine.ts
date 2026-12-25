@@ -61,7 +61,7 @@ export async function scrubAndReAuditDocument(
   const cleanedFile = createOfficeFileFromBytes({
     name: `${stripFileExtension(file.name)}_隐私脱敏.${file.extension}`,
     bytes: cleanedBytes,
-    sourceLabel: '隐私体检脱敏',
+    sourceLabel: '隐私检查脱敏',
   });
   const postFindings = await auditDocumentPrivacy(cleanedFile);
   return { cleanedFile, postFindings };

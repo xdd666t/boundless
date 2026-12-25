@@ -38,7 +38,7 @@ export const DemoToastStack: React.FC<DemoToastStackProps> = ({ items, onDismiss
   return (
     <div
       data-testid="demo-toast-stack"
-      className="pointer-events-none fixed bottom-4 right-4 z-[1600] flex w-fit max-w-[min(420px,calc(100vw-32px))] flex-col items-end gap-2"
+      className="pointer-events-none fixed bottom-4 right-4 z-[1600] flex w-[300px] max-w-[calc(100vw-32px)] flex-col items-stretch gap-2"
     >
       {items.map((item) => {
         const meta = TONE_STYLE[item.tone];
@@ -47,7 +47,7 @@ export const DemoToastStack: React.FC<DemoToastStackProps> = ({ items, onDismiss
           <div
             key={item.id}
             role="status"
-            className="demo-toast-in pointer-events-auto flex items-center gap-2.5 rounded-[10px] border px-3 py-2 text-[12px] font-medium"
+            className="demo-toast-in pointer-events-auto flex w-full items-center gap-2.5 rounded-[10px] border px-3 py-2 text-[12px] font-medium"
             style={{
               backgroundColor: "var(--demo-surface)",
               borderColor: "var(--demo-border)",

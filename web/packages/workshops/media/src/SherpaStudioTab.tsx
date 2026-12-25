@@ -55,6 +55,7 @@ export const SherpaStudioTab: React.FC<{
   const [customModelDir, setCustomModelDir] = useTraceString(MediaTraceKeys.mediaSherpaModelDir);
   const [submitting, setSubmitting] = useState(false);
   const [burning, setBurning] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(() => customModelDir.trim().length > 0);
 
   const [segments, setSegments] = useState<TranscriptSegment[]>([]);
   const [loadedSrtPath, setLoadedSrtPath] = useState("");
@@ -212,19 +213,28 @@ export const SherpaStudioTab: React.FC<{
                 </MoteBadge>
               </div>
               {!avail.sherpaReady && (
-                <MoteButton size="sm" variant="soft" icon={<Cpu size={12} />} onClick={() => nav.navigate(MainRouteIds.engines, { highlightEngineId: "sherpa-onnx" })}>
+                <MoteButton
+                  size="sm"
+                  variant="primary"
+                  className="w-full"
+                  icon={<Cpu size={12} />}
+                  onClick={() => nav.navigate(MainRouteIds.engines, { highlightEngineId: "sherpa-onnx" })}
+                >
                   安装 Sherpa-ONNX 引擎
                 </MoteButton>
               )}
               {!avail.senseVoiceReady && (
                 <MoteButton
                   size="sm"
-                  variant="primary"
+                  variant={avail.sherpaReady ? "primary" : "secondary"}
                   className="w-full max-w-full whitespace-normal text-center leading-tight"
+                  title={!avail.sherpaReady ? "建议先安装 Sherpa-ONNX 引擎" : undefined}
                   icon={<Download size={12} />}
                   onClick={() => void handleInstallSenseVoice()}
                 >
-                  <span className="truncate">下载 SenseVoice (~158 MB)</span>
+                  <span className="truncate">
+                    {avail.sherpaReady ? "下载 SenseVoice (~158 MB)" : "预下载 SenseVoice 模型"}
+                  </span>
                 </MoteButton>
               )}
             </div>
@@ -277,25 +287,39 @@ export const SherpaStudioTab: React.FC<{
               <MoteSwitch checked={useItn} onChange={setUseItn} ariaLabel="智能标点" />
             </div>
 
-            <label className="flex flex-col gap-1">
-              <span style={{ color: "var(--mote-text-tertiary)" }}>自定义模型目录（留空用托管模型）</span>
-              <div className="flex gap-1.5">
-                <MoteInput value={customModelDir} onChange={(e) => setCustomModelDir(e.target.value)} placeholder="留空自动托管" className="h-8 text-xs" />
-                <MoteButton
-                  size="sm"
-                  variant="secondary"
-                  icon={<FolderOpen size={12} />}
-                  onClick={async () => {
-                    try {
-                      const r = await env.backend.call("host.pickDirectory", { title: "选择 SenseVoice 模型目录" });
-                      if (r.path) setCustomModelDir(r.path);
-                    } catch {
-                      showMoteToast("请直接输入模型目录路径");
-                    }
-                  }}
-                />
-              </div>
-            </label>
+            <details
+              open={advancedOpen}
+              onToggle={(e) => setAdvancedOpen((e.currentTarget as HTMLDetailsElement).open)}
+              className="rounded-[9px] px-2.5 py-1.5"
+              style={{ backgroundColor: "var(--mote-surface-subtle)" }}
+            >
+              <summary
+                className="cursor-pointer select-none text-[11px] font-medium outline-none"
+                style={{ color: "var(--mote-text-secondary)" }}
+              >
+                高级设置
+              </summary>
+              <label className="mt-2 flex flex-col gap-1 pb-1">
+                <span style={{ color: "var(--mote-text-tertiary)" }}>自定义模型目录（留空用托管模型）</span>
+                <div className="flex gap-1.5">
+                  <MoteInput value={customModelDir} onChange={(e) => setCustomModelDir(e.target.value)} placeholder="留空自动托管" className="h-8 text-xs" />
+                  <MoteButton
+                    size="sm"
+                    variant="secondary"
+                    aria-label="选择自定义模型目录"
+                    icon={<FolderOpen size={12} />}
+                    onClick={async () => {
+                      try {
+                        const r = await env.backend.call("host.pickDirectory", { title: "选择 SenseVoice 模型目录" });
+                        if (r.path) setCustomModelDir(r.path);
+                      } catch {
+                        showMoteToast("请直接输入模型目录路径");
+                      }
+                    }}
+                  />
+                </div>
+              </label>
+            </details>
 
             <MoteButton
               size="sm"
@@ -325,7 +349,7 @@ export const SherpaStudioTab: React.FC<{
               disabled={submitting || !activeFile || !avail.sherpaReady || !modelReady}
               onClick={() => void handleTranscribe()}
             >
-              {submitting ? "提交转写中..." : "开始 100% 离线转写"}
+              {submitting ? "提交转写中..." : "开始离线转写"}
             </MoteButton>
           </div>
         </div>

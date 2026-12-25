@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Activity, Moon, PanelLeftClose, PanelLeftOpen, Sun } from "lucide-react";
+import { Activity, Moon, PanelLeftClose, PanelLeftOpen, Play, Sun, X } from "lucide-react";
 import {
   BoundlessHostClient,
   matchBoundlessDroppedFiles,
@@ -8,7 +8,12 @@ import {
   type BoundlessThemeTokens,
 } from "@boundless/fusion";
 import { BoundlessWorkshopSurface, useBoundlessHost } from "@boundless/fusion/react";
-import { DemoConfirmDialog, DemoRemoteEndpointDialog, DemoUpgradeDialog } from "./DemoDialogs";
+import {
+  DemoConfirmDialog,
+  DemoModalFrame,
+  DemoRemoteEndpointDialog,
+  DemoUpgradeDialog,
+} from "./DemoDialogs";
 import { DemoSidebar } from "./DemoSidebar";
 import { DemoToastStack } from "./DemoToastStack";
 import { DemoToolbox } from "./DemoToolbox";
@@ -134,7 +139,7 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
       }
       setToasts((prev) => {
         const base = prevSlotId ? prev.filter((item) => item.id !== prevSlotId) : prev;
-        return [...base.slice(-3), { id, message, tone }];
+        return [...base.slice(-1), { id, message, tone }];
       });
       const timer = window.setTimeout(() => {
         dismissToast(id);
@@ -233,16 +238,30 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
   }, [activeRoute, workshopMap]);
 
   const connectToEndpoint = useCallback(
-    async (endpoint: string, token?: string, successMessage?: string) => {
+    async (
+      endpoint: string,
+      token?: string,
+      successMessage?: string,
+      source: "dialog" | "bar" | "preset" = "bar",
+    ) => {
       const target = endpoint.trim();
       if (!target) return;
       setBusyAction("connect");
-      setRemoteError(null);
+      if (source === "dialog") setRemoteError(null);
       try {
         const res = await hostClient.connect({
           endpoint: target,
           sessionToken: token?.trim() || undefined,
         });
+        if (res.switchError) {
+          const friendly = formatConnectionError(res.switchError, target);
+          if (source === "dialog") {
+            setRemoteError(friendly);
+          } else {
+            showToast(friendly, "error", 4000, "mount-state");
+          }
+          return;
+        }
         if (res.status === "mounted") {
           setPaused(false);
           setShowRemoteForm(false);
@@ -251,8 +270,9 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
           showToast(successMessage ?? "无界扩展已挂载至百宝箱", "success", 3000, "mount-state");
         } else if (res.error) {
           const friendly = formatConnectionError(res.error, target);
-          setRemoteError(friendly);
-          showToast(friendly, "error", 4000, "mount-state");
+          if (source === "dialog") {
+            setRemoteError(friendly);
+          }
         }
       } finally {
         setBusyAction(null);
@@ -444,6 +464,14 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
     [pinnedIds, workshopMap],
   );
 
+  const pausedPinnedWorkshops = useMemo(() => {
+    if (!paused || !isMounted) return [];
+    const activeMap = new Map(snapshot.activeWorkshops.map((w) => [w.id, w]));
+    return pinnedIds
+      .map((id) => activeMap.get(id))
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+  }, [paused, isMounted, snapshot.activeWorkshops, pinnedIds]);
+
   const transientWorkshop =
     activeRoute !== "toolbox" && !pinnedIds.includes(activeRoute)
       ? (workshopMap.get(activeRoute) ?? null)
@@ -477,7 +505,7 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
       targetWorkshopId,
       subTab,
       files: relayed,
-      sourceLabel: "Demo 壳拖拽投递",
+      sourceLabel: "拖拽投递",
     });
     openWorkshop(targetWorkshopId);
   };
@@ -498,14 +526,20 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
         collapsed={sidebarCollapsed}
         isNarrow={isNarrow}
         drawerOpen={mobileDrawerOpen}
+        paused={paused && isMounted}
         activeRoute={activeRoute}
         pinnedWorkshops={pinnedWorkshops}
+        pausedPinnedWorkshops={pausedPinnedWorkshops}
         transientWorkshop={transientWorkshop}
         activeJobsByWorkshop={activeJobsByWorkshop}
         onSelectRoute={(id) => {
           if (id === "toolbox") setActiveRoute("toolbox");
           else openWorkshop(id);
           if (isNarrow) setMobileDrawerOpen(false);
+        }}
+        onPausedItemClick={(ws) => {
+          setActiveRoute("toolbox");
+          showToast(`「${ws.shortLabel || ws.label}」已暂停，请先点击「恢复」`, "warning", 3000, "mount-state");
         }}
         onCloseDrawer={() => setMobileDrawerOpen(false)}
         onUnpin={(id) => {
@@ -620,15 +654,16 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
               busyAction={busyAction}
               update={updateStatus}
               endpointDraft={endpointDraft}
+              hideErrorBanner={showRemoteForm}
               pinnedIds={pinnedIds}
               onOpenRemoteDialog={() => {
                 setRemoteError(null);
                 setShowRemoteForm(true);
               }}
-              onPrimaryConnect={() => void connectToEndpoint(endpointDraft, tokenDraft)}
+              onPrimaryConnect={() => void connectToEndpoint(endpointDraft, tokenDraft, undefined, "bar")}
               onConnectPreset={(ep) => {
                 setEndpointDraft(ep);
-                void connectToEndpoint(ep, tokenDraft);
+                void connectToEndpoint(ep, tokenDraft, undefined, "preset");
               }}
               onCheckUpdate={() => void handleCheckUpdate()}
               onOpenUpgradeDialog={() => setUpgradeDialogOpen(true)}
@@ -679,7 +714,7 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
                         setPendingRelay({ ...payload, id: `relay-${Date.now()}` });
                         openWorkshop(payload.targetWorkshopId);
                       },
-                      onToast: (msg, tone) => showToast(msg, tone ?? "info"),
+                      onToast: (msg, tone) => showToast(msg, tone ?? "info", 3000, "workshop-notice"),
                       onOpenCommandPalette: () => setActiveRoute("toolbox"),
                       onJobStatus: (count) =>
                         setActiveJobsByWorkshop((prev) => ({ ...prev, [wsId]: count })),
@@ -694,44 +729,95 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
 
       {/* 全局文件拖拽投递弹窗 */}
       {dropFiles.length > 0 && (
-        <div
-          className="demo-fade-in fixed inset-0 z-[1500] flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
-          onClick={() => setDropFiles([])}
-        >
-          <div
-            className="demo-pop-in w-full max-w-md rounded-[14px] border p-4"
-            style={{
-              backgroundColor: "var(--demo-surface)",
-              borderColor: "var(--demo-border)",
-              boxShadow: "var(--demo-shadow)",
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="text-[14px] font-bold">投递 {dropFiles.length} 个文件至无界工坊</div>
-            <div className="mt-3 flex flex-col gap-2">
-              {dropSuggestions.length === 0 ? (
-                <div className="text-[12px]" style={{ color: "var(--demo-muted)" }}>
-                  暂无匹配的已挂载无界工坊（请先挂载并启动无界扩展）
+        <DemoModalFrame
+          width={440}
+          testId="demo-drop-relay-dialog"
+          ariaLabel={`投递 ${dropFiles.length} 个文件至无界工坊`}
+          onClose={() => setDropFiles([])}
+          header={
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-[14px] font-bold">
+                  投递 {dropFiles.length} 个文件至无界工坊
                 </div>
-              ) : (
-                dropSuggestions.map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => void relayDroppedFiles(s.targetWorkshopId, s.subTab)}
-                    className="demo-hover-btn rounded-[10px] border p-3 text-left"
-                    style={{ borderColor: "var(--demo-border)" }}
-                  >
-                    <div className="text-[12px] font-semibold">{s.title}</div>
-                    <div className="mt-0.5 text-[11px]" style={{ color: "var(--demo-muted)" }}>
-                      {s.subtitle}
-                    </div>
-                  </button>
-                ))
+                <div className="mt-0.5 truncate text-[11px]" style={{ color: "var(--demo-tertiary)" }}>
+                  {dropFiles.map((f) => f.name).join("、")}
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="关闭投递弹窗"
+                onClick={() => setDropFiles([])}
+                className="demo-hover-btn inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px]"
+                style={{ color: "var(--demo-muted)" }}
+              >
+                <X size={15} />
+              </button>
+            </div>
+          }
+          footer={
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDropFiles([])}
+                className="demo-hover-btn box-border inline-flex h-8 items-center justify-center rounded-[8px] border px-3.5 text-[12px] font-medium"
+                style={{
+                  borderColor: "var(--demo-border)",
+                  backgroundColor: "var(--demo-surface)",
+                  color: "var(--demo-text)",
+                }}
+              >
+                取消
+              </button>
+              {isMounted && paused && (
+                <button
+                  type="button"
+                  data-testid="demo-drop-resume-btn"
+                  onClick={handleResume}
+                  className="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] px-3.5 text-[12px] font-semibold text-white transition-opacity hover:opacity-90"
+                  style={{ backgroundColor: "var(--demo-accent)" }}
+                >
+                  <Play size={12} />
+                  立即恢复
+                </button>
               )}
             </div>
+          }
+        >
+          <div className="flex flex-col gap-2">
+            {isMounted && paused ? (
+              <div
+                className="rounded-[10px] border px-3 py-3 text-[12px] leading-relaxed"
+                style={{
+                  borderColor: "var(--demo-border)",
+                  backgroundColor: "var(--demo-warning-bg)",
+                  color: "var(--demo-warning-fg)",
+                }}
+              >
+                无界扩展已暂停，恢复后即可投递处理。
+              </div>
+            ) : dropSuggestions.length === 0 ? (
+              <div className="text-[12px]" style={{ color: "var(--demo-muted)" }}>
+                暂无匹配的已挂载无界工坊（请先挂载并启动无界扩展）
+              </div>
+            ) : (
+              dropSuggestions.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => void relayDroppedFiles(s.targetWorkshopId, s.subTab)}
+                  className="demo-hover-btn rounded-[10px] border p-3 text-left"
+                  style={{ borderColor: "var(--demo-border)" }}
+                >
+                  <div className="text-[12px] font-semibold">{s.title}</div>
+                  <div className="mt-0.5 text-[11px]" style={{ color: "var(--demo-muted)" }}>
+                    {s.subtitle}
+                  </div>
+                </button>
+              ))
+            )}
           </div>
-        </div>
+        </DemoModalFrame>
       )}
 
       <DemoRemoteEndpointDialog
@@ -739,7 +825,7 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
         endpointDraft={endpointDraft}
         tokenDraft={tokenDraft}
         error={remoteError}
-        busy={snapshot.status === "connecting" || busyAction === "connect"}
+        busy={Boolean(snapshot.connecting) || snapshot.status === "connecting" || busyAction === "connect"}
         onEndpointDraftChange={(v) => {
           setEndpointDraft(v);
           setRemoteError(null);
@@ -753,7 +839,7 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
           setShowRemoteForm(false);
         }}
         onConnect={() =>
-          void connectToEndpoint(endpointDraft, tokenDraft, "已连接无界扩展服务")
+          void connectToEndpoint(endpointDraft, tokenDraft, "已连接无界扩展服务", "dialog")
         }
       />
 

@@ -85,7 +85,7 @@ export const DEFAULT_PIPELINE_RECIPES: readonly PipelineRecipe[] = [
     id: 'recipe-wechat-opt',
     name: '公众号配图一键优化',
     description: '限宽 1080px → 剥离 EXIF → JPEG 质量 82',
-    renamePattern: '{name}_wx_{w}x{h}',
+    renamePattern: '{name}_{w}x{h}',
     builtIn: true,
     createdAt: 1700000000000,
     updatedAt: 1700000000000,

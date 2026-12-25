@@ -93,7 +93,7 @@ export const EngineBatchConvertTab: React.FC<{
       if (produced.length > 0) {
         onRecordHistory({
           toolId: "doc-engine-convert",
-          toolName: "万能转换与 Typst 排版",
+          toolName: "格式转换与排版",
           inputNames: queue.map((q) => q.name),
           outputNames: produced.map((o) => o.name),
           summary: `${Array.from(enginesUsed).join("/")} 转换 ${produced.length} 份 → ${targetFormat.toUpperCase()}`,
@@ -109,39 +109,49 @@ export const EngineBatchConvertTab: React.FC<{
     }
   };
 
+  const allMissing = !avail?.libreOfficeReady && !avail?.pandocReady && !avail?.typstReady;
+
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-line bg-surface px-3.5 py-2.5 text-2xs">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-semibold text-ink-muted">本机引擎状态：</span>
           {[
-            { id: "libreoffice", label: "LibreOffice（Office→PDF 100%还原）", ready: avail?.libreOfficeReady },
-            { id: "pandoc", label: "Pandoc（万能文档互转）", ready: avail?.pandocReady },
+            { id: "libreoffice", label: "LibreOffice（Office 转 PDF）", ready: avail?.libreOfficeReady },
+            { id: "pandoc", label: "Pandoc（多格式互转）", ready: avail?.pandocReady },
             { id: "typst", label: "Typst（.typ 编译）", ready: avail?.typstReady },
           ].map((eng) => (
-            <button
+            <span
               key={eng.id}
-              type="button"
-              onClick={() => runtime.onOpenEngines?.(eng.id)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-sidebar/60 px-2 py-1 font-medium text-ink transition hover:border-accent/50"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-sidebar/60 px-2 py-1 font-medium text-ink"
             >
               <span className={cn("h-1.5 w-1.5 rounded-full", eng.ready ? "bg-emerald-500" : "bg-ink-subtle/60")} />
               <span>{eng.label}</span>
-              {!eng.ready && <span className="text-accent-ink">去安装</span>}
-            </button>
+            </span>
           ))}
         </div>
+        {allMissing && (
+          <button
+            type="button"
+            onClick={() => runtime.onOpenEngines?.("pandoc")}
+            className="om-btn-primary shrink-0 px-3 py-1 text-2xs"
+          >
+            <Cpu className="h-3.5 w-3.5" />
+            前往引擎中心
+          </button>
+        )}
       </div>
 
       <FileDropZone
         compact={queue.length > 0}
+        primaryActionVariant={allMissing ? "secondary" : "primary"}
         acceptedExtensions={ACCEPTED_EXTS}
         multiple
         trayFiles={trayFiles}
         onFilesSelected={onAddFiles}
         onRejectedFiles={(names) => onToast(formatRejectedFilesNotice("Office/MD/HTML/EPUB/LaTeX/Typst", names), "warning")}
         title={queue.length > 0 ? `已载入 ${queue.length} 份待转换文档` : "拖入 Word / Excel / PPT / Markdown / EPUB / LaTeX / Typst"}
-        subtitle="智能路由至本机 LibreOffice（高保真还原复杂公式表格）、Pandoc 或 Typst 离线批量转换"
+        subtitle="按格式自动调用本机 LibreOffice、Pandoc 或 Typst 进行离线批量转换"
       />
 
       {queue.length > 0 && (
@@ -228,9 +238,9 @@ export const EngineBatchConvertTab: React.FC<{
         </div>
       )}
 
-      {!avail?.libreOfficeReady && !avail?.pandocReady && queue.length === 0 && (
+      {!allMissing && (!avail?.libreOfficeReady || !avail?.pandocReady) && queue.length === 0 && (
         <div className="flex items-center justify-between rounded-xl border border-line bg-sidebar/40 px-4 py-3 text-2xs text-ink-muted">
-          <span className="inline-flex items-center gap-2"><Cpu className="h-3.5 w-3.5 text-accent-ink" />提示：在引擎中心绑定本机 LibreOffice 或一键拉取 Pandoc 后即可启用高保真批转</span>
+          <span className="inline-flex items-center gap-2"><Cpu className="h-3.5 w-3.5 text-accent-ink" />提示：可在引擎中心继续补充其他转换引擎</span>
           <button type="button" onClick={() => runtime.onOpenEngines?.("pandoc")} className="font-semibold text-accent-ink hover:underline">
             前往引擎中心 →
           </button>

@@ -58,17 +58,17 @@ var (
 	safeGPUIDRe      = regexp.MustCompile(`^(?:auto|\d+(?:,\d+)*)$`)
 	knownModelLabels = map[string]UpscaleModelInfo{
 		"upscayl-standard-4x":     {ID: "upscayl-standard-4x", DisplayName: "通用写真标准", Category: "photo", NativeScale: 4, Summary: "均衡细节与自然纹理，日常写真与风景首选", Source: "builtin"},
-		"upscayl-lite-4x":         {ID: "upscayl-lite-4x", DisplayName: "轻量极速超分", Category: "fast", NativeScale: 4, Summary: "显存占用低、速度极快，适合大批量图片", Source: "builtin"},
+		"upscayl-lite-4x":         {ID: "upscayl-lite-4x", DisplayName: "轻量快速超分", Category: "fast", NativeScale: 4, Summary: "显存占用低、推理较快，适合批量图片", Source: "builtin"},
 		"high-fidelity-4x":        {ID: "high-fidelity-4x", DisplayName: "高保真还原", Category: "photo", NativeScale: 4, Summary: "克制锐化不假面，忠实还原真实摄影质感", Source: "builtin"},
 		"remacri-4x":              {ID: "remacri-4x", DisplayName: "Remacri 细腻质感", Category: "photo", NativeScale: 4, Summary: "人像发丝与织物纹理柔和自然，无涂抹感", Source: "builtin"},
 		"remacri":                 {ID: "remacri", DisplayName: "Remacri 细腻质感", Category: "photo", NativeScale: 4, Summary: "人像发丝与织物纹理柔和自然，无涂抹感", Source: "builtin"},
 		"ultramix-balanced-4x":    {ID: "ultramix-balanced-4x", DisplayName: "UltraMix 平衡增强", Category: "photo", NativeScale: 4, Summary: "兼顾锐度与降噪，压缩糊图修复利器", Source: "builtin"},
-		"ultrasharp-4x":           {ID: "ultrasharp-4x", DisplayName: "UltraSharp 极致锐化", Category: "sharp", NativeScale: 4, Summary: "拉满建筑/文字/界面边缘清晰度", Source: "builtin"},
-		"ultrasharp":              {ID: "ultrasharp", DisplayName: "UltraSharp 极致锐化", Category: "sharp", NativeScale: 4, Summary: "拉满建筑/文字/界面边缘清晰度", Source: "builtin"},
+		"ultrasharp-4x":           {ID: "ultrasharp-4x", DisplayName: "UltraSharp 高清锐化", Category: "sharp", NativeScale: 4, Summary: "适合建筑、文字与界面细节增强", Source: "builtin"},
+		"ultrasharp":              {ID: "ultrasharp", DisplayName: "UltraSharp 高清锐化", Category: "sharp", NativeScale: 4, Summary: "适合建筑、文字与界面细节增强", Source: "builtin"},
 		"digital-art-4x":          {ID: "digital-art-4x", DisplayName: "数字插画动漫", Category: "anime", NativeScale: 4, Summary: "二次元线条利落干净，色块过渡无噪点", Source: "builtin"},
 		"realesrgan-x4plus":       {ID: "realesrgan-x4plus", DisplayName: "Real-ESRGAN 通用", Category: "photo", NativeScale: 4, Summary: "经典全能超分模型，适配各类真实照片", Source: "builtin"},
 		"realesrgan-x4plus-anime": {ID: "realesrgan-x4plus-anime", DisplayName: "Real-ESRGAN 动漫", Category: "anime", NativeScale: 4, Summary: "专为插画、漫画与赛璐璐动画优化", Source: "builtin"},
-		"realesr-animevideov3":    {ID: "realesr-animevideov3", DisplayName: "动漫极速轻量 v3", Category: "fast", NativeScale: 4, Summary: "超轻量快速推理，适合大批量动漫截图", Source: "builtin"},
+		"realesr-animevideov3":    {ID: "realesr-animevideov3", DisplayName: "动漫轻量快速 v3", Category: "fast", NativeScale: 4, Summary: "轻量快速推理，适合批量动漫截图", Source: "builtin"},
 	}
 )
 

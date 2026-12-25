@@ -70,12 +70,12 @@ export const DiffDocumentSlot: React.FC<DiffDocumentSlotProps> = ({
           onRejectedFiles={onRejected}
           title={
             docName
-              ? `已载入：${docName}（点击更换）`
+              ? `已载入：${docName}`
               : multiple
-                ? `拖入${label}（一次拖入 2 份自动填满 A + B）`
-                : `拖入${label}（DOCX / PDF / MD / TXT）`
+                ? `拖入${label}（双份自动分填）`
+                : `拖入${label}`
           }
-          subtitle="支持跨格式无损抽词对比"
+          subtitle="DOCX / PDF / MD / TXT"
         />
       )}
     </div>

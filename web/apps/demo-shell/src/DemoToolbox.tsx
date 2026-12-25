@@ -16,6 +16,7 @@ export interface DemoToolboxProps {
   readonly busyAction: string | null;
   readonly update: DemoUpdateStatus | null;
   readonly endpointDraft: string;
+  readonly hideErrorBanner?: boolean;
   readonly pinnedIds: readonly string[];
   readonly onOpenRemoteDialog: () => void;
   readonly onPrimaryConnect: () => void;
@@ -45,6 +46,7 @@ export const DemoToolbox: React.FC<DemoToolboxProps> = ({
   busyAction,
   update,
   endpointDraft,
+  hideErrorBanner = false,
   pinnedIds,
   onOpenRemoteDialog,
   onPrimaryConnect,
@@ -125,6 +127,7 @@ export const DemoToolbox: React.FC<DemoToolboxProps> = ({
           busyAction={busyAction}
           update={update}
           endpointDraft={endpointDraft}
+          hideErrorBanner={hideErrorBanner}
           onOpenRemoteDialog={onOpenRemoteDialog}
           onPrimaryConnect={onPrimaryConnect}
           onConnectPreset={onConnectPreset}
@@ -158,25 +161,43 @@ export const DemoToolbox: React.FC<DemoToolboxProps> = ({
             当前未挂载无界扩展
           </div>
           <div className="mt-1 max-w-md text-[12px]" style={{ color: "var(--demo-muted)" }}>
-            点击上方「挂载」接入本地引擎，也可切换以下预设
+            点击上方「挂载」接入当前默认服务，也可切换其他方式
           </div>
           <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+            {endpointDraft.toLowerCase().includes(":5190") ? (
+              <button
+                type="button"
+                title={DEFAULT_LOCAL_ENDPOINT}
+                onClick={() => onConnectPreset(DEFAULT_LOCAL_ENDPOINT)}
+                className="demo-hover-btn inline-flex h-8 items-center gap-1.5 rounded-[8px] border px-3 text-[12px] font-medium"
+                style={{
+                  borderColor: "var(--demo-border)",
+                  backgroundColor: "var(--demo-surface)",
+                  color: "var(--demo-text)",
+                }}
+              >
+                <HardDrive size={13} />
+                <span>本地引擎</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                title={DEFAULT_WEB_DEV_ENDPOINT}
+                onClick={() => onConnectPreset(DEFAULT_WEB_DEV_ENDPOINT)}
+                className="demo-hover-btn inline-flex h-8 items-center gap-1.5 rounded-[8px] border px-3 text-[12px] font-medium"
+                style={{
+                  borderColor: "var(--demo-border)",
+                  backgroundColor: "var(--demo-surface)",
+                  color: "var(--demo-text)",
+                }}
+              >
+                <Globe size={13} />
+                <span>纯 Web 开发态</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => onConnectPreset(DEFAULT_LOCAL_ENDPOINT)}
-              className="demo-hover-btn inline-flex h-8 items-center gap-1.5 rounded-[8px] border px-3 text-[12px] font-medium"
-              style={{
-                borderColor: "var(--demo-border)",
-                backgroundColor: "var(--demo-surface)",
-                color: "var(--demo-text)",
-              }}
-            >
-              <HardDrive size={13} />
-              <span>本地引擎 (:18280)</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onConnectPreset(DEFAULT_WEB_DEV_ENDPOINT)}
+              onClick={onOpenRemoteDialog}
               className="demo-hover-btn inline-flex h-8 items-center gap-1.5 rounded-[8px] border px-3 text-[12px] font-medium"
               style={{
                 borderColor: "var(--demo-border)",
@@ -185,7 +206,7 @@ export const DemoToolbox: React.FC<DemoToolboxProps> = ({
               }}
             >
               <Globe size={13} />
-              <span>纯 Web 开发态 (:5190)</span>
+              <span>连接自定义地址</span>
             </button>
           </div>
         </div>
@@ -234,7 +255,7 @@ export const DemoToolbox: React.FC<DemoToolboxProps> = ({
           <div
             data-testid="demo-toolbox-grid"
             className="grid gap-3"
-            style={{ gridTemplateColumns: "repeat(auto-fill, minmax(264px, 1fr))" }}
+            style={{ gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))" }}
           >
             {visibleWorkshops.map((ws) => {
               const pinned = pinnedSet.has(ws.id);
@@ -245,7 +266,7 @@ export const DemoToolbox: React.FC<DemoToolboxProps> = ({
                   onClick={() => onOpenWorkshop(ws.id)}
                   className="group flex cursor-pointer flex-col justify-between rounded-[12px] border p-4 transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md"
                   style={{
-                    minHeight: 126,
+                    minHeight: 140,
                     backgroundColor: "var(--demo-surface)",
                     borderColor: "var(--demo-border)",
                   }}
@@ -266,7 +287,7 @@ export const DemoToolbox: React.FC<DemoToolboxProps> = ({
                       </div>
                     </div>
                     <p
-                      className="mt-2.5 line-clamp-1 text-[12px] leading-[1.5]"
+                      className="mt-2.5 line-clamp-2 min-h-[36px] text-[12px] leading-[1.5]"
                       title={ws.description}
                       style={{ color: "var(--demo-muted)" }}
                     >
@@ -315,10 +336,19 @@ export const DemoToolbox: React.FC<DemoToolboxProps> = ({
           {!nativeBackend && nativeOnlyCount > 0 ? (
             <div
               data-testid="demo-web-mode-note"
-              className="mt-3 px-1 text-[11px]"
+              className="mt-3 flex flex-wrap items-center gap-2 px-1 text-[11px]"
               style={{ color: "var(--demo-tertiary)" }}
             >
-              另有 {nativeOnlyCount} 个本地能力工坊需连接本地引擎后启用
+              <span>另有 {nativeOnlyCount} 个本地能力工坊需连接本地引擎后启用</span>
+              <button
+                type="button"
+                title={DEFAULT_LOCAL_ENDPOINT}
+                onClick={() => onConnectPreset(DEFAULT_LOCAL_ENDPOINT)}
+                className="font-semibold underline underline-offset-2 transition-opacity hover:opacity-80"
+                style={{ color: "var(--demo-accent-text)" }}
+              >
+                连接本地引擎
+              </button>
             </div>
           ) : null}
         </>

@@ -170,7 +170,7 @@ export const MarkupWatermarkPanel: React.FC<MarkupWatermarkPanelProps> = (p) => 
                 type="button"
                 disabled={!p.selectedWatermark}
                 onClick={() => p.onSnapNineGrid(Math.floor(idx / 3) as 0 | 1 | 2, (idx % 3) as 0 | 1 | 2)}
-                className="rounded-md border border-line bg-canvas py-1 text-3xs font-medium text-ink-muted transition hover:border-accent hover:text-accent-ink disabled:cursor-not-allowed disabled:border-line disabled:bg-[var(--mote-disabled-bg)] disabled:text-[var(--mote-disabled-fg)]"
+                className="rounded-md border border-line bg-canvas py-1 text-3xs font-medium text-ink-muted transition hover:border-accent hover:text-accent-ink disabled:cursor-not-allowed disabled:border-line disabled:bg-[var(--mote-disabled-bg)] disabled:text-[var(--mote-disabled-fg)] disabled:opacity-45"
               >
                 {label}
               </button>

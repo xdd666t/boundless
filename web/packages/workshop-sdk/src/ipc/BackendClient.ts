@@ -114,12 +114,24 @@ export class BackendClient {
 
   public resolveStreamUrl(refOrToken: string | LocalFileRef): string {
     if (typeof refOrToken !== "string") {
-      if (refOrToken.streamUrl.startsWith("http://") || refOrToken.streamUrl.startsWith("https://")) {
+      if (
+        refOrToken.streamUrl.startsWith("http://") ||
+        refOrToken.streamUrl.startsWith("https://") ||
+        refOrToken.streamUrl.startsWith("blob:") ||
+        refOrToken.streamUrl.startsWith("data:")
+      ) {
         return refOrToken.streamUrl;
       }
       return `${this.getHttpBaseUrl()}/api/local-file/${refOrToken.token}`;
     }
-    if (refOrToken.startsWith("http://") || refOrToken.startsWith("https://")) return refOrToken;
+    if (
+      refOrToken.startsWith("http://") ||
+      refOrToken.startsWith("https://") ||
+      refOrToken.startsWith("blob:") ||
+      refOrToken.startsWith("data:")
+    ) {
+      return refOrToken;
+    }
     return `${this.getHttpBaseUrl()}/api/local-file/${refOrToken}`;
   }
 

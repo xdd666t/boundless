@@ -24,7 +24,7 @@ export interface ToolMeta {
 export const TOOL_META_MAP: Record<ToolId, ToolMeta> = {
   compress: {
     id: 'compress',
-    label: '极致压缩',
+    label: '智能压缩',
     shortLabel: '压缩',
     description: '支持 JPG / PNG / WebP / AVIF 的无损与有损智能体积瘦身',
     shortcut: '1',

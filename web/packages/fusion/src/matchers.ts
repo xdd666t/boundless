@@ -58,13 +58,17 @@ export interface BoundlessSniffHit {
   readonly targetSubTab?: string;
 }
 
-function resolveDocAutoSubTab(fileNames: readonly string[]): string {
+export function resolveDocAutoSubTab(fileNames: readonly string[]): string {
   const exts = fileNames.map((n) => (n.includes(".") ? n.slice(n.lastIndexOf(".") + 1).toLowerCase() : ""));
-  if (exts.some((e) => e === "docx")) return "word-studio";
-  if (exts.some((e) => e === "xlsx" || e === "csv")) return "excel-studio";
-  if (exts.some((e) => e === "pptx")) return "ppt-studio";
+  if (exts.some((e) => ["docx", "doc", "md", "markdown", "html", "htm", "txt"].includes(e))) {
+    return "word-studio";
+  }
+  if (exts.some((e) => ["xlsx", "xls", "csv", "tsv"].includes(e))) return "excel-studio";
+  if (exts.some((e) => ["pptx", "ppt"].includes(e))) return "ppt-studio";
   if (exts.some((e) => e === "pdf")) return "pdf-pages";
-  return "image-to-pdf";
+  if (exts.some((e) => ["epub", "tex", "rtf", "typ"].includes(e))) return "doc-engine-convert";
+  if (exts.some((e) => IMG_EXTS.has(e))) return "image-to-pdf";
+  return "pdf-pages";
 }
 
 export function matchBoundlessDroppedFiles(

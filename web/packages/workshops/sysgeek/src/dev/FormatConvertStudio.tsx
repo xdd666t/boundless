@@ -130,7 +130,13 @@ export const FormatConvertStudio: React.FC = () => {
   const [srcFmt, setSrcFmt] = useTraceState<DataFmt>(SysGeekTraceKeys.sysgeekDevConvertSrc, normalizeDataFmt);
   const [dstFmt, setDstFmt] = useTraceState<DataFmt>(SysGeekTraceKeys.sysgeekDevConvertDst, normalizeDataFmt);
   const [srcText, setSrcText] = useState(() => SAMPLE_BY_FMT[srcFmt]);
-  const [dstText, setDstText] = useState("");
+  const [dstText, setDstText] = useState(() => {
+    try {
+      return stringifyData(parseData(SAMPLE_BY_FMT[srcFmt], srcFmt), dstFmt);
+    } catch {
+      return "";
+    }
+  });
 
   const [sqlDialect, setSqlDialect] = useTraceState<"sql" | "mysql" | "postgresql" | "sqlite">(
     SysGeekTraceKeys.sysgeekDevSqlDialect,
@@ -179,6 +185,7 @@ export const FormatConvertStudio: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <MoteSegmentedTabs
           variant="subtle"
+          className="w-fit self-start"
           value={mode}
           onChange={setMode}
           items={[

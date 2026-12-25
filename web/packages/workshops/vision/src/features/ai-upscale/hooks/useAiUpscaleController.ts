@@ -36,10 +36,10 @@ const FALLBACK_BUILTIN_MODELS: readonly UpscaleModelInfo[] = [
   },
   {
     id: 'ultrasharp',
-    displayName: '4x-UltraSharp 极致锐化',
+    displayName: '4x-UltraSharp 高清锐化',
     category: 'sharp',
     nativeScale: 4,
-    summary: '高频纹理、文字截图与建筑细节极致锐利',
+    summary: '适合文字截图、纹理与建筑细节增强',
     source: 'builtin',
   },
   {
@@ -52,10 +52,10 @@ const FALLBACK_BUILTIN_MODELS: readonly UpscaleModelInfo[] = [
   },
   {
     id: 'realesr-animevideov3',
-    displayName: 'AnimeVideo v3 极速版',
+    displayName: 'AnimeVideo v3 快速版',
     category: 'fast',
     nativeScale: 4,
-    summary: '超快推理吞吐，适合大批量动漫与 UI 截图',
+    summary: '轻量快速模型，适合批量动漫与界面截图',
     source: 'builtin',
   },
 ];

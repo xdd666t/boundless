@@ -98,14 +98,15 @@ export const MoteToaster: React.FC = () => {
 
   return (
     <Toaster
-      position="top-center"
-      offset={16}
-      visibleToasts={4}
+      position="bottom-center"
+      offset={{ bottom: 104, left: 16, right: 16 }}
+      mobileOffset={{ bottom: 104, left: 16, right: 16 }}
+      visibleToasts={2}
       closeButton
       theme={resolvedDark ? "dark" : "light"}
-      style={{ zIndex: MOTE_OVERLAY_RANK.toast }}
+      style={{ zIndex: MOTE_OVERLAY_RANK.toast, bottom: 104 }}
       toastOptions={{
-        duration: 3200,
+        duration: 2600,
         style: {
           background: "var(--mote-surface)",
           color: "var(--mote-text-primary)",
@@ -122,7 +123,7 @@ export const MoteToaster: React.FC = () => {
           cancelButton:
             "!bg-[var(--mote-surface-subtle)] !text-[var(--mote-text-secondary)] !rounded-[7px]",
           closeButton:
-            "!bg-[var(--mote-surface)] !border-[var(--mote-border)] !text-[var(--mote-text-secondary)] hover:!text-[var(--mote-text-primary)]",
+            "mote-sonner-close !bg-transparent !border-0 !text-[var(--mote-text-secondary)] hover:!text-[var(--mote-text-primary)]",
         },
       }}
     />

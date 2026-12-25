@@ -46,7 +46,7 @@ const SCRUB_PILLS: Array<{ key: keyof ScrubOptions; label: string; tip: string }
 ];
 
 function buildPrivacySummaryTitle(entries: readonly PrivacyAuditEntry[]): string {
-  if (entries.length === 0) return '批量拖入 PDF / Word / Excel / PPT 进行隐私体检';
+  if (entries.length === 0) return '批量拖入 PDF / Word / Excel / PPT 进行隐私检查';
   const validEntries = entries.filter((e) => e.status === 'ready');
   const errorCount = entries.filter((e) => e.status === 'encrypted' || e.status === 'corrupted').length;
   const skipSuffix = errorCount > 0 ? ` · 跳过 ${errorCount} 份异常/加密件` : '';
@@ -65,9 +65,9 @@ function buildPrivacySummaryTitle(entries: readonly PrivacyAuditEntry[]): string
     return `已清洗复检 ${validEntries.length} 份有效文档（${totalFindings} 项 → ${totalAfter} 项）${skipSuffix}`;
   }
   if (validEntries.length === 0 && errorCount > 0) {
-    return `队列含 ${errorCount} 份异常/加密件（无法体检）· 请移除或解密后重试`;
+    return `队列含 ${errorCount} 份异常/加密件（无法检查）· 请移除或解密后重试`;
   }
-  return `已体检 ${validEntries.length} 份有效文档（共检出 ${totalFindings} 项可清洗痕迹）${skipSuffix}`;
+  return `已检查 ${validEntries.length} 份有效文档（共检出 ${totalFindings} 项可清洗痕迹）${skipSuffix}`;
 }
 
 export const PrivacyScrubWorkspace: React.FC<PrivacyScrubWorkspaceProps> = ({
@@ -175,7 +175,7 @@ export const PrivacyScrubWorkspace: React.FC<PrivacyScrubWorkspaceProps> = ({
       if (cleanedOutputs.length > 0) {
         onRecordHistory({
           toolId: 'privacy-scrub',
-          toolName: '文档隐私体检与元数据抹除',
+          toolName: '文档隐私检查与元数据抹除',
           inputNames: processedInputs,
           outputNames: cleanedOutputs.map((o) => o.name),
           summary: `批量抹除 ${cleanedOutputs.length} 份文档敏感痕迹（${totalBefore} 项 → ${totalAfter} 项）`,
@@ -251,7 +251,7 @@ export const PrivacyScrubWorkspace: React.FC<PrivacyScrubWorkspaceProps> = ({
               )}
             >
               <Trash2 className="h-3.5 w-3.5" />
-              {clearConfirm.confirming ? '再次点击确认清空队列' : '清空体检队列'}
+              {clearConfirm.confirming ? '再次点击确认清空队列' : '清空检查队列'}
             </button>
             <button
               type="button"

@@ -90,6 +90,7 @@ const ANNOTATE_TOOLS: ReadonlyArray<{ id: AnnotateToolKind; label: string; keyHi
 
 const QUICK_COLORS = ['#ef4444', '#f59e0b', '#10b981', '#3b82f6', '#8b5cf6', '#ffffff', '#111827'];
 const DARK_SWATCHES = new Set(['#111827']);
+const LIGHT_SWATCHES = new Set(['#ffffff']);
 
 export const MarkupAnnotatePanel: React.FC<{
   tool: AnnotateToolKind;
@@ -151,6 +152,7 @@ export const MarkupAnnotatePanel: React.FC<{
       <div className="flex items-center gap-1">
         {QUICK_COLORS.map((col) => {
           const isDark = DARK_SWATCHES.has(col);
+          const isLight = LIGHT_SWATCHES.has(col);
           const active = p.color.toLowerCase() === col.toLowerCase();
           return (
             <button
@@ -165,7 +167,9 @@ export const MarkupAnnotatePanel: React.FC<{
                   ? 'scale-110 ring-2 ring-accent ring-offset-1 ring-offset-surface'
                   : isDark
                     ? 'border-line dark:ring-1 dark:ring-white/35'
-                    : 'border-line'
+                    : isLight
+                      ? 'border-slate-300 ring-1 ring-slate-300/80 dark:border-line dark:ring-0'
+                      : 'border-line'
               )}
             />
           );

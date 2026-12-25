@@ -154,7 +154,7 @@ export const SearchToolbarPopovers: React.FC<SearchToolbarPopoversProps> = (p) =
           </div>
           {(
             [
-              { value: 'aggregate' as const, label: '全网聚合 (5 源竞速)' },
+              { value: 'aggregate' as const, label: '全网聚合 (5 源默认)' },
               { value: 'cc' as const, label: '仅知识共享 CC 源' },
             ] as const
           ).map((item) => (

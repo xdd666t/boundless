@@ -191,17 +191,19 @@
 
 /* 覆盖 react-advanced-cropper 死黑底色，保持中性冷板岩质感 */
 html:not([data-theme="dark"]) .advanced-cropper,
-html:not([data-theme="dark"]) .advanced-cropper__background,
+html:not([data-theme="dark"]) .advanced-cropper__background {
+  background: transparent;
+}
 html:not([data-theme="dark"]) .advanced-cropper__foreground {
-  background-color: rgb(30, 41, 59) !important;
-  background: rgb(30, 41, 59) !important;
+  background-color: rgba(241, 245, 249, 0.56);
 }
 
 html[data-theme="dark"] .advanced-cropper,
-html[data-theme="dark"] .advanced-cropper__background,
+html[data-theme="dark"] .advanced-cropper__background {
+  background: transparent;
+}
 html[data-theme="dark"] .advanced-cropper__foreground {
-  background-color: rgb(15, 23, 42) !important;
-  background: rgb(15, 23, 42) !important;
+  background-color: rgba(15, 23, 42, 0.62);
 }
 
 .nm-scroll-stable {

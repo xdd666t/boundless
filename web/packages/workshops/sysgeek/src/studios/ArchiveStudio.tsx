@@ -247,17 +247,30 @@ export const ArchiveStudio: React.FC<{
           >
             添加目录
           </MoteButton>
-          <MoteSelect
-            value={createFmt}
-            onChange={(e) => {
-              fmtTouchedRef.current = true;
-              setCreateFmt(e.target.value as "7z" | "zip" | "tar");
-            }}
-          >
-            <option value="zip">.zip（全平台通用）</option>
-            <option value="7z">.7z（高压缩率，支持加密文件名）</option>
-            <option value="tar">.tar（无损归档）</option>
-          </MoteSelect>
+          {sevenZipReady ? (
+            <MoteSelect
+              value={createFmt}
+              onChange={(e) => {
+                fmtTouchedRef.current = true;
+                setCreateFmt(e.target.value as "7z" | "zip" | "tar");
+              }}
+            >
+              <option value="zip">.zip（全平台通用）</option>
+              <option value="7z">.7z（高压缩率，支持加密文件名）</option>
+              <option value="tar">.tar（无损归档）</option>
+            </MoteSelect>
+          ) : (
+            <span
+              className="inline-flex h-8 shrink-0 items-center rounded-[8px] px-2.5 text-[11.5px] font-medium"
+              style={{
+                backgroundColor: "var(--mote-surface-subtle)",
+                border: "1px solid var(--mote-border)",
+                color: "var(--mote-text-secondary)",
+              }}
+            >
+              格式：ZIP（全平台通用）
+            </span>
+          )}
           <MoteSelect value={String(createLevel)} onChange={(e) => setCreateLevel(Number(e.target.value))}>
             <option value="0">仅存储 (L0)</option>
             <option value="1">极速压缩 (L1)</option>

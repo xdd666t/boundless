@@ -6,10 +6,22 @@ export interface DiscoverManifestOptions {
   readonly fetchImpl?: typeof fetch;
 }
 
+const INVALID_ENDPOINT_MSG = "请输入以 http:// 或 https:// 开头的服务地址";
+const INVALID_MANIFEST_MSG = "该地址未返回有效的无界扩展清单";
+
 export function normalizeBoundlessEndpoint(rawEndpoint: string): string {
   const clean = rawEndpoint.trim().replace(/\/+$/, "");
   if (!clean) {
     throw new Error("Boundless 服务地址不能为空");
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(clean);
+  } catch {
+    throw new Error(INVALID_ENDPOINT_MSG);
+  }
+  if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || !parsed.hostname) {
+    throw new Error(INVALID_ENDPOINT_MSG);
   }
   return clean;
 }
@@ -48,7 +60,22 @@ export async function discoverBoundlessManifest(
     if (!resp.ok) {
       throw new Error(`发现 Boundless 清单失败 (HTTP ${resp.status})`);
     }
-    const parsed = (await resp.json()) as Partial<BoundlessManifest> | null;
+    const contentType = resp.headers?.get?.("content-type") ?? "";
+    if (contentType && !/json/i.test(contentType)) {
+      throw new Error(INVALID_MANIFEST_MSG);
+    }
+    let parsed: Partial<BoundlessManifest> | null;
+    try {
+      parsed = (await resp.json()) as Partial<BoundlessManifest> | null;
+    } catch (err) {
+      if (
+        err instanceof SyntaxError ||
+        (err instanceof Error && /unexpected token|syntaxerror|json/i.test(err.message))
+      ) {
+        throw new Error(INVALID_MANIFEST_MSG);
+      }
+      throw err;
+    }
     if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.workshops)) {
       throw new Error("Boundless 清单格式无效：缺少 workshops 节点数组");
     }

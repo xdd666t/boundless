@@ -315,13 +315,13 @@ export const PipelineSidebarPanel: React.FC<PipelineSidebarPanelProps> = (p) => 
                 placeholder="{name}_opt"
                 className="w-full rounded-lg border border-line bg-canvas px-2 py-1 font-mono text-2xs text-ink outline-none focus:border-accent"
               />
-              <div className="flex flex-wrap items-center gap-1">
+              <div className="flex flex-wrap gap-1.5">
                 {TEMPLATE_CHIPS.map((tok) => (
                   <button
                     key={tok}
                     type="button"
                     onClick={() => insertToken(tok)}
-                    className="rounded-md border border-line bg-canvas px-1.5 py-0.5 font-mono text-3xs text-ink-muted transition hover:border-accent hover:bg-accent-soft hover:text-accent-ink"
+                    className="whitespace-nowrap rounded-md border border-line bg-canvas px-1.5 py-0.5 font-mono text-3xs text-ink-muted transition hover:border-accent hover:bg-accent-soft hover:text-accent-ink"
                   >
                     {tok}
                   </button>

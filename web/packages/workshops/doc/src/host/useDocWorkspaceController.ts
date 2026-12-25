@@ -133,7 +133,43 @@ export function useDocWorkspaceController() {
         });
       }),
     )
-      .then((items) => sendFilesToTool(targetTool, items, relay.sourceLabel))
+      .then((items) => {
+        const toolDef = getToolById(targetTool);
+        const accepted = items.filter((item) => doesToolAcceptFile(toolDef, item.name));
+        const rejected = items.filter((item) => !doesToolAcceptFile(toolDef, item.name));
+        if (accepted.length > 0) {
+          sendFilesToTool(targetTool, accepted, relay.sourceLabel);
+          if (rejected.length > 0) {
+            showMoteToast(
+              formatRejectedFilesNotice(toolDef.shortName, rejected.map((r) => r.name)),
+              { tone: "warning" },
+            );
+          }
+          return;
+        }
+        const firstExt = items[0]?.extension;
+        const fallback = firstExt ? getCompatibleToolsForExtension(firstExt, targetTool)[0] : undefined;
+        if (fallback) {
+          const fallbackAccepted = items.filter((item) => doesToolAcceptFile(fallback, item.name));
+          const fallbackRejected = items.filter((item) => !doesToolAcceptFile(fallback, item.name));
+          sendFilesToTool(fallback.id, fallbackAccepted, relay.sourceLabel);
+          if (fallbackRejected.length > 0) {
+            showMoteToast(
+              formatRejectedFilesNotice(fallback.shortName, fallbackRejected.map((r) => r.name)),
+              { tone: "warning" },
+            );
+          } else {
+            showMoteToast(`已自动转入「${fallback.shortName}」处理 ${fallbackAccepted.length} 个文件`, {
+              tone: "info",
+            });
+          }
+          return;
+        }
+        showMoteToast(
+          formatRejectedFilesNotice(toolDef.shortName, items.map((r) => r.name)),
+          { tone: "warning" },
+        );
+      })
       .catch((err) => showMoteToast(err instanceof Error ? err.message : "读取投递文件失败"));
   }, [nav, nav.pendingRelay, env, selectTool, sendFilesToTool]);
 

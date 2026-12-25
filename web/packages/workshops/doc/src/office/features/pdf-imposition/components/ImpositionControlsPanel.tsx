@@ -15,7 +15,7 @@ const LAYOUTS: Array<{
   landscape: boolean;
 }> = [
   { id: '2up-portrait', title: '2 合 1 · A4 纵向', desc: '上下双拼 · 报销最常用', cols: 1, rows: 2, landscape: false },
-  { id: '4up-landscape', title: '4 合 1 · A4 横向', desc: '2×2 四格 · 极致省纸', cols: 2, rows: 2, landscape: true },
+  { id: '4up-landscape', title: '4 合 1 · A4 横向', desc: '2×2 四格排版', cols: 2, rows: 2, landscape: true },
   { id: '2up-landscape', title: '2 合 1 · A4 横向', desc: '左右双拼 · 适合竖票', cols: 2, rows: 1, landscape: true },
 ];
 

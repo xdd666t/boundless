@@ -205,12 +205,12 @@ export const sysgeekFeatureManifest: FeatureManifest = {
     if (fileNames.length > 0) {
       out.push({
         id: "sys-age-encrypt",
-        title: `age 零信任流式加密 (${fileNames.length} 项)`,
-        subtitle: "纯 Go 内置现代加密算法，绝不上传任何云端服务器",
+        title: `age 本地文件加密 (${fileNames.length} 项)`,
+        subtitle: "内置现代加密算法，文件仅在本地处理",
         targetRoute: SYSGEEK_ROUTE_ID,
         subTab: "files:age",
         engineId: "age-builtin",
-        badge: "零信任",
+        badge: "本地加密",
       });
     }
     return out;

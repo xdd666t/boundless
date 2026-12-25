@@ -102,7 +102,7 @@ export const UpscaleInspectorPanel: React.FC<UpscaleInspectorPanelProps> = (p) =
                 <span>双重超分 (Double)</span>
               </div>
               <div className="mt-0.5 text-[10px] text-ink-subtle">
-                两轮无缝接力推理，实现 {p.settings.scale * p.settings.scale}× 超大尺寸
+                连续执行两轮放大，得到 {p.settings.scale * p.settings.scale}× 尺寸
               </div>
             </div>
             <input

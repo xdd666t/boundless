@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, PlugZap } from "lucide-react";
 import type { BoundlessRelayedFile } from "@boundless/fusion";
 import {
@@ -9,6 +9,7 @@ import {
   MoteThemeProvider,
   NavigationProvider,
   OperationTraceManager,
+  moteToast,
   showMoteToast,
   useMoteTheme,
   useWorkshopBridge,
@@ -129,6 +130,15 @@ const WorkshopStage: React.FC<{
   const [localTray, setLocalTray] = useState<LocalFileRef[]>([]);
   const [activeRelay, setActiveRelay] = useState<FileRelayPayload | null>(null);
   const [standaloneNative, setStandaloneNative] = useState(false);
+  const unmountedRef = useRef(false);
+  const processedRelayIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+    };
+  }, []);
 
   // 仅当确实位于 iframe 中且 URL 带 embedded=1 时才走宿主握手；顶层直访时（即便 URL 带 embedded=1）照常同源探测本地引擎
   const isActuallyInIframe =
@@ -191,30 +201,45 @@ const WorkshopStage: React.FC<{
     return () => backend.setHostActionDelegate(null);
   }, [backend, bridge, bridge?.hostCapabilities.nativeDialogs, isEmbedded]);
 
-  // 接收来自宿主的文件与子页接力
+  // 切换离开当前工坊时清理残留轻提示，避免跨工坊一直滞留
+  useEffect(() => {
+    if (!isActive) {
+      moteToast.dismiss();
+    }
+  }, [isActive]);
+
+  // 接收来自宿主的文件与子页接力（消费会触发 bridge.pendingRelay 置空，绝不能在 cleanup 中误取消异步读取）
   useEffect(() => {
     if (!bridge?.pendingRelay) return;
     const incoming = bridge.consumePendingRelay();
     if (!incoming) return;
-    let cancelled = false;
-    void hydrateRelayedFiles(backend, incoming.files).then((hydrated) => {
-      if (cancelled) return;
-      if (hydrated.length > 0) {
-        setLocalTray((prev) => [...hydrated, ...prev].slice(0, 60));
-      }
-      setActiveRelay({
-        id: incoming.id,
-        targetRoute: incoming.targetWorkshopId || workshopId,
-        subTab: incoming.subTab,
-        files: hydrated,
-        textPayload: incoming.textPayload,
-        sourceLabel: incoming.sourceLabel,
+    if (processedRelayIdRef.current === incoming.id) return;
+    processedRelayIdRef.current = incoming.id;
+    void hydrateRelayedFiles(backend, incoming.files)
+      .then((hydrated) => {
+        if (unmountedRef.current) return;
+        if (hydrated.length > 0) {
+          setLocalTray((prev) => [...hydrated, ...prev].slice(0, 60));
+        }
+        setActiveRelay({
+          id: incoming.id,
+          targetRoute: incoming.targetWorkshopId || workshopId,
+          subTab: incoming.subTab,
+          files: hydrated,
+          textPayload: incoming.textPayload,
+          sourceLabel: incoming.sourceLabel,
+        });
+      })
+      .catch((err) => {
+        if (unmountedRef.current) return;
+        const msg = err instanceof Error ? err.message : "读取投递文件失败";
+        if (isEmbedded) {
+          bridge.emitToast(msg, "warning");
+        } else {
+          showMoteToast(msg, { tone: "warning" });
+        }
       });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [bridge, bridge?.pendingRelay, backend, workshopId]);
+  }, [bridge, bridge?.pendingRelay, backend, isEmbedded, workshopId]);
 
   // 上报活跃后台任务数给宿主
   useEffect(() => {

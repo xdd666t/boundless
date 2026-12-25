@@ -26,7 +26,7 @@ const QUICK_WORKSHOPS: ReadonlyArray<{
   label: string;
   icon: React.ReactNode;
 }> = [
-  { id: 'compress', label: '压 · 极致压缩', icon: <Minimize2 className="h-3.5 w-3.5" /> },
+  { id: 'compress', label: '压 · 智能压缩', icon: <Minimize2 className="h-3.5 w-3.5" /> },
   { id: 'crop', label: '裁 · 裁剪缩放', icon: <Crop className="h-3.5 w-3.5" /> },
   { id: 'color', label: '调 · 专业调色', icon: <Sliders className="h-3.5 w-3.5" /> },
   { id: 'markup', label: '标 · 水印标注', icon: <Stamp className="h-3.5 w-3.5" /> },
@@ -226,7 +226,7 @@ export const SearchImageCard: React.FC<SearchImageCardProps> = (p) => {
         <button
           type="button"
           onClick={() => p.onOpenLightbox(p.index)}
-          title="高清原图预览与透明体检 (Space)"
+          title="高清原图预览与透明底预览 (Space)"
           aria-label="高清预览"
           className="flex h-6 w-6 items-center justify-center rounded-md text-white transition hover:bg-white/20"
         >

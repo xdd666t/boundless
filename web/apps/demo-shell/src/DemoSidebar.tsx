@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { LayoutGrid, X } from "lucide-react";
+import { LayoutGrid, PinOff, X } from "lucide-react";
 import type { BoundlessWorkshopManifest } from "@boundless/fusion";
 import { BoundlessIcon } from "@boundless/fusion/react";
 import { BoundlessInfinityIcon } from "./DemoBoundlessBar";
@@ -8,11 +8,14 @@ export interface DemoSidebarProps {
   readonly collapsed: boolean;
   readonly isNarrow?: boolean;
   readonly drawerOpen?: boolean;
+  readonly paused?: boolean;
   readonly activeRoute: string;
   readonly pinnedWorkshops: readonly BoundlessWorkshopManifest[];
+  readonly pausedPinnedWorkshops?: readonly BoundlessWorkshopManifest[];
   readonly transientWorkshop: BoundlessWorkshopManifest | null;
   readonly activeJobsByWorkshop: Readonly<Record<string, number>>;
   readonly onSelectRoute: (id: string) => void;
+  readonly onPausedItemClick?: (ws: BoundlessWorkshopManifest) => void;
   readonly onCloseDrawer?: () => void;
   readonly onUnpin: (id: string) => void;
   readonly onReorderPinned: (fromIdx: number, toIdx: number) => void;
@@ -22,11 +25,14 @@ export const DemoSidebar: React.FC<DemoSidebarProps> = ({
   collapsed,
   isNarrow = false,
   drawerOpen = false,
+  paused = false,
   activeRoute,
   pinnedWorkshops,
+  pausedPinnedWorkshops = [],
   transientWorkshop,
   activeJobsByWorkshop,
   onSelectRoute,
+  onPausedItemClick,
   onCloseDrawer,
   onUnpin,
   onReorderPinned,
@@ -38,6 +44,7 @@ export const DemoSidebar: React.FC<DemoSidebarProps> = ({
   }
 
   const effectiveCollapsed = isNarrow ? false : collapsed;
+  const showingPaused = paused && pausedPinnedWorkshops.length > 0;
 
   const aside = (
     <aside
@@ -56,89 +63,150 @@ export const DemoSidebar: React.FC<DemoSidebarProps> = ({
       }}
     >
       <div
-        className="flex h-12 shrink-0 items-center gap-2.5 border-b px-3.5"
+        className="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-3.5"
         style={{ borderColor: "var(--demo-border)" }}
       >
-        <span
-          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] text-white"
-          style={{ backgroundColor: "var(--demo-accent)" }}
-        >
-          <BoundlessInfinityIcon size={16} />
-        </span>
-        {!effectiveCollapsed && (
-          <div className="min-w-0">
-            <div className="truncate text-[14px] font-bold tracking-tight">Boundless</div>
-            <div className="truncate text-[10px]" style={{ color: "var(--demo-tertiary)" }}>
-              无界工坊参考壳
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] text-white"
+            style={{ backgroundColor: "var(--demo-accent)" }}
+          >
+            <BoundlessInfinityIcon size={16} />
+          </span>
+          {!effectiveCollapsed && (
+            <div className="min-w-0">
+              <div className="truncate text-[14px] font-bold tracking-tight">Boundless</div>
+              <div className="truncate text-[10px]" style={{ color: "var(--demo-tertiary)" }}>
+                无界工坊参考壳
+              </div>
             </div>
-          </div>
+          )}
+        </div>
+        {isNarrow && (
+          <button
+            type="button"
+            data-testid="demo-sidebar-close-btn"
+            aria-label="关闭侧栏"
+            title="关闭侧栏"
+            onClick={onCloseDrawer}
+            className="demo-hover-btn inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px]"
+            style={{ color: "var(--demo-muted)" }}
+          >
+            <X size={15} />
+          </button>
         )}
       </div>
 
       <nav className="flex flex-1 flex-col gap-1 overflow-y-auto px-2 py-2">
-        {pinnedWorkshops.length === 0 && !effectiveCollapsed && (
+        {showingPaused && !effectiveCollapsed && (
+          <div
+            data-testid="demo-sidebar-paused-note"
+            className="px-2 pb-1 text-[10px] font-semibold"
+            style={{ color: "var(--demo-warning-fg)" }}
+          >
+            已暂停 · 保留 {pausedPinnedWorkshops.length} 项固定
+          </div>
+        )}
+
+        {!showingPaused && pinnedWorkshops.length === 0 && !effectiveCollapsed && (
           <div className="px-2 py-1 text-[11px]" style={{ color: "var(--demo-tertiary)" }}>
             暂未固定无界工坊
           </div>
         )}
 
-        {pinnedWorkshops.map((ws, idx) => {
-          const selected = activeRoute === ws.id;
-          const jobCount = activeJobsByWorkshop[ws.id] ?? 0;
-          return (
-            <div
+        {showingPaused &&
+          pausedPinnedWorkshops.map((ws) => (
+            <button
               key={ws.id}
-              draggable
-              onDragStart={() => setDragIndex(idx)}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={() => {
-                if (dragIndex !== null && dragIndex !== idx) {
-                  onReorderPinned(dragIndex, idx);
-                }
-                setDragIndex(null);
+              type="button"
+              data-testid={`demo-nav-paused-${ws.id}`}
+              aria-disabled="true"
+              title={`${ws.label}（已暂停，点击提示恢复）`}
+              onClick={() => {
+                onPausedItemClick?.(ws);
+                if (isNarrow) onCloseDrawer?.();
               }}
-              onDragEnd={() => setDragIndex(null)}
-              data-testid={`demo-nav-${ws.id}`}
-              data-selected={selected ? "true" : "false"}
-              onClick={() => onSelectRoute(ws.id)}
-              className="demo-nav-row group relative flex h-9 cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 text-[13px] font-medium"
-              title={ws.label}
+              className="flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-[10px] border border-transparent px-2.5 text-left text-[13px] font-medium opacity-55 transition-opacity hover:opacity-75"
+              style={{ color: "var(--demo-muted)" }}
             >
-              {selected && (
-                <span
-                  className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r"
-                  style={{ backgroundColor: "var(--demo-accent)" }}
-                />
-              )}
               <span className="relative inline-flex shrink-0">
                 <BoundlessIcon iconKey={ws.iconKey} size={17} />
-                {jobCount > 0 ? (
-                  <span
-                    className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full"
-                    style={{ backgroundColor: "var(--demo-accent)" }}
-                  />
-                ) : null}
               </span>
               {!effectiveCollapsed && (
                 <>
                   <span className="min-w-0 flex-1 truncate">{ws.shortLabel}</span>
-                  <button
-                    type="button"
-                    aria-label={`取消固定 ${ws.label}`}
-                    title="取消固定"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onUnpin(ws.id);
+                  <span
+                    className="shrink-0 rounded px-1 py-0.5 text-[9.5px] font-semibold"
+                    style={{
+                      backgroundColor: "var(--demo-warning-bg)",
+                      color: "var(--demo-warning-fg)",
                     }}
-                    className="demo-hover-btn inline-flex h-5 w-5 shrink-0 items-center justify-center rounded opacity-0 transition-opacity focus-visible:opacity-100 group-focus-within:opacity-90 group-hover:opacity-90"
                   >
-                    <X size={12} />
-                  </button>
+                    已暂停
+                  </span>
                 </>
               )}
-            </div>
-          );
-        })}
+            </button>
+          ))}
+
+        {!showingPaused &&
+          pinnedWorkshops.map((ws, idx) => {
+            const selected = activeRoute === ws.id;
+            const jobCount = activeJobsByWorkshop[ws.id] ?? 0;
+            return (
+              <div
+                key={ws.id}
+                draggable
+                onDragStart={() => setDragIndex(idx)}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={() => {
+                  if (dragIndex !== null && dragIndex !== idx) {
+                    onReorderPinned(dragIndex, idx);
+                  }
+                  setDragIndex(null);
+                }}
+                onDragEnd={() => setDragIndex(null)}
+                data-testid={`demo-nav-${ws.id}`}
+                data-selected={selected ? "true" : "false"}
+                onClick={() => onSelectRoute(ws.id)}
+                className="demo-nav-row group relative flex h-9 cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 text-[13px] font-medium"
+                title={ws.label}
+              >
+                {selected && (
+                  <span
+                    className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r"
+                    style={{ backgroundColor: "var(--demo-accent)" }}
+                  />
+                )}
+                <span className="relative inline-flex shrink-0">
+                  <BoundlessIcon iconKey={ws.iconKey} size={17} />
+                  {jobCount > 0 ? (
+                    <span
+                      className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full"
+                      style={{ backgroundColor: "var(--demo-accent)" }}
+                    />
+                  ) : null}
+                </span>
+                {!effectiveCollapsed && (
+                  <>
+                    <span className="min-w-0 flex-1 truncate">{ws.shortLabel}</span>
+                    <button
+                      type="button"
+                      aria-label={`取消固定 ${ws.label}`}
+                      title="取消固定"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onUnpin(ws.id);
+                      }}
+                      className="demo-hover-btn inline-flex h-5 w-5 shrink-0 items-center justify-center rounded opacity-0 transition-opacity focus-visible:opacity-100 group-focus-within:opacity-90 group-hover:opacity-90"
+                    >
+                      <PinOff size={12} />
+                    </button>
+                  </>
+                )}
+              </div>
+            );
+          })}
 
         {transientWorkshop && (
           <button

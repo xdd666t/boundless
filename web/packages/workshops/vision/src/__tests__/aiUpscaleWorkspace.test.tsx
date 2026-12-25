@@ -205,7 +205,7 @@ describe('AiUpscaleWorkspace', () => {
         },
         {
           id: 'ultrasharp',
-          displayName: '4x-UltraSharp 极致锐化',
+          displayName: '4x-UltraSharp 高清锐化',
           category: 'sharp',
           nativeScale: 4,
           summary: '文字与细节锐化',

@@ -17,7 +17,7 @@ func Contract() contract.FeatureContract {
 		Trace: &contract.TraceNamespace{
 			Prefix: "sysgeek",
 			Defaults: map[string]string{
-				"sysgeek.active_tool":      "archive",
+				"sysgeek.active_tool":      "dev-json",
 				"sysgeek.files_subtab":     "lan",
 				"sysgeek.lan_dir":            "",
 				"sysgeek.lan_port":           "18330",

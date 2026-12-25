@@ -3,7 +3,7 @@
 import { registerTraceNamespace } from "@boundless/workshop-sdk";
 
 export const SysGeekTraceDefaults = {
-  "sysgeek.active_tool": "archive",
+  "sysgeek.active_tool": "dev-json",
   "sysgeek.archive_fmt": "7z",
   "sysgeek.archive_level": "5",
   "sysgeek.cleanup_dir": "",

@@ -39,11 +39,12 @@ const CROP_TABS: ReadonlyArray<AdaptiveTabItem<CropResizeTab>> = [
 
 const CropResizeFooter: React.FC<{
   activeAsset: ImageAsset | null;
+  assetsCount: number;
   lastResult: CropResizeRunResult | null;
   onReplaceSource: () => void;
   onCopy: () => void;
   onSave: () => void;
-}> = ({ activeAsset, lastResult, onReplaceSource, onCopy, onSave }) => (
+}> = ({ activeAsset, assetsCount, lastResult, onReplaceSource, onCopy, onSave }) => (
   <WorkspaceFooter>
     <div className="truncate font-mono text-2xs tabular-nums">
       {activeAsset
@@ -52,22 +53,25 @@ const CropResizeFooter: React.FC<{
           : `${activeAsset.name} · ${formatDimensions(activeAsset.width, activeAsset.height)} · 原图 ${formatBytes(activeAsset.originalSize)}`
         : '支持自由/比例/证件照裁剪、无级拉直、蒙版与高清抗锯齿缩放'}
     </div>
-    {activeAsset && lastResult && (
-      <div className="flex shrink-0 items-center gap-1">
-        <button type="button" onClick={onReplaceSource} className="upm-btn-secondary whitespace-nowrap px-2 py-0.5 text-2xs">
-          <RefreshCw className="h-3 w-3" />
-          覆盖源图
-        </button>
-        <button type="button" onClick={onCopy} className="upm-btn-secondary whitespace-nowrap px-2 py-0.5 text-2xs">
-          <Copy className="h-3 w-3" />
-          复制
-        </button>
-        <button type="button" onClick={onSave} className="upm-btn-primary whitespace-nowrap px-2 py-0.5 text-2xs">
-          <Save className="h-3 w-3" />
-          另存为
-        </button>
-      </div>
-    )}
+    <div className="flex shrink-0 items-center gap-1.5">
+      {activeAsset && lastResult && (
+        <>
+          <button type="button" onClick={onReplaceSource} className="upm-btn-secondary h-7 whitespace-nowrap px-2 py-0 text-2xs">
+            <RefreshCw className="h-3 w-3" />
+            覆盖源图
+          </button>
+          <button type="button" onClick={onCopy} className="upm-btn-secondary h-7 whitespace-nowrap px-2 py-0 text-2xs">
+            <Copy className="h-3 w-3" />
+            复制
+          </button>
+          <button type="button" onClick={onSave} className="upm-btn-primary h-7 whitespace-nowrap px-2 py-0 text-2xs">
+            <Save className="h-3 w-3" />
+            另存为
+          </button>
+        </>
+      )}
+      <span className="font-mono text-ink-subtle tabular-nums">队列 {assetsCount} 张</span>
+    </div>
   </WorkspaceFooter>
 );
 
@@ -109,7 +113,7 @@ const CropResizeHeader: React.FC<{
           onToggle={port.onToggleInspector}
         />
       )}
-      <button type="button" disabled={port.assets.length === 0} onClick={port.onOpenExport} className="upm-btn-primary shrink-0 whitespace-nowrap py-1.5 text-xs">
+      <button type="button" disabled={port.assets.length === 0} onClick={port.onOpenExport} className="upm-btn-primary h-7 shrink-0 whitespace-nowrap px-2.5 py-0 text-xs">
         <Download className="h-3.5 w-3.5" />
         导出中心
       </button>
@@ -259,6 +263,7 @@ export const CropResizeWorkspace: React.FC<CropResizeWorkspaceProps> = ({ port }
 
       <CropResizeFooter
         activeAsset={activeAsset}
+        assetsCount={port.assets.length}
         lastResult={c.lastResult}
         onReplaceSource={() => {
           if (!activeAsset || !c.lastResult) return;

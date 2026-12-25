@@ -63,24 +63,24 @@ const MarkupHeaderBar: React.FC<{
       <div
         role="group"
         aria-label="撤销重做"
-        className="inline-flex shrink-0 items-center rounded-lg border border-line/85 bg-surface-muted/70 p-0.5"
+        className="inline-flex h-7 shrink-0 items-center overflow-hidden rounded-lg border border-line/85 bg-surface-muted/70"
       >
         <button
           type="button"
           disabled={!p.canUndo}
           onClick={p.onUndo}
-          className="upm-icon-btn h-6 w-6 rounded-md disabled:opacity-35"
+          className="upm-icon-btn h-7 w-7 rounded-none disabled:opacity-35"
           title="撤销 (Ctrl+Z)"
           aria-label="撤销"
         >
           <Undo2 className="h-3.5 w-3.5" />
         </button>
-        <div className="mx-0.5 h-3.5 w-[1px] bg-line/80" />
+        <div className="h-3.5 w-[1px] bg-line/80" />
         <button
           type="button"
           disabled={!p.canRedo}
           onClick={p.onRedo}
-          className="upm-icon-btn h-6 w-6 rounded-md disabled:opacity-35"
+          className="upm-icon-btn h-7 w-7 rounded-none disabled:opacity-35"
           title="重做 (Ctrl+Y)"
           aria-label="重做"
         >
@@ -101,7 +101,7 @@ const MarkupHeaderBar: React.FC<{
           onToggle={p.port.onToggleInspector}
         />
       )}
-      <button type="button" disabled={p.port.assets.length === 0} onClick={p.port.onOpenExport} className="upm-btn-primary shrink-0 whitespace-nowrap py-1.5 text-xs">
+      <button type="button" disabled={p.port.assets.length === 0} onClick={p.port.onOpenExport} className="upm-btn-primary h-7 shrink-0 whitespace-nowrap px-2.5 py-0 text-xs">
         <Download className="h-3.5 w-3.5" />
         导出中心
       </button>
@@ -110,6 +110,7 @@ const MarkupHeaderBar: React.FC<{
 );
 
 const MarkupFooterBar: React.FC<{
+  assetsCount: number;
   originalSize: number;
   watermarkCount: number;
   privacyCount: number;
@@ -126,22 +127,25 @@ const MarkupFooterBar: React.FC<{
       {p.hasAsset && p.originalSize > 0 ? `原图 ${formatBytes(p.originalSize)} · ` : ''}
       图层：水印 {p.watermarkCount} · 打码 {p.privacyCount} · 标注 {p.annotationCount} · 套壳 {p.mockupEnabled ? '开启' : '关闭'}
     </div>
-    {p.hasAsset && (
-      <div className="flex shrink-0 items-center gap-1">
-        <button type="button" disabled={p.busy} onClick={p.onReplace} className="upm-btn-secondary whitespace-nowrap px-2 py-0.5 text-2xs">
-          <RefreshCw className="h-3 w-3" />
-          覆盖源图
-        </button>
-        <button type="button" disabled={p.busy} onClick={p.onCopy} className="upm-btn-secondary whitespace-nowrap px-2 py-0.5 text-2xs">
-          <Copy className="h-3 w-3" />
-          复制
-        </button>
-        <button type="button" disabled={p.busy} onClick={p.onSave} className="upm-btn-primary whitespace-nowrap px-2 py-0.5 text-2xs">
-          <Save className="h-3 w-3" />
-          另存为
-        </button>
-      </div>
-    )}
+    <div className="flex shrink-0 items-center gap-1.5">
+      {p.hasAsset && (
+        <>
+          <button type="button" disabled={p.busy} onClick={p.onReplace} className="upm-btn-secondary h-7 whitespace-nowrap px-2 py-0 text-2xs">
+            <RefreshCw className="h-3 w-3" />
+            覆盖源图
+          </button>
+          <button type="button" disabled={p.busy} onClick={p.onCopy} className="upm-btn-secondary h-7 whitespace-nowrap px-2 py-0 text-2xs">
+            <Copy className="h-3 w-3" />
+            复制
+          </button>
+          <button type="button" disabled={p.busy} onClick={p.onSave} className="upm-btn-primary h-7 whitespace-nowrap px-2 py-0 text-2xs">
+            <Save className="h-3 w-3" />
+            另存为
+          </button>
+        </>
+      )}
+      <span className="font-mono text-ink-subtle tabular-nums">队列 {p.assetsCount} 张</span>
+    </div>
   </WorkspaceFooter>
 );
 
@@ -325,6 +329,7 @@ export const StudioMarkupWorkspace: React.FC<StudioMarkupWorkspaceProps> = ({ po
       </div>
 
       <MarkupFooterBar
+        assetsCount={port.assets.length}
         originalSize={activeAsset?.originalSize ?? 0}
         watermarkCount={c.scene.watermarks.length + (c.scene.tiled.enabled ? 1 : 0)}
         privacyCount={c.scene.privacies.length}

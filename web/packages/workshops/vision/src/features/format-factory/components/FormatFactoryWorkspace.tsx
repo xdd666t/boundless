@@ -75,28 +75,28 @@ const FormatFactoryFooterBar: React.FC<{
         {activeAsset && output && (
           <>
             {port.onReplaceSource && (
-              <button
-                type="button"
-                onClick={() => {
-                  port.onReplaceSource?.(activeAsset.id, {
-                    bytes: output.bytes,
-                    format: output.format,
-                    mimeType: output.mimeType,
-                    width: output.width,
-                    height: output.height,
-                  });
-                  port.onPushToast(`已将 ${output.format.toUpperCase()} 转换结果覆盖当前源图`, 'success');
-                }}
-                className="upm-btn-secondary whitespace-nowrap px-2 py-0.5 text-2xs"
-              >
-                <RefreshCw className="h-3 w-3" />
-                覆盖源图
-              </button>
+            <button
+              type="button"
+              onClick={() => {
+                port.onReplaceSource?.(activeAsset.id, {
+                  bytes: output.bytes,
+                  format: output.format,
+                  mimeType: output.mimeType,
+                  width: output.width,
+                  height: output.height,
+                });
+                port.onPushToast(`已将 ${output.format.toUpperCase()} 转换结果覆盖当前源图`, 'success');
+              }}
+              className="upm-btn-secondary h-7 whitespace-nowrap px-2 py-0 text-2xs"
+            >
+              <RefreshCw className="h-3 w-3" />
+              覆盖源图
+            </button>
             )}
             <button
               type="button"
               onClick={() => void port.onCopyBytes(output.bytes, output.mimeType)}
-              className="upm-btn-secondary whitespace-nowrap px-2 py-0.5 text-2xs"
+              className="upm-btn-secondary h-7 whitespace-nowrap px-2 py-0 text-2xs"
             >
               <Copy className="h-3 w-3" />
               复制
@@ -110,7 +110,7 @@ const FormatFactoryFooterBar: React.FC<{
                   output.format
                 )
               }
-              className="upm-btn-primary whitespace-nowrap px-2 py-0.5 text-2xs"
+              className="upm-btn-primary h-7 whitespace-nowrap px-2 py-0 text-2xs"
             >
               <Save className="h-3 w-3" />
               另存为
@@ -192,7 +192,7 @@ export const FormatFactoryWorkspace: React.FC<FormatFactoryWorkspaceProps> = ({ 
             type="button"
             disabled={assets.length === 0}
             onClick={port.onOpenExport}
-            className="upm-btn-primary shrink-0 whitespace-nowrap py-1.5 text-xs"
+            className="upm-btn-primary h-7 shrink-0 whitespace-nowrap px-2.5 py-0 text-xs"
           >
             <Download className="h-3.5 w-3.5" />
             导出中心

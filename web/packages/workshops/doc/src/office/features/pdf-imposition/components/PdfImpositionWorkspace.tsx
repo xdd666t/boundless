@@ -273,7 +273,7 @@ export const PdfImpositionWorkspace: React.FC<PdfImpositionWorkspaceProps> = ({
         onFilesSelected={addInvoicePdfs}
         onRejectedFiles={(names) => onToast(buildRejectedFilesNotice(names), 'warning')}
         title={files.length === 0 ? '批量拖入多张电子发票 PDF（一次支持 20+ 张）' : `已载入 ${files.length} 份 PDF · 点击或拖入继续追加`}
-        subtitle="纯矢量无损缩放拼版，放大 1000% 字迹锐利 · 自动解析发票金额并导出 Excel 报销汇总表"
+        subtitle="矢量缩放拼版，清晰保留原始字迹 · 自动解析发票金额并导出 Excel 报销汇总表"
         compact={files.length > 0}
       />
 

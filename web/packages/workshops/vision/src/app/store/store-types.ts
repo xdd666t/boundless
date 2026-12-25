@@ -130,6 +130,7 @@ export interface WorkspaceSlice {
 export interface PreferencesSlice {
   hydrated: boolean;
   prefsSyncHydrated: boolean;
+  userNavigatedSinceBoot: boolean;
   preferences: PicturePreferences;
   history: ProcessHistoryEntry[];
   recipes: PipelineRecipe[];

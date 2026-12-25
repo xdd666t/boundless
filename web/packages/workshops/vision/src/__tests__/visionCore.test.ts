@@ -270,4 +270,33 @@ describe('createMotePlatformBridge', () => {
     expect(updated?.originalUrl).toBe('blob:compat-png-preview-for-qoi');
     expect(updated?.thumbUrl).toBe('blob:qoi-compat-thumb');
   });
+
+  it('does not let async preference hydration override explicit navigation from relay', async () => {
+    const pictureStore = createPictureStore();
+    const { setActivePlatformBridge } = await import('../shared/platform');
+    let resolveDoc!: (val: { _id: string; preferences: { lastActiveTool: string; lastActiveView: string } }) => void;
+    setActivePlatformBridge({
+      isUtools: false,
+      readSyncDocument: vi.fn((id: string) =>
+        id === 'upm:prefs:v1'
+          ? new Promise((resolve) => {
+              resolveDoc = resolve;
+            })
+          : Promise.resolve(null),
+      ),
+      putSyncDocument: vi.fn(async () => ({ id: 'ok', ok: true })),
+    } as unknown as Parameters<typeof setActivePlatformBridge>[0]);
+
+    const hydratePromise = pictureStore.getState().hydrateFromPlatform();
+    // 模拟冷启动投递显式定向到 compress
+    pictureStore.getState().setActiveTool('compress');
+    // 异步历史偏好稍后返回 upscale，不得覆盖 compress
+    resolveDoc({
+      _id: 'upm:prefs:v1',
+      preferences: { lastActiveTool: 'upscale', lastActiveView: 'tool' },
+    });
+    await hydratePromise;
+
+    expect(pictureStore.getState().activeTool).toBe('compress');
+  });
 });

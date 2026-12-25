@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { AppEnvironmentProvider, type AppEnvironment } from "@boundless/workshop-sdk";
+import { AppEnvironmentProvider, BackendClient, type AppEnvironment } from "@boundless/workshop-sdk";
 import { NavigationProvider, type NavigationContextValue } from "@boundless/workshop-sdk";
 import { DocPage } from "../DocPage";
 
@@ -207,5 +207,129 @@ describe("DocPage immersive 15-workshop host with twin sidebar", () => {
       expect(screen.queryByTestId("doc-sidebar")).toBeNull();
       expect(screen.getByTestId("doc-tool-switcher-trigger").textContent).toContain("Excel / CSV 数据工坊");
     });
+  });
+
+  it("routes relayed markdown file to word-studio without dropping it", async () => {
+    window.localStorage?.clear?.();
+    setViewportWidth(1280);
+    const mdBytes = new TextEncoder().encode("# Hello Boundless\n\nTest markdown.");
+    const blobUrl = "blob:test-sample-md";
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => mdBytes.buffer.slice(0),
+    } as unknown as Response);
+
+    const env = createMockEnv();
+    env.backend.resolveStreamUrl = () => blobUrl;
+
+    let consumed = false;
+    const relay = {
+      id: "relay-md-1",
+      targetRoute: "doc",
+      subTab: "word-studio",
+      files: [
+        {
+          token: "tok-md-1",
+          path: "sample.md",
+          name: "sample.md",
+          ext: "md",
+          sizeBytes: mdBytes.byteLength,
+          mimeType: "text/markdown",
+          streamUrl: blobUrl,
+          addedAt: Date.now(),
+        },
+      ],
+      sourceLabel: "Demo 壳拖拽投递",
+    };
+
+    const nav: NavigationContextValue = {
+      ...createMockNav(),
+      pendingRelay: relay,
+      consumeRelay: vi.fn((route: string) => {
+        if (consumed || route !== "doc") return null;
+        consumed = true;
+        return relay;
+      }),
+    };
+
+    render(
+      <AppEnvironmentProvider value={env}>
+        <NavigationProvider value={nav}>
+          <DocPage />
+        </NavigationProvider>
+      </AppEnvironmentProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("doc-active-tool-title").textContent).toBe("Word 文档工坊");
+    });
+    expect(fetchMock).toHaveBeenCalledWith(blobUrl);
+    fetchMock.mockRestore();
+  });
+
+  it("passes blob/data URLs through BackendClient.resolveStreamUrl and routes csv blob relay to excel-studio", async () => {
+    const client = new BackendClient();
+    client.setHttpBaseUrl("http://127.0.0.1:18280");
+    expect(client.resolveStreamUrl({ token: "mem-1", path: "sample.csv", name: "sample.csv", ext: "csv", sizeBytes: 12, mimeType: "text/csv", streamUrl: "blob:csv-1", addedAt: 1 })).toBe("blob:csv-1");
+    expect(client.resolveStreamUrl("data:text/plain;base64,YQ==")).toBe("data:text/plain;base64,YQ==");
+    expect(client.resolveStreamUrl("tok-raw")).toBe("http://127.0.0.1:18280/api/local-file/tok-raw");
+
+    window.localStorage?.clear?.();
+    setViewportWidth(1280);
+    const csvBytes = new TextEncoder().encode("a,b\n1,2\n");
+    const blobUrl = "blob:test-sample-csv";
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => csvBytes.buffer.slice(0),
+    } as unknown as Response);
+
+    const env = createMockEnv();
+    env.backend.resolveStreamUrl = (ref) => client.resolveStreamUrl(ref);
+
+    let consumed = false;
+    const relay = {
+      id: "relay-csv-1",
+      targetRoute: "doc",
+      subTab: "excel-studio",
+      files: [
+        {
+          token: "mem-csv-1",
+          path: "sample.csv",
+          name: "sample.csv",
+          ext: "csv",
+          sizeBytes: csvBytes.byteLength,
+          mimeType: "text/csv",
+          streamUrl: blobUrl,
+          addedAt: Date.now(),
+        },
+      ],
+      sourceLabel: "拖拽投递",
+    };
+
+    const nav: NavigationContextValue = {
+      ...createMockNav(),
+      pendingRelay: relay,
+      consumeRelay: vi.fn((route: string) => {
+        if (consumed || route !== "doc") return null;
+        consumed = true;
+        return relay;
+      }),
+    };
+
+    render(
+      <AppEnvironmentProvider value={env}>
+        <NavigationProvider value={nav}>
+          <DocPage />
+        </NavigationProvider>
+      </AppEnvironmentProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("doc-active-tool-title").textContent).toBe("Excel / CSV 数据工坊");
+    });
+    expect(fetchMock).toHaveBeenCalledWith(blobUrl);
+    fetchMock.mockRestore();
   });
 });
