@@ -59,6 +59,7 @@ type ManagedProcess struct {
 	name     string
 	cmd      *exec.Cmd
 	job      platformJobHandle
+	jobRefs  int
 	running  bool
 	pid      int
 	ring     *ringBuffer
@@ -100,6 +101,7 @@ func StartProcess(opts StartOptions) (*ManagedProcess, error) {
 		name:    opts.Name,
 		cmd:     cmd,
 		job:     jobHandle,
+		jobRefs: 1,
 		running: true,
 		pid:     cmd.Process.Pid,
 		ring:    ring,
@@ -189,11 +191,9 @@ func StartProcess(opts StartOptions) (*ManagedProcess, error) {
 		mp.running = false
 		mp.exitCode = code
 		mp.exitErr = waitErr
-		job := mp.job
-		mp.job = zeroJobHandle()
 		mp.mu.Unlock()
 
-		releaseProcessTreeGuard(job)
+		mp.releaseJobRef()
 		close(mp.done)
 		if opts.OnExit != nil {
 			opts.OnExit(code, waitErr)
@@ -226,6 +226,19 @@ func (mp *ManagedProcess) Done() <-chan struct{} {
 	return mp.done
 }
 
+func (mp *ManagedProcess) releaseJobRef() {
+	mp.mu.Lock()
+	mp.jobRefs--
+	if mp.jobRefs > 0 {
+		mp.mu.Unlock()
+		return
+	}
+	job := mp.job
+	mp.job = zeroJobHandle()
+	mp.mu.Unlock()
+	releaseProcessTreeGuard(job)
+}
+
 // Stop 按「优雅中断 -> 宽限等待 -> 进程树强杀 -> 等待回收」顺序关闭子进程树。
 func (mp *ManagedProcess) Stop(grace time.Duration) error {
 	if mp == nil {
@@ -241,7 +254,9 @@ func (mp *ManagedProcess) Stop(grace time.Duration) error {
 	}
 	proc := mp.cmd.Process
 	job := mp.job
+	mp.jobRefs++
 	mp.mu.Unlock()
+	defer mp.releaseJobRef()
 
 	if sendGracefulStopSignal(proc) {
 		select {

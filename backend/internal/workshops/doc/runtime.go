@@ -218,51 +218,54 @@ func (r *Runtime) RotatePDF(ctx context.Context, inputPath, outputPath string, r
 }
 
 var (
-	cjkFontOnce sync.Once
+	cjkFontMu   sync.Mutex
 	cjkFontName string
 )
 
 func ensureCJKFontInstalled(ctx context.Context) string {
-	cjkFontOnce.Do(func() {
-		_ = pdfcpufont.LoadUserFonts(ctx)
-		if existing := pickCJKFontName(ctx); existing != "" {
-			cjkFontName = existing
-			return
+	cjkFontMu.Lock()
+	defer cjkFontMu.Unlock()
+	if cjkFontName != "" {
+		return cjkFontName
+	}
+	_ = pdfcpufont.LoadUserFonts(ctx)
+	if existing := pickCJKFontName(ctx); existing != "" {
+		cjkFontName = existing
+		return cjkFontName
+	}
+	var candidates []string
+	if runtime.GOOS == "windows" {
+		winDir := os.Getenv("SystemRoot")
+		if winDir == "" {
+			winDir = `C:\Windows`
 		}
-		var candidates []string
-		if runtime.GOOS == "windows" {
-			winDir := os.Getenv("SystemRoot")
-			if winDir == "" {
-				winDir = `C:\Windows`
-			}
-			fontsDir := filepath.Join(winDir, "Fonts")
-			candidates = []string{
-				filepath.Join(fontsDir, "simhei.ttf"),
-				filepath.Join(fontsDir, "simkai.ttf"),
-				filepath.Join(fontsDir, "simfang.ttf"),
-				filepath.Join(fontsDir, "msyh.ttc"),
-				filepath.Join(fontsDir, "simsun.ttc"),
-			}
-		} else {
-			candidates = []string{
-				"/System/Library/Fonts/STHeiti Light.ttc",
-				"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-				"/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
-			}
+		fontsDir := filepath.Join(winDir, "Fonts")
+		candidates = []string{
+			filepath.Join(fontsDir, "simhei.ttf"),
+			filepath.Join(fontsDir, "simkai.ttf"),
+			filepath.Join(fontsDir, "simfang.ttf"),
+			filepath.Join(fontsDir, "msyh.ttc"),
+			filepath.Join(fontsDir, "simsun.ttc"),
 		}
-		for _, p := range candidates {
-			if info, err := os.Stat(p); err == nil && !info.IsDir() {
-				if err := api.InstallFonts(ctx, []string{p}); err == nil {
-					_ = pdfcpufont.LoadUserFonts(ctx)
-					if name := pickCJKFontName(ctx); name != "" {
-						cjkFontName = name
-						return
-					}
+	} else {
+		candidates = []string{
+			"/System/Library/Fonts/STHeiti Light.ttc",
+			"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+			"/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+		}
+	}
+	for _, p := range candidates {
+		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+			if err := api.InstallFonts(ctx, []string{p}); err == nil {
+				_ = pdfcpufont.LoadUserFonts(ctx)
+				if name := pickCJKFontName(ctx); name != "" {
+					cjkFontName = name
+					return cjkFontName
 				}
 			}
 		}
-	})
-	return cjkFontName
+	}
+	return ""
 }
 
 func pickCJKFontName(ctx context.Context) string {

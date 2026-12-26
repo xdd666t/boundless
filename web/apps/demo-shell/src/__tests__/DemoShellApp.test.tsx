@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { BoundlessHostClient, type BoundlessManifest } from "@boundless/fusion";
+import { BoundlessWorkshopSurface } from "@boundless/fusion/react";
 import { DemoModalFrame, DemoRemoteEndpointDialog } from "../DemoDialogs";
 import { DemoPopoverMenu, DemoPopoverMenuItem } from "../DemoPopoverMenu";
 import { DemoShellApp, parseSafeEndpoint } from "../DemoShellApp";
@@ -62,10 +63,11 @@ const MOCK_MANIFEST: BoundlessManifest = {
 
 function createMountedClient(): BoundlessHostClient {
   const client = new BoundlessHostClient();
-  const mockFetch = vi.fn(async () => ({
+  const mockFetch = vi.fn(async (input: RequestInfo | URL) => ({
     ok: true,
     status: 200,
-    json: async () => MOCK_MANIFEST,
+    json: async () =>
+      String(input).endsWith("/api/rpc") ? { ok: true, result: { nativeBackend: true } } : MOCK_MANIFEST,
   })) as unknown as typeof fetch;
   void client.connect({ endpoint: "http://127.0.0.1:18280", fetchImpl: mockFetch });
   return client;
@@ -430,6 +432,21 @@ describe("DemoShellApp 完整交互参考 UI", () => {
       fireEvent.change(screen.getByTestId("demo-remote-url-input"), {
         target: { value: "http://127.0.0.1:19999" },
       });
+      // 未提交草稿按 Esc 取消 -> 不污染默认入口 18280
+      fireEvent.keyDown(document, { key: "Escape" });
+      await waitFor(() => {
+        expect(screen.queryByTestId("demo-remote-form")).toBeNull();
+      });
+      expect(screen.getByTestId("demo-connect-btn").getAttribute("title")).toBe(
+        "连接 http://127.0.0.1:18280",
+      );
+
+      // 正式提交 19999 + wrong-token -> 401 仅在弹窗内提示且不假装 mounted
+      fireEvent.click(screen.getByTestId("demo-install-options-btn"));
+      fireEvent.click(screen.getByTestId("demo-toggle-remote-form"));
+      fireEvent.change(screen.getByTestId("demo-remote-url-input"), {
+        target: { value: "http://127.0.0.1:19999" },
+      });
       fireEvent.change(screen.getByTestId("demo-remote-token-input"), {
         target: { value: "wrong-token" },
       });
@@ -442,18 +459,23 @@ describe("DemoShellApp 完整交互参考 UI", () => {
       });
       expect(screen.getByTestId("demo-boundless-status-badge").textContent).toBe("未挂载");
 
-      // 按 Esc 关闭丢弃草稿
+      // 按 Esc 关闭弹窗后，主按钮 title 与实际点击请求目标及令牌保持严格一致
       fireEvent.keyDown(document, { key: "Escape" });
       await waitFor(() => {
         expect(screen.queryByTestId("demo-remote-form")).toBeNull();
       });
+      expect(screen.getByTestId("demo-connect-btn").getAttribute("title")).toBe(
+        "连接 http://127.0.0.1:19999",
+      );
 
-      // 点击主栏「挂载」应回退默认 127.0.0.1:18280 而非弹窗草稿 19999
       connectSpy.mockClear();
       fireEvent.click(screen.getByTestId("demo-connect-btn"));
       await waitFor(() => {
         expect(connectSpy).toHaveBeenCalledWith(
-          expect.objectContaining({ endpoint: "http://127.0.0.1:18280", sessionToken: undefined }),
+          expect.objectContaining({
+            endpoint: "http://127.0.0.1:19999",
+            sessionToken: "wrong-token",
+          }),
         );
       });
     } finally {
@@ -490,7 +512,7 @@ describe("DemoShellApp 完整交互参考 UI", () => {
       ],
     };
 
-    // 1. 纯 Web 模式：超 100MB 拦截提示且绝不读 arrayBuffer()
+    // 1. 纯 Web 模式：超 100MB 拖入直接弹警告 Toast，不打开无效弹窗且绝不读 arrayBuffer()
     const webClient = new BoundlessHostClient();
     await webClient.connect({
       endpoint: "http://127.0.0.1:5190",
@@ -501,10 +523,10 @@ describe("DemoShellApp 完整交互参考 UI", () => {
     fireEvent.drop(container.firstElementChild as HTMLElement, {
       dataTransfer: { files: [webLarge.file], types: ["Files"] },
     });
-    fireEvent.click(await screen.findByRole("button", { name: /压图/ }));
     await waitFor(() => {
       expect(screen.getByTestId("demo-toast-stack").textContent).toContain("超过 100 MB");
     });
+    expect(screen.queryByTestId("demo-drop-relay-dialog")).toBeNull();
     expect(webLarge.arrayBufferSpy).not.toHaveBeenCalled();
     unmount();
 
@@ -911,10 +933,10 @@ describe("DemoShellApp 完整交互参考 UI", () => {
       fireEvent.drop(nativeRender.container.firstElementChild as HTMLElement, {
         dataTransfer: { files: [huge600.file], types: ["Files"] },
       });
-      fireEvent.click(await screen.findByRole("button", { name: /压图/ }));
       await waitFor(() => {
         expect(screen.getByTestId("demo-toast-stack").textContent).toContain("512 MB");
       });
+      expect(screen.queryByTestId("demo-drop-relay-dialog")).toBeNull();
       expect(stageSpy).not.toHaveBeenCalled();
       expect(huge600.arrayBufferSpy).not.toHaveBeenCalled();
     } finally {
@@ -1815,5 +1837,669 @@ describe("DemoShellApp 完整交互参考 UI", () => {
 
     fireEvent.keyDown(document, { key: "Escape" });
     expect(document.activeElement).toBe(trigger);
+  });
+
+  it("R1-P0-02: handleSwitchToLocal 失败保留原 lastEndpoint；onPrimaryConnect 同端点保留令牌；关窗后飞行中鉴权失败改弹带「填写令牌」按钮的 Toast", async () => {
+    const origLocalStorageDesc = Object.getOwnPropertyDescriptor(window, "localStorage");
+    const store = new Map<string, string>();
+    const memoryStorage: Storage = {
+      get length() {
+        return store.size;
+      },
+      clear: () => store.clear(),
+      getItem: (key: string) => store.get(key) ?? null,
+      key: (idx: number) => Array.from(store.keys())[idx] ?? null,
+      removeItem: (key: string) => {
+        store.delete(key);
+      },
+      setItem: (key: string, value: string) => {
+        store.set(key, String(value));
+      },
+    };
+    Object.defineProperty(window, "localStorage", {
+      value: memoryStorage,
+      configurable: true,
+    });
+
+    const savedRemote = "http://127.0.0.1:19500";
+    window.localStorage.setItem("boundless.demo.lastEndpoint", JSON.stringify(savedRemote));
+    const origFetch = globalThis.fetch;
+    let resolveUnmountedRpc!: (value: Response) => void;
+
+    globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("http://127.0.0.1:18280")) {
+        return Promise.reject(new TypeError("Failed to fetch"));
+      }
+      if (url.startsWith(savedRemote)) {
+        if (url.endsWith("/boundless/manifest.json")) {
+          return Promise.resolve({ ok: true, status: 200, json: async () => MOCK_MANIFEST } as Response);
+        }
+        return Promise.resolve({
+          ok: false,
+          status: 401,
+          json: async () => ({ ok: false, error: { code: "UNAUTHORIZED" } }),
+        } as Response);
+      }
+      if (url.startsWith("http://127.0.0.1:19501")) {
+        if (url.endsWith("/boundless/manifest.json")) {
+          return Promise.resolve({ ok: true, status: 200, json: async () => MOCK_MANIFEST } as Response);
+        }
+        return new Promise<Response>((resolve) => {
+          resolveUnmountedRpc = resolve;
+        });
+      }
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }) as unknown as typeof fetch;
+
+    try {
+      const client = new BoundlessHostClient();
+      const connectSpy = vi.spyOn(client, "connect");
+      render(<DemoShellApp client={client} autoConnect={false} />);
+
+      // 1. savedRemote 失败 -> 切回本地引擎失败 -> 不得抹掉原 localStorage.lastEndpoint
+      await act(async () => {
+        await client.connect({ endpoint: savedRemote, sessionToken: "keep-me" });
+      });
+      fireEvent.click(await screen.findByTestId("demo-error-switch-local-btn"));
+      await waitFor(() => {
+        expect(client.getSnapshot().endpoint).toBe("http://127.0.0.1:18280");
+      });
+      expect(window.localStorage.getItem("boundless.demo.lastEndpoint")).toBe(
+        JSON.stringify(savedRemote),
+      );
+
+      // 2. snapshot.endpoint === lastValidEndpoint 时点击主栏「挂载」保留 sessionToken，且主按钮 title 与 snapshot.endpoint 一致
+      await act(async () => {
+        await client.connect({ endpoint: savedRemote, sessionToken: "keep-me" });
+      });
+      connectSpy.mockClear();
+      expect(screen.getByTestId("demo-connect-btn").getAttribute("title")).toBe(
+        `连接 ${savedRemote}`,
+      );
+      fireEvent.click(screen.getByTestId("demo-connect-btn"));
+      await waitFor(() => {
+        expect(connectSpy).toHaveBeenCalledWith(
+          expect.objectContaining({ endpoint: savedRemote, sessionToken: "keep-me" }),
+        );
+      });
+
+      // 3. 未挂载态远程弹窗发起飞行中请求 -> 先 Esc 关窗 -> 返回 401 -> 改弹带「填写令牌」的 Toast 且不污染关闭态弹窗
+      await waitFor(() => {
+        const fillBtn = screen.getByTestId("demo-error-fill-token-btn") as HTMLButtonElement;
+        expect(fillBtn.disabled).toBe(false);
+      });
+      fireEvent.click(screen.getByTestId("demo-error-fill-token-btn"));
+      fireEvent.change(screen.getByTestId("demo-remote-url-input"), {
+        target: { value: "http://127.0.0.1:19501" },
+      });
+      fireEvent.change(screen.getByTestId("demo-remote-token-input"), {
+        target: { value: "bad" },
+      });
+      fireEvent.click(screen.getByTestId("demo-remote-connect-btn"));
+      fireEvent.keyDown(document, { key: "Escape" });
+      await waitFor(() => {
+        expect(screen.queryByTestId("demo-remote-form")).toBeNull();
+      });
+
+      await act(async () => {
+        resolveUnmountedRpc({
+          ok: false,
+          status: 401,
+          json: async () => ({ ok: false, error: { code: "UNAUTHORIZED" } }),
+        } as Response);
+      });
+      const unmountedFillBtn = await screen.findByTestId("demo-toast-fill-token-btn");
+      expect(screen.getByTestId("demo-toast-stack").textContent).toContain("访问令牌无效或缺失");
+      fireEvent.click(unmountedFillBtn);
+      expect(screen.queryByTestId("demo-remote-error")).toBeNull();
+      expect((screen.getByTestId("demo-remote-url-input") as HTMLInputElement).value).toBe(
+        "http://127.0.0.1:19501",
+      );
+      // 校验 DemoToolbox endpointDraft 与 snapshot.endpoint 一致
+      expect(screen.getByTestId("demo-connect-btn").getAttribute("title")).toBe(
+        "连接 http://127.0.0.1:19501",
+      );
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    // 独立验证飞行中关窗 + switchError 401 弹出可点击「填写令牌」动作且保留健康画布
+    const origFetch2 = globalThis.fetch;
+    let resolveRpc!: (value: Response) => void;
+    globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("http://127.0.0.1:18280")) {
+        if (url.endsWith("/boundless/manifest.json")) {
+          return Promise.resolve({ ok: true, status: 200, json: async () => MOCK_MANIFEST } as Response);
+        }
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true, result: {} }) } as Response);
+      }
+      if (url.startsWith("http://127.0.0.1:19502")) {
+        if (url.endsWith("/boundless/manifest.json")) {
+          return Promise.resolve({ ok: true, status: 200, json: async () => MOCK_MANIFEST } as Response);
+        }
+        return new Promise<Response>((resolve) => {
+          resolveRpc = resolve;
+        });
+      }
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }) as unknown as typeof fetch;
+
+    try {
+      cleanup();
+      const healthyClient = new BoundlessHostClient();
+      render(<DemoShellApp client={healthyClient} autoConnect={false} />);
+      await act(async () => {
+        await healthyClient.connect({ endpoint: "http://127.0.0.1:18280" });
+      });
+
+      fireEvent.click(screen.getByTestId("demo-manage-menu-btn"));
+      fireEvent.click(screen.getByTestId("demo-switch-endpoint-item"));
+      fireEvent.change(screen.getByTestId("demo-remote-url-input"), {
+        target: { value: "http://127.0.0.1:19502" },
+      });
+      fireEvent.click(screen.getByTestId("demo-remote-connect-btn"));
+      fireEvent.keyDown(document, { key: "Escape" });
+      await waitFor(() => {
+        expect(screen.queryByTestId("demo-remote-form")).toBeNull();
+      });
+
+      await act(async () => {
+        resolveRpc({
+          ok: false,
+          status: 401,
+          json: async () => ({ ok: false, error: { code: "UNAUTHORIZED" } }),
+        } as Response);
+      });
+
+      const fillBtn = await screen.findByTestId("demo-toast-fill-token-btn");
+      expect(healthyClient.getSnapshot().status).toBe("mounted");
+      expect(screen.getByTestId("demo-card-vision")).toBeTruthy();
+
+      fireEvent.click(fillBtn);
+      expect((screen.getByTestId("demo-remote-url-input") as HTMLInputElement).value).toBe(
+        "http://127.0.0.1:19502",
+      );
+      expect(screen.queryByTestId("demo-remote-error")).toBeNull();
+    } finally {
+      globalThis.fetch = origFetch2;
+      if (origLocalStorageDesc) {
+        Object.defineProperty(window, "localStorage", origLocalStorageDesc);
+      }
+    }
+  });
+
+  it("R1-P0-03: 同端点换令牌重置 ready/任务/接力；停用运行中工坊清除顶栏徽章；非活跃工坊迟到 0 不覆写活跃工坊徽章", async () => {
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith("/boundless/manifest.json")) {
+        return { ok: true, status: 200, json: async () => MOCK_MANIFEST };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true, result: { nativeBackend: true } }) };
+    }) as unknown as typeof fetch;
+
+    try {
+      const client = new BoundlessHostClient();
+      const { container } = render(<DemoShellApp client={client} autoConnect={false} />);
+      await act(async () => {
+        await client.connect({ endpoint: "http://127.0.0.1:18280", sessionToken: "tok-a" });
+      });
+
+      // 打开 vision 并上报 3 个活跃任务
+      fireEvent.click(screen.getByTestId("demo-nav-vision"));
+      const visionIframe = container.querySelector(
+        'iframe[data-boundless-workshop="vision"]',
+      ) as HTMLIFrameElement;
+      const visionCh = new URL(visionIframe.src).searchParams.get("channel")!;
+      Object.defineProperty(visionIframe, "contentWindow", {
+        value: { postMessage: vi.fn() },
+        configurable: true,
+      });
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            origin: "http://127.0.0.1:18280",
+            source: visionIframe.contentWindow as Window,
+            data: { type: "boundless:ready", channel: visionCh, workshopId: "vision" },
+          }),
+        );
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            origin: "http://127.0.0.1:18280",
+            source: visionIframe.contentWindow as Window,
+            data: { type: "boundless:job-status", channel: visionCh, activeCount: 3 },
+          }),
+        );
+      });
+      expect((await screen.findByTestId("demo-active-jobs-badge")).textContent).toContain("运行中 3");
+
+      // 切换到 doc 后上报 2 个任务；vision 迟到的 0 不得覆写 doc 的 2
+      fireEvent.click(screen.getByTestId("demo-nav-doc"));
+      const docIframe = container.querySelector(
+        'iframe[data-boundless-workshop="doc"]',
+      ) as HTMLIFrameElement;
+      const docCh = new URL(docIframe.src).searchParams.get("channel")!;
+      Object.defineProperty(docIframe, "contentWindow", {
+        value: { postMessage: vi.fn() },
+        configurable: true,
+      });
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            origin: "http://127.0.0.1:18280",
+            source: docIframe.contentWindow as Window,
+            data: { type: "boundless:job-status", channel: docCh, activeCount: 2 },
+          }),
+        );
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            origin: "http://127.0.0.1:18280",
+            source: visionIframe.contentWindow as Window,
+            data: { type: "boundless:job-status", channel: visionCh, activeCount: 0 },
+          }),
+        );
+      });
+      expect(screen.getByTestId("demo-active-jobs-badge").textContent).toContain("运行中 2");
+
+      // 停用 doc -> 清除 activeJobsByWorkshop["doc"]，顶栏徽章不再死锁
+      fireEvent.click(screen.getByTestId("demo-nav-toolbox"));
+      fireEvent.click(screen.getByTestId("demo-manage-menu-btn"));
+      fireEvent.click(screen.getByTestId("demo-toggle-ws-doc"));
+      await waitFor(() => {
+        expect(screen.queryByTestId("demo-active-jobs-badge")).toBeNull();
+      });
+      fireEvent.keyDown(document, { key: "Escape" });
+
+      // 重新上报 vision=4 后，通过远程弹窗同端点换令牌 tok-b -> 重置 activeJobsByWorkshop
+      fireEvent.click(screen.getByTestId("demo-nav-vision"));
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            origin: "http://127.0.0.1:18280",
+            source: visionIframe.contentWindow as Window,
+            data: { type: "boundless:job-status", channel: visionCh, activeCount: 4 },
+          }),
+        );
+      });
+      expect((await screen.findByTestId("demo-active-jobs-badge")).textContent).toContain("运行中 4");
+
+      fireEvent.click(screen.getByTestId("demo-nav-toolbox"));
+      fireEvent.click(screen.getByTestId("demo-manage-menu-btn"));
+      fireEvent.click(screen.getByTestId("demo-switch-endpoint-item"));
+      fireEvent.change(screen.getByTestId("demo-remote-token-input"), {
+        target: { value: "tok-b" },
+      });
+      fireEvent.click(screen.getByTestId("demo-remote-connect-btn"));
+      await waitFor(() => {
+        expect(client.getSnapshot().sessionToken).toBe("tok-b");
+        expect(screen.queryByTestId("demo-active-jobs-badge")).toBeNull();
+      });
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it("R1-P0-04: 大文件暂存期间再拖入被拦截提示；点击「取消上传」中止请求并解锁弹窗提示「已取消暂存」", async () => {
+    const manifestWithDrop: BoundlessManifest = {
+      ...MOCK_MANIFEST,
+      workshops: [
+        {
+          ...MOCK_MANIFEST.workshops[0]!,
+          dropRules: [
+            {
+              id: "vision-compress",
+              matchKinds: ["image"],
+              titleTemplate: "压图 ({count})",
+              subtitle: "压图",
+              subTab: "compress",
+              badge: "视觉",
+            },
+          ],
+        },
+      ],
+    };
+    const client = new BoundlessHostClient();
+    await client.connect({
+      endpoint: "http://127.0.0.1:18280",
+      sessionToken: "tok",
+      fetchImpl: vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).endsWith("/boundless/manifest.json")) {
+          return { ok: true, status: 200, json: async () => manifestWithDrop };
+        }
+        return { ok: true, status: 200, json: async () => ({ ok: true, result: {} }) };
+      }) as unknown as typeof fetch,
+    });
+
+    let capturedSignal: AbortSignal | undefined;
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      capturedSignal = init?.signal ?? undefined;
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener(
+          "abort",
+          () => {
+            const err = new Error("Aborted");
+            err.name = "AbortError";
+            reject(err);
+          },
+          { once: true },
+        );
+      });
+    }) as unknown as typeof fetch;
+
+    try {
+      const { container } = render(<DemoShellApp client={client} autoConnect={false} />);
+      const largeFile = new File(["x"], "large.png", { type: "image/png" });
+      Object.defineProperty(largeFile, "size", { value: 120 * 1024 * 1024 });
+
+      fireEvent.drop(container.firstElementChild as HTMLElement, {
+        dataTransfer: { files: [largeFile], types: ["Files"] },
+      });
+      fireEvent.click(await screen.findByRole("button", { name: /压图/ }));
+
+      const cancelBtn = await screen.findByTestId("demo-cancel-stage-btn");
+      expect(cancelBtn.textContent).toBe("取消上传");
+      expect(capturedSignal?.aborted).toBe(false);
+
+      // 暂存期间再次拖入新文件 -> 忽略并轻提示「正在暂存上一批文件，请稍候」
+      const anotherFile = new File(["y"], "other.png", { type: "image/png" });
+      fireEvent.drop(container.firstElementChild as HTMLElement, {
+        dataTransfer: { files: [anotherFile], types: ["Files"] },
+      });
+      expect(screen.getByTestId("demo-toast-stack").textContent).toContain("正在暂存上一批文件，请稍候");
+
+      // 点击「取消上传」 -> 中止 fetch、复位并提示「已取消暂存」、关闭弹窗
+      fireEvent.click(cancelBtn);
+      expect(capturedSignal?.aborted).toBe(true);
+      await waitFor(() => {
+        expect(screen.queryByTestId("demo-drop-relay-dialog")).toBeNull();
+        expect(screen.getByTestId("demo-toast-stack").textContent).toContain("已取消暂存");
+      });
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it("R1-REWORK-P1-01: onJobStatus 整数取整；切回 toolbox 或另一工坊时归零释放自身计数而不误抹其它活跃工坊", async () => {
+    const client = createMountedClient();
+    const { container } = render(<DemoShellApp client={client} autoConnect={false} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("demo-boundless-status-badge").textContent).toBe("v0.1.0");
+    });
+
+    fireEvent.click(screen.getByTestId("demo-nav-vision"));
+    const visionIframe = container.querySelector(
+      'iframe[data-boundless-workshop="vision"]',
+    ) as HTMLIFrameElement;
+    const visionCh = new URL(visionIframe.src).searchParams.get("channel")!;
+    Object.defineProperty(visionIframe, "contentWindow", {
+      value: { postMessage: vi.fn() },
+      configurable: true,
+    });
+
+    // 1. 浮点 2.7 向下取整为 2
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "http://127.0.0.1:18280",
+          source: visionIframe.contentWindow as Window,
+          data: { type: "boundless:job-status", channel: visionCh, activeCount: 2.7 },
+        }),
+      );
+    });
+    expect((await screen.findByTestId("demo-active-jobs-badge")).textContent).toContain("运行中 2");
+    expect(screen.getByTestId("demo-active-jobs-badge").textContent).not.toContain("2.7");
+
+    // 2. 切回 toolbox 后 vision 上报 0 -> 清除自身计数，不得死锁在「运行中 2」
+    fireEvent.click(screen.getByTestId("demo-nav-toolbox"));
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "http://127.0.0.1:18280",
+          source: visionIframe.contentWindow as Window,
+          data: { type: "boundless:job-status", channel: visionCh, activeCount: 0 },
+        }),
+      );
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("demo-active-jobs-badge")).toBeNull();
+    });
+
+    // 3. 切到 vision 上报 2 -> 切到 doc（未上报）-> vision 归零仍能清除旧键
+    fireEvent.click(screen.getByTestId("demo-nav-vision"));
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "http://127.0.0.1:18280",
+          source: visionIframe.contentWindow as Window,
+          data: { type: "boundless:job-status", channel: visionCh, activeCount: 2 },
+        }),
+      );
+    });
+    expect((await screen.findByTestId("demo-active-jobs-badge")).textContent).toContain("运行中 2");
+
+    fireEvent.click(screen.getByTestId("demo-nav-doc"));
+    const docIframe = container.querySelector(
+      'iframe[data-boundless-workshop="doc"]',
+    ) as HTMLIFrameElement;
+    const docCh = new URL(docIframe.src).searchParams.get("channel")!;
+    Object.defineProperty(docIframe, "contentWindow", {
+      value: { postMessage: vi.fn() },
+      configurable: true,
+    });
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "http://127.0.0.1:18280",
+          source: visionIframe.contentWindow as Window,
+          data: { type: "boundless:job-status", channel: visionCh, activeCount: 0 },
+        }),
+      );
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("demo-active-jobs-badge")).toBeNull();
+    });
+
+    // 4. doc 上报 3 后，vision 迟到的 0 不得抹掉 doc 的 3
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "http://127.0.0.1:18280",
+          source: docIframe.contentWindow as Window,
+          data: { type: "boundless:job-status", channel: docCh, activeCount: 3 },
+        }),
+      );
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "http://127.0.0.1:18280",
+          source: visionIframe.contentWindow as Window,
+          data: { type: "boundless:job-status", channel: visionCh, activeCount: 0 },
+        }),
+      );
+    });
+    expect(screen.getByTestId("demo-active-jobs-badge").textContent).toContain("运行中 3");
+  });
+
+  it("R1-REWORK-P2-01: 远程弹窗发起 A 后关窗重开编辑 B，A 的迟到失败或成功均不污染、不强关 B", async () => {
+    const origFetch = globalThis.fetch;
+    let resolveRpcA!: (resp: Response) => void;
+    let resolveRpcC!: (resp: Response) => void;
+    globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("http://127.0.0.1:19505")) {
+        if (url.endsWith("/boundless/manifest.json")) {
+          return Promise.resolve({ ok: true, status: 200, json: async () => MOCK_MANIFEST } as Response);
+        }
+        return new Promise<Response>((resolve) => {
+          resolveRpcA = resolve;
+        });
+      }
+      if (url.startsWith("http://127.0.0.1:19506")) {
+        if (url.endsWith("/boundless/manifest.json")) {
+          return Promise.resolve({ ok: true, status: 200, json: async () => MOCK_MANIFEST } as Response);
+        }
+        return new Promise<Response>((resolve) => {
+          resolveRpcC = resolve;
+        });
+      }
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }) as unknown as typeof fetch;
+
+    try {
+      const client = new BoundlessHostClient();
+      render(<DemoShellApp client={client} autoConnect={false} />);
+
+      const openCustomBtn = () => screen.getByRole("button", { name: "连接自定义地址" });
+
+      // 1. 发起 A (19505) -> 关窗 -> 立刻从百宝箱空态重开编辑 B (19900) -> A 返回 401
+      fireEvent.click(openCustomBtn());
+      fireEvent.change(screen.getByTestId("demo-remote-url-input"), {
+        target: { value: "http://127.0.0.1:19505" },
+      });
+      fireEvent.click(screen.getByTestId("demo-remote-connect-btn"));
+      fireEvent.keyDown(document, { key: "Escape" });
+      await waitFor(() => {
+        expect(screen.queryByTestId("demo-remote-form")).toBeNull();
+      });
+
+      fireEvent.click(openCustomBtn());
+      fireEvent.change(screen.getByTestId("demo-remote-url-input"), {
+        target: { value: "http://127.0.0.1:19900" },
+      });
+
+      await act(async () => {
+        resolveRpcA({
+          ok: false,
+          status: 401,
+          json: async () => ({ ok: false, error: { code: "UNAUTHORIZED" } }),
+        } as Response);
+      });
+
+      // A 的失败走 Toast，不得把 error 写进正在编辑的 B 弹窗，也不得改动 B 的草稿
+      expect(await screen.findByTestId("demo-toast-fill-token-btn")).toBeTruthy();
+      expect(screen.queryByTestId("demo-remote-error")).toBeNull();
+      expect((screen.getByTestId("demo-remote-url-input") as HTMLInputElement).value).toBe(
+        "http://127.0.0.1:19900",
+      );
+
+      // 2. 关闭 B，发起 C (19506) -> 关窗 -> 立刻重开编辑 D (19901) -> C 成功挂载，不得强关或覆写 D
+      fireEvent.keyDown(document, { key: "Escape" });
+      await waitFor(() => {
+        expect(screen.queryByTestId("demo-remote-form")).toBeNull();
+      });
+      fireEvent.click(openCustomBtn());
+      fireEvent.change(screen.getByTestId("demo-remote-url-input"), {
+        target: { value: "http://127.0.0.1:19506" },
+      });
+      fireEvent.click(screen.getByTestId("demo-remote-connect-btn"));
+      fireEvent.keyDown(document, { key: "Escape" });
+      await waitFor(() => {
+        expect(screen.queryByTestId("demo-remote-form")).toBeNull();
+      });
+
+      fireEvent.click(openCustomBtn());
+      fireEvent.change(screen.getByTestId("demo-remote-url-input"), {
+        target: { value: "http://127.0.0.1:19901" },
+      });
+
+      await act(async () => {
+        resolveRpcC({
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, result: { nativeBackend: true } }),
+        } as Response);
+      });
+
+      await waitFor(() => {
+        expect(client.getSnapshot().endpoint).toBe("http://127.0.0.1:19506");
+      });
+      expect(screen.getByTestId("demo-remote-form")).toBeTruthy();
+      expect((screen.getByTestId("demo-remote-url-input") as HTMLInputElement).value).toBe(
+        "http://127.0.0.1:19901",
+      );
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it("R1-REWORK-P2-03: BoundlessWorkshopSurface 换令牌重挂载后，首次动态修改 subTab/highlightEngineId 不被吞掉", () => {
+    const theme = {
+      themeMode: "light" as const,
+      resolvedDark: false,
+      accentColor: "#2563EB",
+      fontSize: 14 as const,
+      uiScale: 100,
+    };
+    const ws = MOCK_MANIFEST.workshops[0]!;
+    const { container, rerender } = render(
+      <BoundlessWorkshopSurface
+        endpoint="http://127.0.0.1:18280"
+        workshop={ws}
+        sessionToken="tok-1"
+        nativeBackend
+        theme={theme}
+        subTab="compress"
+        highlightEngineId={null}
+      />,
+    );
+
+    // 1. 仅变更 sessionToken（subTab 仍为 compress）触发重挂载
+    rerender(
+      <BoundlessWorkshopSurface
+        endpoint="http://127.0.0.1:18280"
+        workshop={ws}
+        sessionToken="tok-2"
+        nativeBackend
+        theme={theme}
+        subTab="compress"
+        highlightEngineId={null}
+      />,
+    );
+
+    const iframe = container.querySelector('iframe[data-boundless-workshop="vision"]') as HTMLIFrameElement;
+    const ch = new URL(iframe.src).searchParams.get("channel")!;
+    const postSpy = vi.fn();
+    Object.defineProperty(iframe, "contentWindow", {
+      value: { postMessage: postSpy },
+      configurable: true,
+    });
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "http://127.0.0.1:18280",
+          source: iframe.contentWindow as Window,
+          data: { type: "boundless:ready", channel: ch, workshopId: "vision" },
+        }),
+      );
+    });
+    expect(postSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "boundless:init", initialSubTab: "compress" }),
+      "http://127.0.0.1:18280",
+      [],
+    );
+
+    // 2. 重挂载后首次动态变更 subTab + highlightEngineId -> 必须立即发送 navigate-subtab
+    postSpy.mockClear();
+    rerender(
+      <BoundlessWorkshopSurface
+        endpoint="http://127.0.0.1:18280"
+        workshop={ws}
+        sessionToken="tok-2"
+        nativeBackend
+        theme={theme}
+        subTab="upscale"
+        highlightEngineId="upscayl-ncnn"
+      />,
+    );
+    expect(postSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "boundless:navigate-subtab",
+        subTab: "upscale",
+        highlightEngineId: "upscayl-ncnn",
+      }),
+      "http://127.0.0.1:18280",
+      undefined,
+    );
   });
 });

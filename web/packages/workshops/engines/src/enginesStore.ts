@@ -16,6 +16,8 @@ export interface BindModalContext {
   readonly engineName: string;
   readonly source: EngineStatusSnapshot["source"];
   readonly currentPath: string;
+  readonly customPath: string;
+  readonly customPathMissing: boolean;
 }
 
 export interface UninstallTarget {
@@ -72,6 +74,15 @@ export const EnginesStoreContext = createScopedStoreContext<EnginesStoreState, E
 
 export function createEnginesStore(env: AppEnvironment): EnginesStoreApi {
   let disposed = false;
+  let snapshotSeq = 0;
+  let jobsSeq = 0;
+  let activeHydrateJobs = 0;
+  const pendingJobUpdates = new Map<string, JobRecord>();
+
+  const mergeJobRecord = (base: JobRecord | undefined, incoming: JobRecord): JobRecord => {
+    if (!base) return incoming;
+    return (incoming.updatedAt ?? 0) >= (base.updatedAt ?? 0) ? incoming : base;
+  };
 
   const readTraceFilters = () => {
     const saved = env.traceManager.get(EnginesTraceKeys.enginesActiveCategory) as EngineCategory;
@@ -126,19 +137,30 @@ export function createEnginesStore(env: AppEnvironment): EnginesStoreApi {
             ? env.backend.isNativeBackendAvailable()
             : true;
         if (!nativeAvailable) return;
+        const reqSeq = ++jobsSeq;
+        activeHydrateJobs += 1;
         try {
           const res = (await env.backend.call("jobs.snapshot", {})) as unknown as {
             jobs?: JobRecord[];
           };
-          if (!disposed && Array.isArray(res?.jobs)) {
+          if (!disposed && reqSeq === jobsSeq && Array.isArray(res?.jobs)) {
             const next: Record<string, JobRecord> = {};
             for (const j of res.jobs) {
               if (j?.id) next[j.id] = j;
             }
+            for (const [id, pending] of pendingJobUpdates) {
+              next[id] = mergeJobRecord(next[id], pending);
+            }
+            pendingJobUpdates.clear();
             set({ jobsById: next });
           }
         } catch {
           // 任务列表水合失败不阻断引擎卡片展示
+        } finally {
+          activeHydrateJobs = Math.max(0, activeHydrateJobs - 1);
+          if (activeHydrateJobs === 0) {
+            pendingJobUpdates.clear();
+          }
         }
       },
 
@@ -148,22 +170,24 @@ export function createEnginesStore(env: AppEnvironment): EnginesStoreApi {
             ? env.backend.isNativeBackendAvailable()
             : true;
         if (!nativeAvailable) {
+          snapshotSeq += 1;
           if (!disposed) {
             set({ loading: false, loadError: null, nativeUnavailable: true });
           }
           return;
         }
+        const reqSeq = ++snapshotSeq;
         if (!get().snapshot) {
           set({ loading: true, nativeUnavailable: false });
         }
         try {
           const snap = (await env.backend.call("engines.snapshot", {})) as unknown as EngineHubSnapshot;
-          if (!disposed && snap) {
+          if (!disposed && reqSeq === snapshotSeq && snap) {
             set({ snapshot: snap, loading: false, loadError: null, nativeUnavailable: false });
             void get().hydrateJobs();
           }
         } catch (err) {
-          if (!disposed) {
+          if (!disposed && reqSeq === snapshotSeq) {
             const raw = err instanceof Error ? err.message : "加载引擎中心失败";
             const msg = /engines\.snapshot|boundlessd|NATIVE_BACKEND_UNAVAILABLE/i.test(raw)
               ? "无法连接本地引擎，请确认本地引擎已启动后重试"
@@ -215,11 +239,16 @@ export function createEnginesStore(env: AppEnvironment): EnginesStoreApi {
 
       rescan: async (targetEngineId) => {
         if (get().rescanning) return;
+        const reqSeq = ++snapshotSeq;
         set({ rescanning: true });
         try {
           const snap = (await env.backend.call("engines.rescan", {})) as unknown as EngineHubSnapshot;
-          if (!disposed && snap) {
-            set({ snapshot: snap, loading: false, loadError: null });
+          if (!disposed && reqSeq === snapshotSeq) {
+            if (snap) {
+              set({ snapshot: snap, loading: false, loadError: null });
+            } else if (!get().snapshot) {
+              set({ loading: false, loadError: "扫描引擎返回空结果" });
+            }
           }
           if (targetEngineId && snap && Array.isArray(snap.engines)) {
             const target = snap.engines.find((e) => e.spec.id === targetEngineId);
@@ -239,7 +268,11 @@ export function createEnginesStore(env: AppEnvironment): EnginesStoreApi {
             showMoteToast("已完成本机开源引擎重新扫描", { tone: "success" });
           }
         } catch (err) {
-          showMoteToast(err instanceof Error ? err.message : "扫描引擎失败", { tone: "error" });
+          const msg = err instanceof Error ? err.message : "扫描引擎失败";
+          if (!disposed && reqSeq === snapshotSeq && !get().snapshot) {
+            set({ loading: false, loadError: msg });
+          }
+          showMoteToast(msg, { tone: "error" });
         } finally {
           if (!disposed) set({ rescanning: false });
         }
@@ -249,7 +282,31 @@ export function createEnginesStore(env: AppEnvironment): EnginesStoreApi {
         if (get().busyEngineIds.has(engineId)) return;
         setEngineBusy(engineId, true);
         try {
-          await env.backend.call("engines.install", { engineId });
+          const jobRec = (await env.backend.call("engines.install", { engineId })) as unknown as
+            | JobRecord
+            | undefined;
+          if (!disposed && jobRec?.id) {
+            snapshotSeq += 1;
+            if (activeHydrateJobs > 0) {
+              pendingJobUpdates.set(jobRec.id, mergeJobRecord(pendingJobUpdates.get(jobRec.id), jobRec));
+            }
+            set((s) => ({
+              jobsById: {
+                ...s.jobsById,
+                [jobRec.id]: mergeJobRecord(s.jobsById[jobRec.id], jobRec),
+              },
+              snapshot: s.snapshot
+                ? {
+                    ...s.snapshot,
+                    engines: s.snapshot.engines.map((e) =>
+                      e.spec.id === engineId
+                        ? { ...e, status: "installing", installJobId: jobRec.id, lastError: undefined }
+                        : e,
+                    ),
+                  }
+                : s.snapshot,
+            }));
+          }
           void get().loadSnapshot();
           showMoteToast("已提交后台下载任务", { tone: "info" });
           onOpenJobs?.();
@@ -264,7 +321,31 @@ export function createEnginesStore(env: AppEnvironment): EnginesStoreApi {
         if (get().busyModelIds.has(modelId)) return;
         setModelBusy(modelId, true);
         try {
-          await env.backend.call("engines.installModel", { modelId });
+          const jobRec = (await env.backend.call("engines.installModel", { modelId })) as unknown as
+            | JobRecord
+            | undefined;
+          if (!disposed && jobRec?.id) {
+            snapshotSeq += 1;
+            if (activeHydrateJobs > 0) {
+              pendingJobUpdates.set(jobRec.id, mergeJobRecord(pendingJobUpdates.get(jobRec.id), jobRec));
+            }
+            set((s) => ({
+              jobsById: {
+                ...s.jobsById,
+                [jobRec.id]: mergeJobRecord(s.jobsById[jobRec.id], jobRec),
+              },
+              snapshot: s.snapshot
+                ? {
+                    ...s.snapshot,
+                    models: s.snapshot.models?.map((m) =>
+                      m.spec.id === modelId
+                        ? { ...m, status: "installing", installJobId: jobRec.id, lastError: undefined }
+                        : m,
+                    ),
+                  }
+                : s.snapshot,
+            }));
+          }
           void get().loadSnapshot();
           showMoteToast("已提交后台下载任务", { tone: "info" });
           onOpenJobs?.();
@@ -283,8 +364,15 @@ export function createEnginesStore(env: AppEnvironment): EnginesStoreApi {
           return { cancellingJobIds: next };
         });
         try {
-          await env.backend.call("jobs.cancel", { jobId });
-          showMoteToast("已请求取消下载任务", { tone: "info" });
+          const res = (await env.backend.call("jobs.cancel", { jobId })) as unknown as {
+            cancelled?: boolean;
+          };
+          if (res?.cancelled === false) {
+            showMoteToast("任务已结束或无法取消", { tone: "info" });
+            void get().loadSnapshot();
+          } else {
+            showMoteToast("已请求取消下载任务", { tone: "info" });
+          }
         } catch (err) {
           showMoteToast(err instanceof Error ? err.message : "取消任务失败", { tone: "error" });
         } finally {
@@ -299,14 +387,18 @@ export function createEnginesStore(env: AppEnvironment): EnginesStoreApi {
       },
 
       openBindModal: (item) => {
+        const savedCustom =
+          item.customPath?.trim() || (item.source === "custom_path" ? item.binaryPath : "");
         set({
           bindModal: {
             engineId: item.spec.id,
             engineName: item.spec.name,
             source: item.source,
             currentPath: item.binaryPath,
+            customPath: savedCustom,
+            customPathMissing: Boolean(item.customPathMissing),
           },
-          bindPathDraft: item.source === "custom_path" ? item.binaryPath : "",
+          bindPathDraft: savedCustom,
           bindError: null,
           submittingBind: false,
         });
@@ -338,6 +430,7 @@ export function createEnginesStore(env: AppEnvironment): EnginesStoreApi {
         const modal = s.bindModal;
         if (!modal || s.submittingBind) return;
         const targetPath = (overridePath !== undefined ? overridePath : s.bindPathDraft).trim();
+        const reqSeq = ++snapshotSeq;
         set({ submittingBind: true, bindError: null });
         try {
           const snap = (await env.backend.call("engines.bindCustomPath", {
@@ -346,7 +439,7 @@ export function createEnginesStore(env: AppEnvironment): EnginesStoreApi {
           })) as unknown as EngineHubSnapshot;
           if (!disposed) {
             set({
-              ...(snap ? { snapshot: snap, loading: false, loadError: null } : {}),
+              ...(reqSeq === snapshotSeq && snap ? { snapshot: snap, loading: false, loadError: null } : {}),
               submittingBind: false,
               bindModal: null,
               bindPathDraft: "",
@@ -358,7 +451,13 @@ export function createEnginesStore(env: AppEnvironment): EnginesStoreApi {
           });
         } catch (err) {
           const msg = err instanceof Error ? err.message : "绑定路径失败";
-          if (!disposed) set({ submittingBind: false, bindError: msg });
+          if (!disposed) {
+            set((cur) => ({
+              submittingBind: false,
+              bindError: msg,
+              ...(reqSeq === snapshotSeq && !cur.snapshot ? { loading: false, loadError: msg } : {}),
+            }));
+          }
         }
       },
 
@@ -371,6 +470,7 @@ export function createEnginesStore(env: AppEnvironment): EnginesStoreApi {
         const s = get();
         const target = s.uninstallTarget;
         if (!target || s.uninstalling) return;
+        const reqSeq = ++snapshotSeq;
         set({ uninstalling: true });
         try {
           const snap =
@@ -381,7 +481,7 @@ export function createEnginesStore(env: AppEnvironment): EnginesStoreApi {
               : ((await env.backend.call("engines.uninstall", {
                   engineId: target.id,
                 })) as unknown as EngineHubSnapshot);
-          if (!disposed && snap) {
+          if (!disposed && reqSeq === snapshotSeq && snap) {
             set({ snapshot: snap, loading: false, loadError: null });
           }
           showMoteToast(
@@ -389,7 +489,11 @@ export function createEnginesStore(env: AppEnvironment): EnginesStoreApi {
             { tone: "success" },
           );
         } catch (err) {
-          showMoteToast(err instanceof Error ? err.message : "卸载失败", { tone: "error" });
+          const msg = err instanceof Error ? err.message : "卸载失败";
+          if (!disposed && reqSeq === snapshotSeq && !get().snapshot) {
+            set({ loading: false, loadError: msg });
+          }
+          showMoteToast(msg, { tone: "error" });
         } finally {
           if (!disposed) {
             set({ uninstalling: false, uninstallTarget: null });
@@ -417,13 +521,19 @@ export function createEnginesStore(env: AppEnvironment): EnginesStoreApi {
   });
 
   const rescanSilent = async () => {
+    const reqSeq = ++snapshotSeq;
     try {
       const snap = (await env.backend.call("engines.rescan", {})) as unknown as EngineHubSnapshot;
-      if (!disposed && snap) {
+      if (!disposed && reqSeq === snapshotSeq && snap) {
         store.setState({ snapshot: snap, loading: false, loadError: null });
       }
-    } catch {
-      // 静默兜底刷新失败时不打扰用户
+    } catch (err) {
+      if (!disposed && reqSeq === snapshotSeq && !store.getState().snapshot) {
+        store.setState({
+          loading: false,
+          loadError: err instanceof Error ? err.message : "扫描引擎失败",
+        });
+      }
     }
   };
 
@@ -440,6 +550,7 @@ export function createEnginesStore(env: AppEnvironment): EnginesStoreApi {
 
   const unsubEngines = env.backend.subscribe("engines.updated", (payload) => {
     if (!disposed && payload && typeof payload === "object") {
+      snapshotSeq += 1;
       store.setState({
         snapshot: payload as unknown as EngineHubSnapshot,
         loading: false,
@@ -452,10 +563,13 @@ export function createEnginesStore(env: AppEnvironment): EnginesStoreApi {
     if (disposed || !payload || typeof payload !== "object") return;
     const job = (payload as { job?: JobRecord }).job;
     if (!job?.id) return;
+    if (activeHydrateJobs > 0) {
+      pendingJobUpdates.set(job.id, mergeJobRecord(pendingJobUpdates.get(job.id), job));
+    }
     store.setState((s) => ({
       jobsById: {
         ...s.jobsById,
-        [job.id]: job,
+        [job.id]: mergeJobRecord(s.jobsById[job.id], job),
       },
     }));
     if (!job.status || !TERMINAL_JOB_STATUSES.has(job.status)) return;
@@ -473,6 +587,8 @@ export function createEnginesStore(env: AppEnvironment): EnginesStoreApi {
     if (disposed || !payload || typeof payload !== "object") return;
     const list = (payload as { jobs?: JobRecord[] }).jobs;
     if (!Array.isArray(list)) return;
+    jobsSeq += 1;
+    pendingJobUpdates.clear();
     const next: Record<string, JobRecord> = {};
     for (const j of list) {
       if (j?.id) next[j.id] = j;

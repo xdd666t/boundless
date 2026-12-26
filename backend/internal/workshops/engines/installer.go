@@ -78,8 +78,11 @@ func (r *Runtime) Install(engineID string) (jobs.JobRecord, error) {
 
 		assetURL, assetName, expectedSHA, err := r.resolveInstallSource(ctx, spec, platKey, pattern, directURL, report)
 		if err != nil {
-			r.setLastError(spec.ID, err.Error())
-			return "", err
+			return "", r.handleInstallErr(spec.ID, ctx, err)
+		}
+		if strings.HasSuffix(strings.ToLower(strings.TrimSpace(assetName)), ".7z") && r.findSevenZipBinary() == "" {
+			err = errors.New("该发行包为 .7z 格式，请先在引擎中心一键安装 7-Zip (7zz) 引擎（~3 MB）后再重试")
+			return "", r.handleInstallErr(spec.ID, ctx, err)
 		}
 
 		urls := buildCandidateURLs(assetURL, r.mirrorPrefix())
@@ -92,15 +95,17 @@ func (r *Runtime) Install(engineID string) (jobs.JobRecord, error) {
 			DestPath:       tmpArchive,
 			ExpectedSHA256: expectedSHA,
 			OnProgress: func(downloaded, total int64) {
+				mb := float64(downloaded) / (1024 * 1024)
 				if total > 0 {
 					pct := 15 + int(float64(downloaded)/float64(total)*65.0)
-					report(pct, "下载中", fmt.Sprintf("%.1f / %.1f MB", float64(downloaded)/(1024*1024), float64(total)/(1024*1024)))
+					report(pct, "下载中", fmt.Sprintf("%.1f / %.1f MB", mb, float64(total)/(1024*1024)))
+					return
 				}
+				report(15, "下载中", fmt.Sprintf("已下载 %.1f MB", mb))
 			},
 		})
 		if err != nil {
-			r.setLastError(spec.ID, err.Error())
-			return "", err
+			return "", r.handleInstallErr(spec.ID, ctx, err)
 		}
 		if r.logger != nil {
 			r.logger.Info("engines", "引擎 %s 下载完成 (SHA-256=%s)", spec.Name, shortDigest(actualSHA))
@@ -110,21 +115,18 @@ func (r *Runtime) Install(engineID string) (jobs.JobRecord, error) {
 		stageDir := filepath.Join(r.paths.EnginesDir, spec.ID+".staging")
 		_ = os.RemoveAll(stageDir)
 		if mkErr := os.MkdirAll(stageDir, 0o755); mkErr != nil {
-			r.setLastError(spec.ID, mkErr.Error())
-			return "", mkErr
+			return "", r.handleInstallErr(spec.ID, ctx, mkErr)
 		}
 		defer func() { _ = os.RemoveAll(stageDir) }()
 
 		if err = r.extractOrStageFile(ctx, tmpArchive, assetName, stageDir, 0o755); err != nil {
-			r.setLastError(spec.ID, err.Error())
-			return "", err
+			return "", r.handleInstallErr(spec.ID, ctx, err)
 		}
 
 		binPath := findBinaryInDir(stageDir, spec.BinaryNames)
 		if binPath == "" {
 			err = fmt.Errorf("安装包中未找到预期可执行文件 (%v)", spec.BinaryNames)
-			r.setLastError(spec.ID, err.Error())
-			return "", err
+			return "", r.handleInstallErr(spec.ID, ctx, err)
 		}
 		if strings.EqualFold(filepath.Base(binPath), "exiftool(-k).exe") {
 			normalized := filepath.Join(filepath.Dir(binPath), "exiftool.exe")
@@ -134,8 +136,7 @@ func (r *Runtime) Install(engineID string) (jobs.JobRecord, error) {
 		report(94, "原子切换目录", spec.ID)
 		finalDir := filepath.Join(r.paths.EnginesDir, spec.ID)
 		if err = swapDirAtomically(stageDir, finalDir); err != nil {
-			r.setLastError(spec.ID, err.Error())
-			return "", err
+			return "", r.handleInstallErr(spec.ID, ctx, err)
 		}
 		finalBin := findBinaryInDir(finalDir, spec.BinaryNames)
 		r.setLastError(spec.ID, "")
@@ -246,23 +247,53 @@ func (r *Runtime) extractOrStageFile(ctx context.Context, srcPath, assetName, st
 	}
 }
 
-func (r *Runtime) safeExtract7z(ctx context.Context, archivePath, destDir string) error {
-	sevenZipBin, ok := r.ResolveBinary("7zz")
-	if !ok || sevenZipBin == "" {
-		sevenZipBin = platform.FindExecutable(
-			[]string{"7zz.exe", "7z.exe", "7za.exe", "7zr.exe", "7zz", "7z"},
-			platform.EngineInstallHints("7zz"),
-		)
+func (r *Runtime) handleInstallErr(lockKey string, ctx context.Context, err error) error {
+	if errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled) {
+		r.setLastError(lockKey, "")
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return ctx.Err()
+		}
+		return context.Canceled
 	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		if !strings.Contains(err.Error(), "超时") {
+			if errors.Is(err, context.DeadlineExceeded) {
+				err = fmt.Errorf("操作超时: %w", err)
+			} else {
+				err = fmt.Errorf("操作超时 (%s): %w", err.Error(), ctx.Err())
+			}
+		}
+		r.setLastError(lockKey, err.Error())
+		return err
+	}
+	r.setLastError(lockKey, err.Error())
+	return err
+}
+
+func (r *Runtime) findSevenZipBinary() string {
+	if r.sevenZipFinder != nil {
+		return r.sevenZipFinder()
+	}
+	if sevenZipBin, ok := r.ResolveBinary("7zz"); ok && sevenZipBin != "" {
+		return sevenZipBin
+	}
+	return platform.FindExecutable(
+		[]string{"7zz.exe", "7z.exe", "7za.exe", "7zr.exe", "7zz", "7z"},
+		platform.EngineInstallHints("7zz"),
+	)
+}
+
+func (r *Runtime) safeExtract7z(ctx context.Context, archivePath, destDir string) error {
+	sevenZipBin := r.findSevenZipBinary()
 	if sevenZipBin == "" {
 		return errors.New("该发行包为 .7z 格式，请先在引擎中心一键安装 7-Zip (7zz) 引擎（~3 MB）后再重试")
 	}
 
-	// 第一步：先列出条目做防 Zip-Slip 与解压体积上限校验
+	// 第一步：先列出条目做防 Zip-Slip 与解压体积上限校验（-p- 防止加密归档阻塞等待 stdin 口令）
 	listRes, err := process.RunCaptured(ctx, process.CaptureOptions{
 		Name:           "7z-list",
 		Executable:     sevenZipBin,
-		Args:           []string{"l", "-slt", "-ba", archivePath},
+		Args:           []string{"l", "-slt", "-ba", "-p-", archivePath},
 		MaxOutputBytes: 8 * 1024 * 1024,
 	})
 	if err != nil {
@@ -272,11 +303,11 @@ func (r *Runtime) safeExtract7z(ctx context.Context, archivePath, destDir string
 		return err
 	}
 
-	// 第二步：安全解压到隔离暂存目录
+	// 第二步：安全解压到隔离暂存目录（-p- 防止加密归档挂起）
 	extRes, err := process.RunCaptured(ctx, process.CaptureOptions{
 		Name:           "7z-extract",
 		Executable:     sevenZipBin,
-		Args:           []string{"x", "-y", "-bd", "-o" + destDir, archivePath},
+		Args:           []string{"x", "-y", "-bd", "-p-", "-o" + destDir, archivePath},
 		MaxOutputBytes: 2 * 1024 * 1024,
 	})
 	if err != nil {
@@ -312,15 +343,19 @@ func validate7zListing(output string) error {
 				continue
 			}
 			sz, err := strconv.ParseInt(val, 10, 64)
-			if err == nil && sz > 0 {
-				if sz > netutil.MaxExtractSingleFile {
-					return fmt.Errorf("归档单文件体积超出安全上限 (%d bytes)", sz)
-				}
-				totalBytes += sz
-				if totalBytes > netutil.MaxExtractTotalBytes {
-					return fmt.Errorf("归档总解压体积超出安全上限 (%d bytes)", totalBytes)
-				}
+			if err != nil {
+				return fmt.Errorf("解析 .7z 归档文件大小失败 (%q): %w", val, err)
 			}
+			if sz < 0 {
+				return fmt.Errorf("解析 .7z 归档文件大小非法: %d", sz)
+			}
+			if sz > netutil.MaxExtractSingleFile {
+				return fmt.Errorf("归档单文件体积超出安全上限 (%d bytes)", sz)
+			}
+			if sz > netutil.MaxExtractTotalBytes-totalBytes {
+				return fmt.Errorf("归档总解压体积超出安全上限 (%d bytes)", netutil.MaxExtractTotalBytes)
+			}
+			totalBytes += sz
 		} else if strings.HasPrefix(line, "Symbolic Link = ") {
 			if strings.TrimSpace(strings.TrimPrefix(line, "Symbolic Link = ")) != "" {
 				return errors.New("拒绝解压包含符号链接的 .7z 归档")

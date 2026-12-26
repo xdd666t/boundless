@@ -71,13 +71,14 @@ const normalizeConcatMode = (raw: string): "gif" | "concat" => (raw === "concat"
 
 export const ConcatGifTab: React.FC<{
   readonly nativeBackend?: boolean;
+  readonly authRequired?: boolean;
   readonly ffmpegReady: boolean;
   readonly files: readonly LocalFileRef[];
   readonly activeIndex: number;
   readonly lastOutput: LocalFileRef | null;
   readonly onSelectIndex: (idx: number) => void;
   readonly onAddFiles: () => void;
-}> = ({ nativeBackend = true, ffmpegReady, files, activeIndex, lastOutput, onSelectIndex, onAddFiles }) => {
+}> = ({ nativeBackend = true, authRequired = false, ffmpegReady, files, activeIndex, lastOutput, onSelectIndex, onAddFiles }) => {
   const env = useAppEnvironment();
   const nav = useMoteNavigation();
   const clipSeqRef = useRef(1);
@@ -363,7 +364,7 @@ export const ConcatGifTab: React.FC<{
                 icon={<Cpu size={13} />}
                 onClick={() => nav.navigate(MainRouteIds.engines, { highlightEngineId: "ffmpeg" })}
               >
-                未连接本地引擎
+                {authRequired ? "本地引擎已启用令牌鉴权" : "未连接本地引擎"}
               </MoteButton>
             ) : !ffmpegReady ? (
               <MoteButton
@@ -453,7 +454,11 @@ export const ConcatGifTab: React.FC<{
             <MoteCard className="flex h-[340px] flex-col items-center justify-center gap-3 text-center">
               <Film size={24} style={{ color: "var(--mote-text-tertiary)" }} />
               <div className="text-xs font-semibold">
-                {nativeBackend ? "添加视频后即可拖动时间轴精确截取 GIF" : "未连接本地引擎，连接后即可制作动图"}
+                {nativeBackend
+                  ? "添加视频后即可拖动时间轴精确截取 GIF"
+                  : authRequired
+                    ? "本地引擎已启用令牌鉴权，请通过宿主挂载并传入会话令牌，或开发联调时附带 --dev-no-token 启动"
+                    : "未连接本地引擎，连接后即可制作动图"}
               </div>
               <MoteButton size="sm" variant="primary" disabled={!nativeBackend} icon={<Plus size={12} />} onClick={onAddFiles}>
                 选择视频文件

@@ -29,9 +29,43 @@ export function normalizeBoundlessEndpoint(rawEndpoint: string): string {
   return strippedPath ? `${parsed.origin}${strippedPath}` : parsed.origin;
 }
 
+const PROTOCOL_VERSION_RE = /^1\.\d+(\.\d+)?$/;
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+
 export function resolveWorkshopEntryUrl(endpoint: string, entryPath: string, channel: string): string {
   const base = normalizeBoundlessEndpoint(endpoint);
-  const url = new URL(entryPath.startsWith("/") ? `${base}${entryPath}` : entryPath, `${base}/`);
+  const baseOrigin = new URL(base).origin;
+  if (CONTROL_CHAR_RE.test(entryPath)) {
+    throw new Error("工坊入口地址包含非法字符");
+  }
+  const trimmedEntry = entryPath.trim();
+  if (!trimmedEntry) {
+    throw new Error("工坊入口地址不能为空");
+  }
+  if (
+    trimmedEntry.startsWith("//") ||
+    trimmedEntry.startsWith("/\\") ||
+    trimmedEntry.startsWith("\\/") ||
+    trimmedEntry.startsWith("\\\\")
+  ) {
+    throw new Error("已拒绝跨源或畸形工坊入口地址，防止会话令牌泄漏");
+  }
+  const urlInput = trimmedEntry.startsWith("/") ? `${base}${trimmedEntry}` : trimmedEntry;
+  let url: URL;
+  try {
+    url = new URL(urlInput, `${base}/`);
+  } catch {
+    throw new Error("工坊入口地址格式无效");
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new Error(`已拒绝不安全的工坊入口协议：${url.protocol}`);
+  }
+  if (url.username || url.password) {
+    throw new Error("已拒绝包含认证信息的工坊入口地址");
+  }
+  if (url.origin !== baseOrigin) {
+    throw new Error("已拒绝跨源工坊入口地址，防止会话令牌泄漏");
+  }
   url.searchParams.set("embedded", "1");
   url.searchParams.set("channel", channel);
   return url.toString();
@@ -82,10 +116,15 @@ export async function discoverBoundlessManifest(
     if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.workshops)) {
       throw new Error("Boundless 清单格式无效：缺少 workshops 节点数组");
     }
-    if (parsed.protocolVersion && !parsed.protocolVersion.startsWith("1.")) {
-      throw new Error(
-        `不兼容的 Boundless 协议版本 ${parsed.protocolVersion}（当前宿主支持 ${BOUNDLESS_PROTOCOL_VERSION}）`,
-      );
+    if (parsed.protocolVersion !== undefined) {
+      if (
+        typeof parsed.protocolVersion !== "string" ||
+        !PROTOCOL_VERSION_RE.test(parsed.protocolVersion)
+      ) {
+        throw new Error(
+          `不兼容的 Boundless 协议版本 ${String(parsed.protocolVersion)}（当前宿主支持 ${BOUNDLESS_PROTOCOL_VERSION}）`,
+        );
+      }
     }
     return {
       protocolVersion: parsed.protocolVersion ?? BOUNDLESS_PROTOCOL_VERSION,

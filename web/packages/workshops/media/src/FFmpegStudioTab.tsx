@@ -41,6 +41,7 @@ const normalizeStudioMode = (raw: string): StudioMode =>
 
 export const FFmpegStudioTab: React.FC<{
   readonly nativeBackend?: boolean;
+  readonly authRequired?: boolean;
   readonly avail: MediaAvailability;
   readonly files: readonly LocalFileRef[];
   readonly activeIndex: number;
@@ -48,7 +49,7 @@ export const FFmpegStudioTab: React.FC<{
   readonly onSelectIndex: (idx: number) => void;
   readonly onAddFiles: () => void;
   readonly onRemoveFile: (token: string) => void;
-}> = ({ nativeBackend = true, avail, files, activeIndex, lastOutput, onSelectIndex, onAddFiles, onRemoveFile }) => {
+}> = ({ nativeBackend = true, authRequired = false, avail, files, activeIndex, lastOutput, onSelectIndex, onAddFiles, onRemoveFile }) => {
   const env = useAppEnvironment();
   const nav = useMoteNavigation();
 
@@ -236,7 +237,9 @@ export const FFmpegStudioTab: React.FC<{
                   style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px dashed var(--mote-border)", color: "var(--mote-text-tertiary)" }}
                 >
                   {!nativeBackend
-                    ? "未连接本地引擎，连接后即可添加处理"
+                    ? authRequired
+                      ? "本地引擎已启用令牌鉴权，请挂载后传入令牌"
+                      : "未连接本地引擎，连接后即可添加处理"
                     : avail.ffmpegReady
                       ? "拖入或点击右上角「添加文件」"
                       : "安装 FFmpeg 后即可添加处理"}
@@ -524,7 +527,9 @@ export const FFmpegStudioTab: React.FC<{
                 className="rounded-[9px] px-2.5 py-2 text-center text-[11px]"
                 style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-tertiary)" }}
               >
-                未连接本地引擎，请先在宿主中连接后使用
+                {authRequired
+                  ? "本地引擎已启用令牌鉴权，请通过宿主挂载并传入会话令牌"
+                  : "未连接本地引擎，请先在宿主中连接后使用"}
               </div>
             ) : !avail.ffmpegReady ? (
               <MoteButton
@@ -642,12 +647,18 @@ export const FFmpegStudioTab: React.FC<{
               <Film size={22} />
             </div>
             <div className="text-sm font-semibold">
-              {nativeBackend ? "拖入或选择本地视频 / 音频开始剪辑" : "未连接本地引擎"}
+              {nativeBackend
+                ? "拖入或选择本地视频 / 音频开始剪辑"
+                : authRequired
+                  ? "本地引擎已启用令牌鉴权"
+                  : "未连接本地引擎"}
             </div>
             <p className="max-w-[380px] text-xs leading-5" style={{ color: "var(--mote-text-tertiary)" }}>
               {nativeBackend
                 ? "支持本地流畅预览、缩略图胶片与波形双柄裁剪、硬件加速批量压制、目标体积反推码率与字幕烧录。"
-                : "当前为纯 Web 模式，音视频剪辑、压制与转写需连接本地引擎后使用。"}
+                : authRequired
+                  ? "请通过宿主挂载并传入会话令牌，或开发联调时附带 --dev-no-token 启动。"
+                  : "当前为纯 Web 模式，音视频剪辑、压制与转写需连接本地引擎后使用。"}
             </p>
             {!nativeBackend ? (
               <div className="flex flex-wrap items-center justify-center gap-2">
@@ -656,7 +667,7 @@ export const FFmpegStudioTab: React.FC<{
                   icon={<Cpu size={14} />}
                   onClick={() => nav.navigate(MainRouteIds.engines, { highlightEngineId: "ffmpeg" })}
                 >
-                  连接本地引擎后启用
+                  {authRequired ? "查看引擎状态" : "连接本地引擎后启用"}
                 </MoteButton>
                 <MoteButton variant="secondary" disabled icon={<Plus size={14} />} onClick={onAddFiles}>
                   选择本地文件

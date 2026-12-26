@@ -23,8 +23,8 @@ func prepareFFmpegTempPath(outPath string) string {
 	dir := filepath.Dir(outPath)
 	ext := filepath.Ext(outPath)
 	base := strings.TrimSuffix(filepath.Base(outPath), ext)
-	if len(base) > 48 {
-		base = base[:48]
+	if runes := []rune(base); len(runes) > 32 {
+		base = string(runes[:32])
 	}
 	seq := atomic.AddUint64(&ffmpegTmpSeq, 1)
 	return filepath.Join(dir, fmt.Sprintf(".%s.%d.%d.part%s", base, time.Now().UnixNano(), seq, ext))
@@ -353,6 +353,9 @@ func (r *Runtime) SubmitTranscode(req TranscodeRequest) (jobs.JobRecord, error) 
 				return "", formatBatchTranscodeError(idx, len(cleaned), filepath.Base(inPath), commitErr, "")
 			}
 			lastOut = finalOut
+		}
+		if len(cleaned) > 1 {
+			report(100, fmt.Sprintf("批量完成 %d 个", len(cleaned)), filepath.Dir(lastOut))
 		}
 		return lastOut, nil
 	}), nil

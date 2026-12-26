@@ -80,6 +80,7 @@ vi.mock("@boundless/workshop-sdk", async () => {
 
 import { FFmpegStudioTab } from "../FFmpegStudioTab";
 import { MediaPage } from "../MediaPage";
+import { SherpaStudioTab } from "../SherpaStudioTab";
 import { formatMediaDuration, formatPreciseTime, isAudioOnlyExt } from "../mediaTypes";
 
 function makeRef(name: string, token = `tok-${name}`, path = `D:\\videos\\${name}`): LocalFileRef {
@@ -595,5 +596,207 @@ describe("MediaPage & 音视频工坊核心流程", () => {
       expect(mockBackendCall).toHaveBeenCalledWith("media.probe", { path: clip.path });
       expect(mockBackendCall).toHaveBeenCalledWith("media.extractTimeline", { path: clip.path });
     });
+  });
+
+  it("R5-ROUND5: YtdlpStudioTab 改 URL 清空旧解析并防乱序；MediaPage yt-dlp 完成回执与拖拽 Promise.allSettled；Sherpa 切视频清旧 loadedSrtPath", async () => {
+    // 1. YtdlpStudioTab 改 URL 清空旧 probe 并丢弃乱序响应
+    mockTraceStore.set("media.active_tab", "ytdlp");
+    let resolveSlowProbe!: (v: unknown) => void;
+    let probeCalls = 0;
+    mockBackendCall.mockImplementation(async (method: string) => {
+      if (method === "media.availability") {
+        return { ffmpegReady: true, hwEncoders: [], ytdlpReady: true, sherpaReady: false, senseVoiceReady: false };
+      }
+      if (method === "media.probeYTDLP") {
+        probeCalls += 1;
+        if (probeCalls === 1) {
+          return {
+            url: "https://example.com/v1",
+            title: "旧视频标题",
+            uploader: "UP",
+            durationSec: 60,
+            thumbnail: "",
+            webpageUrl: "https://example.com/v1",
+            isPlaylist: false,
+            formats: [{ formatId: "137", ext: "mp4", resolution: "1080p", fps: 30, vcodec: "avc1", acodec: "none", filesizeBytes: 1000, tbr: 2000, note: "", hasVideo: true, hasAudio: false }],
+            subtitles: [],
+            playlistEntries: [],
+          };
+        }
+        return new Promise((resolve) => {
+          resolveSlowProbe = resolve;
+        });
+      }
+      return {};
+    });
+
+    const { unmount: u1 } = renderMediaPage();
+    const urlInput = await screen.findByPlaceholderText(/粘贴 YouTube/);
+    const probeBtn = screen.getByRole("button", { name: "探测格式列表" });
+    await waitFor(() => expect(probeBtn).not.toBeDisabled());
+    fireEvent.change(urlInput, { target: { value: "https://example.com/v1" } });
+    fireEvent.click(probeBtn);
+    expect(await screen.findByText("旧视频标题")).toBeInTheDocument();
+
+    // 改 URL -> 立即清空旧视频结果
+    fireEvent.change(urlInput, { target: { value: "https://example.com/v2" } });
+    expect(screen.queryByText("旧视频标题")).not.toBeInTheDocument();
+
+    // 发起慢探测后再次改 URL -> 慢探测落地不得覆写新 URL
+    fireEvent.click(screen.getByRole("button", { name: "探测格式列表" }));
+    await waitFor(() => expect(resolveSlowProbe).toBeDefined());
+    fireEvent.change(urlInput, { target: { value: "https://example.com/v3" } });
+    await act(async () => {
+      resolveSlowProbe({
+        url: "https://example.com/v2",
+        title: "过期视频标题",
+        uploader: "UP",
+        durationSec: 10,
+        thumbnail: "",
+        webpageUrl: "https://example.com/v2",
+        isPlaylist: false,
+        formats: [],
+        subtitles: [],
+        playlistEntries: [],
+      });
+    });
+    expect(screen.queryByText("过期视频标题")).not.toBeInTheDocument();
+
+    // 2. MediaPage yt-dlp succeeded 弹完成 Toast & 拖拽 Promise.allSettled 保留成功项
+    act(() => {
+      emitBackendEvent("jobs.updated", {
+        job: { id: "j-yt", kind: "media.ytdlp", title: "下载", status: "succeeded", outputPath: "D:\\Downloads\\v.mp4", errorMessage: "" },
+      });
+    });
+    await waitFor(() => {
+      expect(mockToast).toHaveBeenCalledWith("下载完成，已保存至 D:\\Downloads\\v.mp4", { tone: "success" });
+    });
+
+    mockStageFile.mockImplementation(async (f: File) => {
+      if (f.name === "bad.mp4") throw new Error("暂存失败");
+      return makeRef(f.name, "tok-good-drop", `D:\\staged\\${f.name}`);
+    });
+    const root = screen.getByTestId("media-page-root");
+    const dropEv = new Event("drop", { bubbles: true, cancelable: true }) as Event & {
+      dataTransfer: { types: string[]; files: File[] };
+    };
+    Object.defineProperty(dropEv, "dataTransfer", {
+      value: {
+        types: ["Files"],
+        files: [
+          new File(["ok"], "good.mp4", { type: "video/mp4" }),
+          new File(["bad"], "bad.mp4", { type: "video/mp4" }),
+        ],
+      },
+    });
+    fireEvent(root, dropEv);
+    await waitFor(() => {
+      expect(mockToast).toHaveBeenCalledWith("已拖入导入 1 个音视频文件，跳过 1 个失败文件", { tone: "warning" });
+    });
+    u1();
+
+    // 3. SherpaStudioTab 切视频后清理旧 loadedSrtPath，导出不沿用旧视频基名，且烧录使用去重后实际路径
+    const env = createMockEnv();
+    mockBackendCall.mockImplementation(async (method: string) => {
+      if (method === "media.readTranscript") {
+        return {
+          sourcePath: "D:\\videos\\first.mp4",
+          srtPath: "D:\\videos\\first.srt",
+          jsonPath: "",
+          segments: [{ index: 1, startSec: 0, endSec: 1, text: "字幕内容" }],
+          plainText: "字幕内容",
+        };
+      }
+      if (method === "media.exportTranscript") {
+        return { outputPath: "D:\\videos\\second_edited_1.srt" };
+      }
+      return {};
+    });
+    const avail = {
+      ffmpegReady: true,
+      ffmpegPath: "ffmpeg",
+      ffprobePath: "ffprobe",
+      hwEncoders: [],
+      ytdlpReady: false,
+      ytdlpPath: "",
+      sherpaReady: true,
+      sherpaPath: "sherpa",
+      senseVoiceReady: true,
+      senseVoiceDir: "D:\\models",
+      sileroVadReady: false,
+      sileroVadPath: "",
+    };
+    const fileA = makeRef("foo_2.mp4", "tok-a", "D:\\videos\\foo_2.mp4");
+    const fileB = makeRef("foo.mp4", "tok-b", "D:\\videos\\foo.mp4");
+    mockBackendCall.mockImplementation(async (method: string) => {
+      if (method === "media.readTranscript") {
+        return {
+          sourcePath: "D:\\videos\\foo_2.mp4",
+          srtPath: "D:\\videos\\foo_2.srt",
+          jsonPath: "",
+          segments: [{ index: 1, startSec: 0, endSec: 1, text: "字幕内容" }],
+          plainText: "字幕内容",
+        };
+      }
+      if (method === "media.exportTranscript") {
+        return { outputPath: "D:\\videos\\foo_edited_1.srt" };
+      }
+      return {};
+    });
+    const { rerender } = render(
+      <AppEnvironmentProvider value={env}>
+        <SherpaStudioTab
+          nativeBackend
+          avail={avail}
+          activeFile={fileA}
+          latestSrtEvent={{ path: "D:\\videos\\foo_2.srt", jobId: "j-a" }}
+          lastOutput={null}
+          onOutputReady={vi.fn()}
+          onPickMedia={vi.fn()}
+        />
+      </AppEnvironmentProvider>,
+    );
+    await waitFor(() => expect(screen.getByDisplayValue("字幕内容")).toBeInTheDocument());
+
+    rerender(
+      <AppEnvironmentProvider value={env}>
+        <SherpaStudioTab
+          nativeBackend
+          avail={avail}
+          activeFile={fileB}
+          latestSrtEvent={{ path: "D:\\videos\\foo_2.srt", jobId: "j-a" }}
+          lastOutput={null}
+          onOutputReady={vi.fn()}
+          onPickMedia={vi.fn()}
+        />
+      </AppEnvironmentProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "导出 .srt" }));
+    await waitFor(() => {
+      expect(mockBackendCall).toHaveBeenCalledWith(
+        "media.exportTranscript",
+        expect.objectContaining({ outputPath: "D:\\videos\\foo_edited.srt" }),
+      );
+    });
+    fireEvent.click(screen.getByRole("button", { name: "烧录进视频" }));
+    await waitFor(() => {
+      expect(mockBackendCall).toHaveBeenCalledWith(
+        "media.burnSubtitle",
+        expect.objectContaining({ subtitlePath: "D:\\videos\\foo_edited_1.srt" }),
+      );
+    });
+  });
+
+  it("R6-POLISH: authRequired={true} 时 MediaPage 中央空态卡同步显示鉴权说明且不含纯 Web 模式文案", async () => {
+    mockTraceStore.set("media.active_tab", "ffmpeg");
+    mockNativeAvailable = false;
+    render(
+      <AppEnvironmentProvider value={createMockEnv()}>
+        <MediaPage authRequired />
+      </AppEnvironmentProvider>,
+    );
+    expect(await screen.findByText("本地引擎已启用令牌鉴权")).toBeInTheDocument();
+    expect(screen.getByText(/请通过宿主挂载并传入会话令牌，或开发联调时附带 --dev-no-token 启动/)).toBeInTheDocument();
+    expect(screen.queryByText(/当前为纯 Web 模式/)).not.toBeInTheDocument();
   });
 });

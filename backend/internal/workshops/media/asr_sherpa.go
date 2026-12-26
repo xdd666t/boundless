@@ -2,8 +2,10 @@ package media
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -11,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/xdd666t/boundless/backend/internal/core/jobs"
 	"github.com/xdd666t/boundless/backend/internal/core/persistence"
@@ -160,8 +163,7 @@ func (r *Runtime) SubmitOfflineTranscribe(req TranscribeRequest) (jobs.JobRecord
 		}
 
 		base := strings.TrimSuffix(inPath, filepath.Ext(inPath))
-		srtPath := deduplicateMediaPath(base + ".srt")
-		jsonPath := deduplicateMediaPath(base + ".transcript.json")
+		srtPath, jsonPath := deduplicateTranscriptPair(base)
 		doc := TranscriptDocument{
 			SourcePath: inPath,
 			SRTPath:    srtPath,
@@ -174,6 +176,12 @@ func (r *Runtime) SubmitOfflineTranscribe(req TranscribeRequest) (jobs.JobRecord
 		}
 		if rawJSON, mErr := json.MarshalIndent(doc, "", "  "); mErr == nil {
 			_ = persistence.AtomicWriteFile(jsonPath, rawJSON, 0o644)
+		}
+		if len(segments) == 0 {
+			report(100, "未检测到有效语音内容", filepath.Base(srtPath))
+			if r.logger != nil {
+				r.logger.Info("media", "离线转写完成但未检测到有效语音内容: %s", inPath)
+			}
 		}
 		return srtPath, nil
 	}), nil
@@ -225,10 +233,32 @@ func ExportTranscript(outputPath, format string, segments []TranscriptSegment) (
 	default:
 		content = FormatSRT(segments)
 	}
+	clean = deduplicateMediaPath(clean)
 	if err := persistence.AtomicWriteFile(clean, []byte(content), 0o644); err != nil {
 		return "", err
 	}
 	return clean, nil
+}
+
+func deduplicateTranscriptPair(base string) (string, string) {
+	srt := base + ".srt"
+	js := base + ".transcript.json"
+	if _, err1 := os.Stat(srt); os.IsNotExist(err1) {
+		if _, err2 := os.Stat(js); os.IsNotExist(err2) {
+			return srt, js
+		}
+	}
+	for i := 1; i <= 999; i++ {
+		srt = fmt.Sprintf("%s_%d.srt", base, i)
+		js = fmt.Sprintf("%s_%d.transcript.json", base, i)
+		if _, err1 := os.Stat(srt); os.IsNotExist(err1) {
+			if _, err2 := os.Stat(js); os.IsNotExist(err2) {
+				return srt, js
+			}
+		}
+	}
+	stamp := time.Now().UnixNano()
+	return fmt.Sprintf("%s_%d.srt", base, stamp), fmt.Sprintf("%s_%d.transcript.json", base, stamp)
 }
 
 func resolveSenseVoiceModelFiles(modelDir string) (string, string, error) {
@@ -253,8 +283,83 @@ func pcm16kMonoWavDurationSec(wavPath string, fallbackSec float64) float64 {
 	if err != nil || info.Size() <= 44 {
 		return math.Max(0.2, fallbackSec)
 	}
-	// 16kHz * 16-bit(2B) * 1ch = 32000 bytes/sec
-	dur := float64(info.Size()-44) / 32000.0
+	byteRate := int64(32000)
+	dataSize := int64(0)
+	if f, openErr := os.Open(wavPath); openErr == nil {
+		defer f.Close()
+		var riff [12]byte
+		if _, rErr := io.ReadFull(f, riff[:]); rErr == nil && string(riff[0:4]) == "RIFF" && string(riff[8:12]) == "WAVE" {
+			var parsedRate int64
+			var parsedData int64
+			var chHdr [8]byte
+			for steps := 0; steps < 64; steps++ {
+				if _, cErr := io.ReadFull(f, chHdr[:]); cErr != nil {
+					break
+				}
+				cid := string(chHdr[0:4])
+				csz := int64(binary.LittleEndian.Uint32(chHdr[4:8]))
+				if csz < 0 {
+					break
+				}
+				switch cid {
+				case "fmt ":
+					if csz >= 16 {
+						fmtBuf := make([]byte, 16)
+						if _, fErr := io.ReadFull(f, fmtBuf); fErr != nil {
+							break
+						}
+						ch := int64(binary.LittleEndian.Uint16(fmtBuf[2:4]))
+						sr := int64(binary.LittleEndian.Uint32(fmtBuf[4:8]))
+						br := int64(binary.LittleEndian.Uint32(fmtBuf[8:12]))
+						bps := int64(binary.LittleEndian.Uint16(fmtBuf[14:16]))
+						if br > 0 {
+							parsedRate = br
+						} else if sr > 0 && ch > 0 && bps > 0 {
+							parsedRate = sr * ch * bps / 8
+						}
+						rem := csz - 16
+						if rem > 0 {
+							_, _ = f.Seek(rem+(csz&1), io.SeekCurrent)
+						} else if csz&1 == 1 {
+							_, _ = f.Seek(1, io.SeekCurrent)
+						}
+						continue
+					}
+				case "data":
+					if curPos, seekErr := f.Seek(0, io.SeekCurrent); seekErr == nil {
+						avail := info.Size() - curPos
+						if avail < 0 {
+							avail = 0
+						}
+						if csz > avail {
+							csz = avail
+						}
+					}
+					parsedData = csz
+					if parsedRate > 0 {
+						byteRate = parsedRate
+						dataSize = parsedData
+						steps = 64
+						continue
+					}
+				}
+				skip := csz + (csz & 1)
+				if _, sErr := f.Seek(skip, io.SeekCurrent); sErr != nil {
+					break
+				}
+			}
+			if parsedRate > 0 {
+				byteRate = parsedRate
+			}
+			if parsedData > 0 {
+				dataSize = parsedData
+			}
+		}
+	}
+	if dataSize <= 0 {
+		dataSize = info.Size() - 44
+	}
+	dur := float64(dataSize) / float64(byteRate)
 	if dur < 0.1 {
 		return 0.1
 	}

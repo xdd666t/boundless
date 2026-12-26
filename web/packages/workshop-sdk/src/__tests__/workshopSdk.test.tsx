@@ -20,6 +20,8 @@ import {
   OperationTraceManager,
   useAvailabilityQuery,
   useMoteTheme,
+  useWorkshopBridge,
+  WorkshopBridgeProvider,
 } from "../index";
 
 function parseHex(hex: string): [number, number, number] {
@@ -410,6 +412,448 @@ describe("@boundless/workshop-sdk 共享层可靠性与对比度", () => {
         configurable: true,
         value: originalMatchMedia,
       });
+    }
+  });
+
+  it("BackendClient.stageFile 不再二次 decodeURIComponent，包含 % 的文件名原样保留不抛 URIError", async () => {
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ok: true,
+        file: {
+          token: "tok-pct",
+          path: "C:\\tmp\\a1b2c3d4e5-100%完成%20报告.png",
+          name: "100%完成%20报告.png",
+          ext: "png",
+          sizeBytes: 5,
+          mimeType: "image/png",
+          streamUrl: "/api/local-file/tok-pct",
+          addedAt: 1,
+        },
+      }),
+    })) as unknown as typeof fetch;
+
+    try {
+      const client = new BackendClient({
+        baseUrl: "http://127.0.0.1:18280",
+        sessionToken: "tok",
+        nativeBackend: true,
+      });
+      const file = new File(["hello"], "100%完成%20报告.png", { type: "image/png" });
+      const staged = await client.stageFile(file);
+      expect(staged.name).toBe("100%完成%20报告.png");
+      expect(staged.streamUrl).toBe("http://127.0.0.1:18280/api/local-file/tok-pct");
+      client.close();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it("BackendClient SSE 探测 401/403 立即止损上报 unauthorized，支持换令牌/RPC/手动重连恢复，CONNECTING 连续失败也会熔断", async () => {
+    vi.useFakeTimers();
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const origFetch = globalThis.fetch;
+    let probeStatus = 401;
+    const fetchMock = vi.fn(async () => ({
+      ok: probeStatus >= 200 && probeStatus < 300,
+      status: probeStatus,
+      json: async () =>
+        probeStatus === 401 || probeStatus === 403
+          ? { ok: false, error: { code: "UNAUTHORIZED", message: "bad token" } }
+          : { ok: true, result: { ok: true } },
+    }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    try {
+      const client = new BackendClient({
+        baseUrl: "http://127.0.0.1:18280",
+        sessionToken: "bad-tok",
+        nativeBackend: true,
+      });
+      const states: string[] = [];
+      const unsubState = client.subscribeEventStreamState((s) => states.push(s));
+      const unsubTopic = client.subscribe("jobs.updated", () => {});
+      expect(MockEventSource.instances).toHaveLength(1);
+
+      const first = MockEventSource.instances[0]!;
+      first.readyState = MockEventSource.OPEN;
+      first.onopen?.(new Event("open"));
+      expect(client.getEventStreamState()).toBe("connected");
+
+      // 1. 收到 CLOSED + onerror，异步探测 host.status 返回 401 -> 停止退避并上报 unauthorized
+      first.readyState = MockEventSource.CLOSED;
+      first.onerror?.(new Event("error"));
+      await vi.runAllTicks();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(client.isEventStreamUnauthorized()).toBe(true);
+      expect(client.getEventStreamState()).toBe("unauthorized");
+
+      const countAtUnauth = MockEventSource.instances.length;
+      window.dispatchEvent(new Event("online"));
+      vi.advanceTimersByTime(60000);
+      expect(MockEventSource.instances).toHaveLength(countAtUnauth);
+
+      // 2. 换新令牌 + 探测恢复 200 -> 解除 unauthorized 并重建 SSE，onopen 恢复 connected
+      probeStatus = 200;
+      client.setSessionToken("good-tok");
+      expect(client.isEventStreamUnauthorized()).toBe(false);
+      expect(MockEventSource.instances).toHaveLength(countAtUnauth + 1);
+      const second = MockEventSource.instances[MockEventSource.instances.length - 1]!;
+      second.readyState = MockEventSource.OPEN;
+      second.onopen?.(new Event("open"));
+      expect(client.getEventStreamState()).toBe("connected");
+
+      // 3. CONNECTING 状态连续 5 次 onerror -> 关闭卡死的 EventSource 并进入 exhausted
+      for (let i = 0; i < 5; i += 1) {
+        second.readyState = MockEventSource.CONNECTING;
+        second.onerror?.(new Event("error"));
+      }
+      expect(second.closed).toBe(true);
+      expect(client.isEventStreamExhausted()).toBe(true);
+      expect(client.getEventStreamState()).toBe("exhausted");
+
+      // 4. 手动 reconnectEventStream 可恢复重连
+      expect(client.reconnectEventStream()).toBe(true);
+      expect(client.isEventStreamExhausted()).toBe(false);
+      const third = MockEventSource.instances[MockEventSource.instances.length - 1]!;
+      third.readyState = MockEventSource.OPEN;
+      third.onopen?.(new Event("open"));
+      expect(client.getEventStreamState()).toBe("connected");
+
+      // 5. 403 同样触发 unauthorized，之后一次成功 RPC 可自动解除并恢复 connected
+      probeStatus = 403;
+      third.readyState = MockEventSource.CONNECTING;
+      third.onerror?.(new Event("error"));
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(third.closed).toBe(true);
+      expect(client.isEventStreamUnauthorized()).toBe(true);
+      expect(client.getEventStreamState()).toBe("unauthorized");
+
+      probeStatus = 200;
+      await client.call("host.status", {});
+      expect(client.isEventStreamUnauthorized()).toBe(false);
+      const fourth = MockEventSource.instances[MockEventSource.instances.length - 1]!;
+      fourth.readyState = MockEventSource.OPEN;
+      fourth.onopen?.(new Event("open"));
+      expect(client.getEventStreamState()).toBe("connected");
+
+      expect(states).toContain("unauthorized");
+      expect(states).toContain("exhausted");
+      expect(states).toContain("reconnecting");
+      expect(states).toContain("connected");
+
+      unsubState();
+      unsubTopic();
+      client.close();
+    } finally {
+      globalThis.fetch = origFetch;
+      warnSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("R1-REWORK-P2-02: 401 探活与第 5 次 CONNECTING 失败不产生多余 reconnecting 抖动；退订清空与停用原生后端重置陈旧锁", async () => {
+    vi.useFakeTimers();
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const origFetch = globalThis.fetch;
+    let probeStatus = 401;
+    globalThis.fetch = vi.fn(async () => ({
+      ok: probeStatus >= 200 && probeStatus < 300,
+      status: probeStatus,
+      json: async () =>
+        probeStatus === 401
+          ? { ok: false, error: { code: "UNAUTHORIZED" } }
+          : { ok: true, result: { ok: true } },
+    })) as unknown as typeof fetch;
+
+    try {
+      const client = new BackendClient({
+        baseUrl: "http://127.0.0.1:18280",
+        sessionToken: "tok",
+        nativeBackend: true,
+      });
+      const states: string[] = [];
+      const unsubState = client.subscribeEventStreamState((s) => states.push(s));
+
+      // 1. connected -> CLOSED (401) -> 直接转 unauthorized，中间不得抖动出 reconnecting
+      const unsub1 = client.subscribe("jobs.updated", () => {});
+      const es1 = MockEventSource.instances[0]!;
+      es1.readyState = MockEventSource.OPEN;
+      es1.onopen?.(new Event("open"));
+      states.length = 0;
+
+      es1.readyState = MockEventSource.CLOSED;
+      es1.onerror?.(new Event("error"));
+      await vi.runAllTicks();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(states).toEqual(["unauthorized"]);
+
+      // 2. 退订清空所有订阅 -> 重置陈旧 unauthorized 锁；重新订阅可立即建新连接
+      probeStatus = 200;
+      unsub1();
+      expect(client.isEventStreamUnauthorized()).toBe(false);
+      expect(client.getEventStreamState()).toBe("reconnecting");
+
+      const beforeResub = MockEventSource.instances.length;
+      const unsub2 = client.subscribe("jobs.updated", () => {});
+      expect(MockEventSource.instances).toHaveLength(beforeResub + 1);
+      const es2 = MockEventSource.instances[MockEventSource.instances.length - 1]!;
+      es2.readyState = MockEventSource.OPEN;
+      es2.onopen?.(new Event("open"));
+      expect(client.getEventStreamState()).toBe("connected");
+
+      // 3. 连续 5 次 CONNECTING 失败（先模拟第 5 次直达边界）-> 直接进入 exhausted，无多余 reconnecting
+      for (let i = 0; i < 4; i += 1) {
+        es2.readyState = MockEventSource.CONNECTING;
+        es2.onerror?.(new Event("error"));
+      }
+      await Promise.resolve();
+      await Promise.resolve();
+      states.length = 0;
+      es2.readyState = MockEventSource.CONNECTING;
+      es2.onerror?.(new Event("error"));
+      expect(states).toEqual(["exhausted"]);
+      expect(client.isEventStreamExhausted()).toBe(true);
+
+      // 4. setNativeBackendAvailable(false -> true) 重置陈旧 exhausted 并重连
+      client.setNativeBackendAvailable(false);
+      expect(client.isEventStreamExhausted()).toBe(false);
+      expect(client.getEventStreamState()).toBe("reconnecting");
+      const beforeReenable = MockEventSource.instances.length;
+      client.setNativeBackendAvailable(true);
+      expect(MockEventSource.instances).toHaveLength(beforeReenable + 1);
+
+      unsub2();
+      unsubState();
+      client.close();
+    } finally {
+      globalThis.fetch = origFetch;
+      warnSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("R1-FINAL-P2-A: close()/最后退订/setNativeBackendAvailable(false) 静默复位内部状态，不广播虚假 reconnecting", () => {
+    const client = new BackendClient({
+      baseUrl: "http://127.0.0.1:18280",
+      sessionToken: "tok",
+      nativeBackend: true,
+    });
+    const states: string[] = [];
+    client.subscribeEventStreamState((s) => states.push(s));
+
+    // 1. connected -> 最后退订清空订阅：静默复位，不广播 reconnecting
+    const unsub1 = client.subscribe("jobs.updated", () => {});
+    const es1 = MockEventSource.instances[0]!;
+    es1.readyState = MockEventSource.OPEN;
+    es1.onopen?.(new Event("open"));
+    states.length = 0;
+    unsub1();
+    expect(states).toEqual([]);
+    expect(client.getEventStreamState()).toBe("reconnecting");
+
+    // 2. connected -> setNativeBackendAvailable(false)：静默复位，不广播 reconnecting
+    const unsub2 = client.subscribe("jobs.updated", () => {});
+    const es2 = MockEventSource.instances[1]!;
+    es2.readyState = MockEventSource.OPEN;
+    es2.onopen?.(new Event("open"));
+    states.length = 0;
+    client.setNativeBackendAvailable(false);
+    expect(states).toEqual([]);
+    expect(client.getEventStreamState()).toBe("reconnecting");
+
+    // 3. connected -> close()：静默复位，不广播 reconnecting
+    client.setNativeBackendAvailable(true);
+    const es3 = MockEventSource.instances[2]!;
+    es3.readyState = MockEventSource.OPEN;
+    es3.onopen?.(new Event("open"));
+    states.length = 0;
+    client.close();
+    expect(states).toEqual([]);
+    expect(client.getEventStreamState()).toBe("reconnecting");
+
+    unsub2();
+  });
+
+  it("R1-FINAL-P2-B: probeEventStreamAuth() 4s 超时 abort 后正常转入 reconnecting，不卡死在 connected", async () => {
+    vi.useFakeTimers();
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener(
+          "abort",
+          () => {
+            const err = new Error("Aborted");
+            err.name = "AbortError";
+            reject(err);
+          },
+          { once: true },
+        );
+      });
+    }) as unknown as typeof fetch;
+
+    try {
+      const client = new BackendClient({
+        baseUrl: "http://127.0.0.1:18280",
+        sessionToken: "tok",
+        nativeBackend: true,
+      });
+      const states: string[] = [];
+      client.subscribeEventStreamState((s) => states.push(s));
+      const unsub = client.subscribe("jobs.updated", () => {});
+      const es = MockEventSource.instances[0]!;
+      es.readyState = MockEventSource.OPEN;
+      es.onopen?.(new Event("open"));
+      states.length = 0;
+
+      // CONNECTING 触发探活（fetch 挂起直到 4000ms 超时触发 abort）
+      es.readyState = MockEventSource.CONNECTING;
+      es.onerror?.(new Event("error"));
+      expect(client.getEventStreamState()).toBe("connected");
+
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(client.getEventStreamState()).toBe("reconnecting");
+      expect(states).toEqual(["reconnecting"]);
+
+      unsub();
+      client.close();
+    } finally {
+      globalThis.fetch = origFetch;
+      vi.useRealTimers();
+    }
+  });
+
+  it("R2-P0-03: WorkshopBridgeProvider 同毫秒连续 navigate-subtab 生成严格不同的 relay ID", async () => {
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(1700000000000);
+    const seenIds: string[] = [];
+    const Probe: React.FC = () => {
+      const bridge = useWorkshopBridge();
+      const id = bridge?.pendingRelay?.id ?? "";
+      if (id && seenIds[seenIds.length - 1] !== id) {
+        seenIds.push(id);
+      }
+      return (
+        <div>
+          <span data-testid="relay-id">{id}</span>
+          <span data-testid="relay-tab">{bridge?.pendingRelay?.subTab ?? ""}</span>
+        </div>
+      );
+    };
+
+    try {
+      render(
+        <WorkshopBridgeProvider workshopId="vision" embedded channel="ch-seq">
+          <Probe />
+        </WorkshopBridgeProvider>,
+      );
+
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            origin: "http://127.0.0.1:18280",
+            source: window.parent,
+            data: { type: "boundless:navigate-subtab", channel: "ch-seq", subTab: "compress" },
+          }),
+        );
+      });
+      const id1 = screen.getByTestId("relay-id").textContent!;
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            origin: "http://127.0.0.1:18280",
+            source: window.parent,
+            data: { type: "boundless:navigate-subtab", channel: "ch-seq", subTab: "upscale" },
+          }),
+        );
+      });
+      const id2 = screen.getByTestId("relay-id").textContent!;
+      expect(id1).not.toBe("");
+      expect(id2).not.toBe("");
+      expect(id2).not.toBe(id1);
+      expect(screen.getByTestId("relay-tab").textContent).toBe("upscale");
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it("R6-P1-01: MoteThemeProvider 仅在非首挂载 resolvedDark 变化时置位 data-theme-switching 并在双 rAF/卸载后清除", () => {
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancel = globalThis.cancelAnimationFrame;
+    let rafQueue: Array<{ id: number; cb: FrameRequestCallback }> = [];
+    let nextId = 1;
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      const id = nextId++;
+      rafQueue.push({ id, cb });
+      return id;
+    }) as typeof requestAnimationFrame;
+    globalThis.cancelAnimationFrame = ((id: number) => {
+      rafQueue = rafQueue.filter((item) => item.id !== id);
+    }) as typeof cancelAnimationFrame;
+    const flushRaf = () => {
+      const batch = rafQueue.splice(0, rafQueue.length);
+      for (const item of batch) item.cb(0);
+    };
+
+    try {
+      delete document.documentElement.dataset.themeSwitching;
+      const Probe: React.FC = () => {
+        const theme = useMoteTheme();
+        return (
+          <>
+            <button
+              type="button"
+              data-testid="accent-btn"
+              onClick={() => theme.applyAppearance({ accentColor: "#0D9488", fontSize: 16, uiScale: 110 })}
+            />
+            <button
+              type="button"
+              data-testid="dark-btn"
+              onClick={() => theme.applyAppearance({ themeMode: "dark" })}
+            />
+            <button
+              type="button"
+              data-testid="light-btn"
+              onClick={() => theme.applyAppearance({ themeMode: "light" })}
+            />
+          </>
+        );
+      };
+      const view = render(
+        <MoteThemeProvider initialThemeMode="light">
+          <Probe />
+        </MoteThemeProvider>,
+      );
+
+      // 首挂载不置位
+      expect(document.documentElement.dataset.themeSwitching).toBeUndefined();
+
+      // 仅修改强调色/字号/缩放不触发 data-theme-switching
+      fireEvent.click(screen.getByTestId("accent-btn"));
+      expect(document.documentElement.dataset.themeSwitching).toBeUndefined();
+
+      // 真正切换 light -> dark 置位，双 rAF 后清除
+      fireEvent.click(screen.getByTestId("dark-btn"));
+      expect(document.documentElement.dataset.theme).toBe("dark");
+      expect(document.documentElement.dataset.themeSwitching).toBe("true");
+      flushRaf();
+      expect(document.documentElement.dataset.themeSwitching).toBe("true");
+      flushRaf();
+      expect(document.documentElement.dataset.themeSwitching).toBeUndefined();
+
+      // 切换途中卸载立即清理，绝不残留
+      fireEvent.click(screen.getByTestId("light-btn"));
+      expect(document.documentElement.dataset.themeSwitching).toBe("true");
+      view.unmount();
+      expect(document.documentElement.dataset.themeSwitching).toBeUndefined();
+    } finally {
+      globalThis.requestAnimationFrame = origRaf;
+      globalThis.cancelAnimationFrame = origCancel;
+      delete document.documentElement.dataset.themeSwitching;
     }
   });
 });

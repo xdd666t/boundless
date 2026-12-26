@@ -16,6 +16,7 @@ vi.mock("@boundless/workshop-vision", () => {
           onChange={(e) => setDraft(e.target.value)}
         />
         <span data-testid="tray-count">{nav.fileTray.length}</span>
+        <span data-testid="tray-first-name">{nav.fileTray[0]?.name ?? ""}</span>
         <button type="button" data-testid="btn-open-tray" onClick={() => nav.openFileTray()}>
           打开暂存箱
         </button>
@@ -453,6 +454,457 @@ describe("WorkshopRuntimeApp", () => {
       expect(infoSpy).not.toHaveBeenCalled();
     } finally {
       infoSpy.mockRestore();
+    }
+  });
+
+  it("R1-P0-04: hydrateRelayedFiles 保留原始文件名，防止盘上随机前缀覆盖", async () => {
+    window.history.replaceState({}, "", "/?workshop=vision&embedded=1&channel=ch-rt-name");
+    const postMessageSpy = vi.fn();
+    const fakeParent = { postMessage: postMessageSpy } as unknown as Window;
+    Object.defineProperty(window, "parent", {
+      value: fakeParent,
+      configurable: true,
+    });
+
+    globalThis.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      if (body.method === "host.registerLocalFiles") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            result: {
+              files: [
+                {
+                  token: "tok-reg-1",
+                  path: "C:\\tmp\\staged\\a1b2c3d4e5-用户原图.png",
+                  name: "a1b2c3d4e5-用户原图.png",
+                  ext: "png",
+                  sizeBytes: 1234,
+                  mimeType: "image/png",
+                  streamUrl: "http://127.0.0.1:18280/api/local-file/tok-reg-1",
+                  addedAt: 100,
+                },
+              ],
+            },
+          }),
+        } as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, result: { jobs: [], activeCount: 0 } }),
+      } as Response;
+    }) as unknown as typeof fetch;
+
+    render(<WorkshopRuntimeApp />);
+    expect(await screen.findByTestId("mock-vision-page")).toBeTruthy();
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "http://127.0.0.1:18280",
+          source: fakeParent,
+          data: {
+            type: "boundless:init",
+            protocolVersion: "1.0",
+            channel: "ch-rt-name",
+            apiBaseUrl: "http://127.0.0.1:18280",
+            nativeBackend: true,
+            active: true,
+            theme: {
+              themeMode: "light",
+              resolvedDark: false,
+              accentColor: "#2563EB",
+              fontSize: 14,
+              uiScale: 100,
+            },
+            hostCapabilities: { fileTray: false, hostToast: true },
+            initialRelay: {
+              id: "relay-name-1",
+              targetWorkshopId: "vision",
+              files: [
+                {
+                  token: "tok-old",
+                  path: "C:\\tmp\\staged\\a1b2c3d4e5-用户原图.png",
+                  name: "用户原图.png",
+                  ext: "png",
+                  sizeBytes: 1234,
+                  mimeType: "image/png",
+                  streamUrl: "http://127.0.0.1:18280/api/local-file/tok-old",
+                },
+              ],
+            },
+          },
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("tray-count").textContent).toBe("1");
+      expect(screen.getByTestId("tray-first-name").textContent).toBe("用户原图.png");
+    });
+
+    // 鉴权失效探测 401 -> 发出 warning toast 提示重新连接
+    globalThis.fetch = vi.fn(async () => ({
+      ok: false,
+      status: 401,
+      json: async () => ({ ok: false, error: { code: "UNAUTHORIZED" } }),
+    })) as unknown as typeof fetch;
+    const activeEs = MockEventSource.instances[MockEventSource.instances.length - 1]!;
+    act(() => {
+      activeEs.readyState = MockEventSource.CLOSED;
+      activeEs.onerror?.(new Event("error"));
+    });
+    await waitFor(() => {
+      expect(postMessageSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "boundless:toast",
+          tone: "warning",
+          message: expect.stringContaining("鉴权已失效"),
+        }),
+        "http://127.0.0.1:18280",
+      );
+    });
+  });
+
+  it("R2-P0-03 & R2-P1-04: 接力乱序守卫、blob URL 回收、失效文件提示与独立 requireToken 降级", async () => {
+    // 1. 独立打开 /api/health 返回 requireToken: true 且无令牌 -> 保持纯 Web 并提示
+    const warnSpy = vi.spyOn(moteToast, "warning").mockImplementation(() => "w");
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, service: "boundlessd", requireToken: true }),
+    })) as unknown as typeof fetch;
+
+    const standalone = render(<WorkshopRuntimeApp />);
+    await waitFor(() => {
+      expect(warnSpy).toHaveBeenCalledWith(
+        "本地引擎已启用令牌鉴权，请通过宿主挂载或以 --dev-no-token 联调",
+        expect.anything(),
+      );
+    });
+    standalone.unmount();
+    warnSpy.mockRestore();
+
+    // 2. 嵌入态接力：慢 A（带 bytes + 1 个失效无路径文件）被快 B 抢先完成 -> A 不覆盖 B，A 的 blob URL 立刻释放，B 卸载时释放
+    window.history.replaceState({}, "", "/?workshop=vision&embedded=1&channel=ch-rt-r2");
+    const postMessageSpy = vi.fn();
+    const fakeParent = { postMessage: postMessageSpy } as unknown as Window;
+    Object.defineProperty(window, "parent", {
+      value: fakeParent,
+      configurable: true,
+    });
+
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    let urlCounter = 0;
+    const createSpy = vi.fn(() => `blob:test-${++urlCounter}`);
+    const revokeSpy = vi.fn();
+    URL.createObjectURL = createSpy;
+    URL.revokeObjectURL = revokeSpy;
+
+    let resolveRegA!: (resp: Response) => void;
+    let regCalls = 0;
+    globalThis.fetch = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      if (body.method === "host.registerLocalFiles") {
+        regCalls += 1;
+        if (regCalls === 1) {
+          return new Promise<Response>((resolve) => {
+            resolveRegA = resolve;
+          });
+        }
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            result: {
+              files: [
+                {
+                  token: "tok-b",
+                  path: "C:\\ok\\b.png",
+                  name: "b.png",
+                  ext: "png",
+                  sizeBytes: 10,
+                  mimeType: "image/png",
+                  streamUrl: "http://127.0.0.1:18280/api/local-file/tok-b",
+                  addedAt: 2,
+                },
+              ],
+            },
+          }),
+        } as Response);
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, result: { jobs: [], activeCount: 0 } }),
+      } as Response);
+    }) as unknown as typeof fetch;
+
+    try {
+      const embeddedRender = render(<WorkshopRuntimeApp />);
+      expect(await screen.findByTestId("mock-vision-page")).toBeTruthy();
+
+      const dispatchRelay = (payload: Record<string, unknown>) => {
+        act(() => {
+          window.dispatchEvent(
+            new MessageEvent("message", {
+              origin: "http://127.0.0.1:18280",
+              source: fakeParent,
+              data: {
+                type: "boundless:init",
+                protocolVersion: "1.0",
+                channel: "ch-rt-r2",
+                apiBaseUrl: "http://127.0.0.1:18280",
+                nativeBackend: true,
+                active: true,
+                theme: {
+                  themeMode: "light",
+                  resolvedDark: false,
+                  accentColor: "#2563EB",
+                  fontSize: 14,
+                  uiScale: 100,
+                },
+                hostCapabilities: { fileTray: false, hostToast: true },
+                initialRelay: payload,
+              },
+            }),
+          );
+        });
+      };
+
+      // 先投递慢 A（包含 1 个注册挂起文件 + 1 个内存 bytes 文件）
+      dispatchRelay({
+        id: "relay-A",
+        targetWorkshopId: "vision",
+        files: [
+          {
+            path: "C:\\slow\\a.png",
+            name: "a.png",
+            ext: "png",
+            sizeBytes: 10,
+            mimeType: "image/png",
+          },
+          {
+            name: "mem-a.bin",
+            ext: "bin",
+            sizeBytes: 4,
+            mimeType: "application/octet-stream",
+            bytes: new ArrayBuffer(4),
+          },
+        ],
+      });
+      await waitFor(() => {
+        expect(regCalls).toBe(1);
+      });
+
+      // 再投递快 B（包含 1 个有效 b.png + 1 个失效无 streamUrl/bytes 文件 + 1 个内存 mem-b.bin）
+      dispatchRelay({
+        id: "relay-B",
+        targetWorkshopId: "vision",
+        files: [
+          {
+            path: "C:\\ok\\b.png",
+            name: "b.png",
+            ext: "png",
+            sizeBytes: 10,
+            mimeType: "image/png",
+          },
+          {
+            name: "missing.png",
+            ext: "png",
+            sizeBytes: 0,
+            mimeType: "image/png",
+          },
+          {
+            name: "mem-b.bin",
+            ext: "bin",
+            sizeBytes: 4,
+            mimeType: "application/octet-stream",
+            bytes: new ArrayBuffer(4),
+          },
+        ],
+      });
+
+      await waitFor(() => {
+        expect(screen.getByTestId("tray-count").textContent).toBe("2");
+        expect(screen.getByTestId("tray-first-name").textContent).toBe("b.png");
+      });
+      // 缺失文件必须给出 warning toast
+      expect(postMessageSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "boundless:toast",
+          tone: "warning",
+          message: "有 1 个投递文件已失效或无法读取，已跳过",
+        }),
+        "http://127.0.0.1:18280",
+      );
+
+      // 慢 A 迟到完成：不得覆盖 B，且 A 的 blob URL 立刻被释放
+      await act(async () => {
+        resolveRegA({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            result: {
+              files: [
+                {
+                  token: "tok-a",
+                  path: "C:\\slow\\a.png",
+                  name: "a.png",
+                  ext: "png",
+                  sizeBytes: 10,
+                  mimeType: "image/png",
+                  streamUrl: "http://127.0.0.1:18280/api/local-file/tok-a",
+                  addedAt: 1,
+                },
+              ],
+            },
+          }),
+        } as Response);
+      });
+      expect(screen.getByTestId("tray-count").textContent).toBe("2");
+      expect(screen.getByTestId("tray-first-name").textContent).toBe("b.png");
+      // 快 B 先完成获得 blob:test-1，慢 A 后完成获得 blob:test-2 并因过期立刻释放
+      expect(revokeSpy).toHaveBeenCalledWith("blob:test-2");
+      expect(revokeSpy).not.toHaveBeenCalledWith("blob:test-1");
+
+      // 卸载时释放 B 创建的 blob:test-1
+      embeddedRender.unmount();
+      expect(revokeSpy).toHaveBeenCalledWith("blob:test-1");
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+    }
+  });
+
+  it("R2-REWORK-P2-03: 原生模式下带 path 且注册失败时禁止回退失效 streamUrl 并弹跳过提示", async () => {
+    window.history.replaceState({}, "", "/?workshop=vision&embedded=1&channel=ch-rt-invalid-url");
+    const postMessageSpy = vi.fn();
+    const fakeParent = { postMessage: postMessageSpy } as unknown as Window;
+    Object.defineProperty(window, "parent", {
+      value: fakeParent,
+      configurable: true,
+    });
+
+    globalThis.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      if (body.method === "host.registerLocalFiles") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, result: { files: [] } }),
+        } as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, result: { jobs: [], activeCount: 0 } }),
+      } as Response;
+    }) as unknown as typeof fetch;
+
+    render(<WorkshopRuntimeApp />);
+    expect(await screen.findByTestId("mock-vision-page")).toBeTruthy();
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "http://127.0.0.1:18280",
+          source: fakeParent,
+          data: {
+            type: "boundless:init",
+            protocolVersion: "1.0",
+            channel: "ch-rt-invalid-url",
+            apiBaseUrl: "http://127.0.0.1:18280",
+            nativeBackend: true,
+            active: true,
+            theme: {
+              themeMode: "light",
+              resolvedDark: false,
+              accentColor: "#2563EB",
+              fontSize: 14,
+              uiScale: 100,
+            },
+            hostCapabilities: { fileTray: false, hostToast: true },
+            initialRelay: {
+              id: "relay-stale-url",
+              targetWorkshopId: "vision",
+              files: [
+                {
+                  path: "C:\\deleted\\gone.png",
+                  name: "gone.png",
+                  ext: "png",
+                  sizeBytes: 100,
+                  mimeType: "image/png",
+                  streamUrl: "http://127.0.0.1:18280/api/local-file/stale-token",
+                },
+              ],
+            },
+          },
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(postMessageSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "boundless:toast",
+          tone: "warning",
+          message: "有 1 个投递文件已失效或无法读取，已跳过",
+        }),
+        "http://127.0.0.1:18280",
+      );
+    });
+    expect(screen.getByTestId("tray-count").textContent).toBe("0");
+  });
+
+  it("R6-P1-02: 独立直访鉴权模式 boundlessd 时 media 横幅与 EnginesPage 常驻显示准确鉴权文案，断连后切回纯 Web 文案", async () => {
+    const warnSpy = vi.spyOn(moteToast, "warning").mockImplementation(() => "w");
+    Object.defineProperty(window, "parent", {
+      value: window,
+      configurable: true,
+    });
+
+    try {
+      // 1. media 工坊独立直访 requireToken: true
+      window.history.replaceState({}, "", "/?workshop=media");
+      globalThis.fetch = vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, service: "boundlessd", requireToken: true }),
+      })) as unknown as typeof fetch;
+
+      const mediaView = render(<WorkshopRuntimeApp />);
+      const banner = await screen.findByTestId("boundless-native-required-banner");
+      expect(banner.getAttribute("data-auth-required")).toBe("true");
+      expect(banner.textContent).toContain("本地引擎已启用令牌鉴权");
+      expect(banner.textContent).toContain("--dev-no-token");
+      expect(banner.textContent).not.toContain("当前为纯 Web 模式");
+      mediaView.unmount();
+
+      // 2. engines 工坊独立直访 requireToken: true -> 常驻鉴权文案；服务停机后点击「重新检测」切回纯 Web 文案
+      window.history.replaceState({}, "", "/?workshop=engines");
+      render(<WorkshopRuntimeApp />);
+      const card = await screen.findByTestId("engines-native-unavailable");
+      expect(card.getAttribute("data-auth-required")).toBe("true");
+      expect(card.textContent).toContain("本地引擎已运行，但已启用令牌鉴权");
+      expect(card.textContent).toContain("请通过宿主挂载并传入会话令牌，或开发联调时附带 --dev-no-token 启动。");
+
+      globalThis.fetch = vi.fn(async () => {
+        throw new Error("ECONNREFUSED");
+      }) as unknown as typeof fetch;
+      fireEvent.click(screen.getByTestId("engines-recheck-native-btn"));
+      await waitFor(() => {
+        expect(card.getAttribute("data-auth-required")).toBe("false");
+        expect(card.textContent).toContain("当前为纯 Web 模式");
+      });
+    } finally {
+      warnSpy.mockRestore();
     }
   });
 });

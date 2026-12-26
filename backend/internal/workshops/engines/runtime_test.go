@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -499,5 +500,209 @@ func TestIsDisallowedEngineExt(t *testing.T) {
 	}
 	if isDisallowedEngineExt("ffmpeg.exe") || isDisallowedEngineExt("rg") {
 		t.Fatal("expected executable paths to be allowed")
+	}
+}
+
+func TestRound3CancelNoLastError7zPreflightFlagsAndCustomPathMissing(t *testing.T) {
+	rt, jobMgr, dir := newTestRuntime(t, 2)
+
+	// 1. 取消下载不留 lastError、不标红为 error
+	startedDL := make(chan struct{}, 1)
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/BurntSushi/ripgrep/releases/latest":
+			_ = json.NewEncoder(w).Encode(ghReleaseResp{
+				TagName: "16.0.0",
+				Assets: []ghReleaseAsset{
+					{Name: "ripgrep-16.0.0-x86_64-pc-windows-msvc.zip", BrowserDownloadURL: srv.URL + "/slow.zip"},
+				},
+			})
+		case "/slow.zip":
+			flusher, _ := w.(http.Flusher)
+			_, _ = w.Write([]byte("head"))
+			if flusher != nil {
+				flusher.Flush()
+			}
+			select {
+			case startedDL <- struct{}{}:
+			default:
+			}
+			<-r.Context().Done()
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	rt.githubAPIBase = srv.URL
+
+	cancelJob, err := rt.Install("ripgrep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-startedDL
+	jobMgr.Cancel(cancelJob.ID)
+	doneCancel := waitForJobTerminal(t, jobMgr, cancelJob.ID, 5*time.Second)
+	if doneCancel.Status != jobs.StatusCancelled {
+		t.Fatalf("expected cancelled job status, got %s (%s)", doneCancel.Status, doneCancel.ErrorMessage)
+	}
+	snapAfterCancel := rt.Rescan()
+	for _, e := range snapAfterCancel.Engines {
+		if e.Spec.ID == "ripgrep" && (e.LastError != "" || e.Status == "error") {
+			t.Fatalf("expected cancelled install not to set lastError/error, got %+v", e)
+		}
+	}
+
+	// 2. .7z 安装在无 7zz 时于下载前拦截（downloadHits == 0）
+	if goruntime.GOOS == "windows" {
+		var dlHits int
+		var ocrSrv *httptest.Server
+		ocrSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.Contains(r.URL.Path, "releases/latest") {
+				_ = json.NewEncoder(w).Encode(ghReleaseResp{
+					TagName: "1.0.0",
+					Assets: []ghReleaseAsset{
+						{Name: "PaddleOCR-json_v1_windows_x64.7z", BrowserDownloadURL: ocrSrv.URL + "/ocr.7z"},
+					},
+				})
+				return
+			}
+			dlHits++
+			_, _ = w.Write([]byte("should-never-download"))
+		}))
+		defer ocrSrv.Close()
+		rt.githubAPIBase = ocrSrv.URL
+		rt.sevenZipFinder = func() string { return "" }
+		ocrJob, ocrErr := rt.Install("paddleocr-json")
+		if ocrErr != nil {
+			t.Fatal(ocrErr)
+		}
+		ocrDone := waitForJobTerminal(t, jobMgr, ocrJob.ID, 5*time.Second)
+		if ocrDone.Status != jobs.StatusFailed || !strings.Contains(ocrDone.ErrorMessage, "7zz") {
+			t.Fatalf("expected .7z preflight failure mentioning 7zz, got %+v", ocrDone)
+		}
+		if dlHits != 0 {
+			t.Fatalf("expected 0 download hits before 7zz preflight, got %d", dlHits)
+		}
+	}
+
+	// 3. safeExtract7z 必须向 7z l 与 7z x 传递 -p-
+	argsLog := filepath.Join(dir, "7z-args.log")
+	var fake7z string
+	if goruntime.GOOS == "windows" {
+		fake7z = filepath.Join(dir, "7zz.cmd")
+		script := "@echo off\r\necho %*>>\"" + argsLog + "\"\r\necho Path = app.exe\r\necho Size = 12\r\n"
+		if err = os.WriteFile(fake7z, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		fake7z = filepath.Join(dir, "7zz")
+		script := "#!/bin/sh\necho \"$@\" >> \"" + argsLog + "\"\necho 'Path = app'\necho 'Size = 12'\n"
+		if err = os.WriteFile(fake7z, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rt.sevenZipFinder = func() string { return fake7z }
+	dummy7z := filepath.Join(dir, "pkg.7z")
+	_ = os.WriteFile(dummy7z, []byte("stub"), 0o644)
+	if err = rt.safeExtract7z(context.Background(), dummy7z, filepath.Join(dir, "ext")); err != nil {
+		t.Fatalf("safeExtract7z stub failed: %v", err)
+	}
+	rawArgs, err := os.ReadFile(argsLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(rawArgs)), "\n")
+	if len(lines) < 2 || !strings.Contains(lines[0], "-p-") || !strings.Contains(lines[1], "-p-") {
+		t.Fatalf("expected -p- passed to both 7z list and extract, got %q", string(rawArgs))
+	}
+
+	// 4. customPath 失效后保留 CustomPath 并置 CustomPathMissing=true
+	var fakeBin string
+	if goruntime.GOOS == "windows" {
+		fakeBin = filepath.Join(dir, "ffmpeg-custom.cmd")
+		_ = os.WriteFile(fakeBin, []byte("@echo off\r\necho ffmpeg version 1.0\r\n"), 0o755)
+	} else {
+		fakeBin = filepath.Join(dir, "ffmpeg-custom")
+		_ = os.WriteFile(fakeBin, []byte("#!/bin/sh\necho ffmpeg version 1.0\n"), 0o755)
+	}
+	if _, err = rt.BindCustomPath(context.Background(), "ffmpeg", fakeBin); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(fakeBin); err != nil {
+		t.Fatal(err)
+	}
+	snapMissing := rt.Rescan()
+	var ffSnap *EngineStatusSnapshot
+	for i := range snapMissing.Engines {
+		if snapMissing.Engines[i].Spec.ID == "ffmpeg" {
+			ffSnap = &snapMissing.Engines[i]
+		}
+	}
+	if ffSnap == nil || !ffSnap.CustomPathMissing || ffSnap.CustomPath != fakeBin {
+		t.Fatalf("expected CustomPathMissing=true with preserved CustomPath %q, got %+v", fakeBin, ffSnap)
+	}
+}
+
+func TestHandleInstallErrDeadlineAnd7zSizeValidation(t *testing.T) {
+	rt, _, _ := newTestRuntime(t, 1)
+
+	// 1. context.DeadlineExceeded 必须保留明确超时报错写入 lastError（不得误清）
+	dlCtx, dlCancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer dlCancel()
+	gotErr := rt.handleInstallErr("ripgrep", dlCtx, context.DeadlineExceeded)
+	if !errors.Is(gotErr, context.DeadlineExceeded) {
+		t.Fatalf("expected wrapped DeadlineExceeded, got %v", gotErr)
+	}
+	rt.mu.RLock()
+	lastErr := rt.lastErrors["ripgrep"]
+	rt.mu.RUnlock()
+	if !strings.Contains(lastErr, "超时") {
+		t.Fatalf("expected timeout error preserved in lastErrors, got %q", lastErr)
+	}
+
+	// 底层错误非 DeadlineExceeded 但 ctx 已超时，同样保留超时报错
+	gotSubErr := rt.handleInstallErr("ffmpeg", dlCtx, errors.New("socket reset"))
+	if !errors.Is(gotSubErr, context.DeadlineExceeded) {
+		t.Fatalf("expected DeadlineExceeded chain, got %v", gotSubErr)
+	}
+	rt.mu.RLock()
+	ffLastErr := rt.lastErrors["ffmpeg"]
+	rt.mu.RUnlock()
+	if !strings.Contains(ffLastErr, "超时") || !strings.Contains(ffLastErr, "socket reset") {
+		t.Fatalf("expected timeout + detail preserved in lastErrors, got %q", ffLastErr)
+	}
+
+	// 2. context.Canceled 应清空此前写入的 lastError
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	gotCancel := rt.handleInstallErr("ripgrep", cancelCtx, context.Canceled)
+	if !errors.Is(gotCancel, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", gotCancel)
+	}
+	rt.mu.RLock()
+	cleared := rt.lastErrors["ripgrep"]
+	rt.mu.RUnlock()
+	if cleared != "" {
+		t.Fatalf("expected canceled install to clear lastError, got %q", cleared)
+	}
+
+	// 3. validate7zListing 必须拒绝溢出/非法/负数/累加超限的 Size 字段
+	badListings := []struct {
+		name string
+		out  string
+	}{
+		{"range overflow", "Path = huge.bin\nSize = 99999999999999999999999999\n"},
+		{"non numeric", "Path = bad.bin\nSize = abc\n"},
+		{"negative", "Path = neg.bin\nSize = -5\n"},
+		{"cumulative overflow", "Path = a.bin\nSize = 2000000000\nPath = b.bin\nSize = 2000000000\n"},
+	}
+	for _, tc := range badListings {
+		if err := validate7zListing(tc.out); err == nil {
+			t.Errorf("validate7zListing(%s): expected error, got nil", tc.name)
+		}
+	}
+	if err := validate7zListing("Path = empty.bin\nSize = 0\n"); err != nil {
+		t.Errorf("validate7zListing(0 byte): unexpected error: %v", err)
 	}
 }

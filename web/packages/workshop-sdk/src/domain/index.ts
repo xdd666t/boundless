@@ -21,6 +21,8 @@ export interface EngineStatusSnapshot {
   readonly diskBytes: number;
   readonly installJobId?: string;
   readonly lastError?: string;
+  readonly customPath?: string;
+  readonly customPathMissing?: boolean;
   readonly canUninstall: boolean;
   readonly canInstallAuto: boolean;
 }

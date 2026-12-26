@@ -21,7 +21,7 @@ import {
   type MainRouteId,
   type NavigationContextValue,
 } from "@boundless/workshop-sdk";
-import { JobQueueDrawer } from "./JobQueueDrawer";
+import { JobQueueDrawer, type JobQueueExternalSnapshot } from "./JobQueueDrawer";
 
 const LazyVisionPage = lazy(() =>
   import("@boundless/workshop-vision").then((m) => ({ default: m.VisionPage })),
@@ -66,9 +66,39 @@ function toRelayedFiles(files: readonly LocalFileRef[]): BoundlessRelayedFile[] 
   }));
 }
 
+function mergeJobIntoList(base: readonly JobRecord[], nextJob: JobRecord): JobRecord[] {
+  const idx = base.findIndex((j) => j.id === nextJob.id);
+  let merged: JobRecord[];
+  if (idx < 0) {
+    merged = [nextJob, ...base];
+  } else {
+    const existing = base[idx]!;
+    if ((nextJob.updatedAt ?? 0) < (existing.updatedAt ?? 0)) {
+      return base.slice();
+    }
+    merged = base.slice();
+    merged[idx] = nextJob;
+  }
+  if (merged.length > 100) {
+    let overflow = merged.length - 100;
+    for (let i = merged.length - 1; i >= 0 && overflow > 0; i -= 1) {
+      const st = merged[i]?.status;
+      if (st === "queued" || st === "running") continue;
+      merged.splice(i, 1);
+      overflow -= 1;
+    }
+    if (merged.length > 100) {
+      return merged.slice(0, 100);
+    }
+  }
+  return merged;
+}
+
 async function hydrateRelayedFiles(
   backend: BackendClient,
   incoming: readonly BoundlessRelayedFile[],
+  allocToken: () => string,
+  onCreatedBlobUrl: (url: string) => void,
 ): Promise<LocalFileRef[]> {
   const out: LocalFileRef[] = [];
   const localPaths: string[] = [];
@@ -86,15 +116,27 @@ async function hydrateRelayedFiles(
   }
 
   for (const item of incoming) {
-    if (item.path && registeredByPath.has(item.path)) {
-      out.push(registeredByPath.get(item.path)!);
-      continue;
+    if (item.path && backend.isNativeBackendAvailable()) {
+      if (registeredByPath.has(item.path)) {
+        const registered = registeredByPath.get(item.path)!;
+        out.push({
+          ...registered,
+          name: typeof item.name === "string" && item.name.trim().length > 0 ? item.name : registered.name,
+          sourceLabel: item.sourceLabel ?? registered.sourceLabel,
+        });
+        continue;
+      }
+      if (!(item.bytes instanceof ArrayBuffer)) {
+        // 原生模式下指定了本地 path 但注册失败且无内存 bytes，禁止回退到失效 streamUrl
+        continue;
+      }
     }
     if (item.bytes instanceof ArrayBuffer) {
       const blob = new Blob([item.bytes], { type: item.mimeType || "application/octet-stream" });
       const blobUrl = URL.createObjectURL(blob);
+      onCreatedBlobUrl(blobUrl);
       out.push({
-        token: item.token || `mem-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        token: item.token || `mem-${allocToken()}`,
         path: item.path || item.name,
         name: item.name,
         ext: item.ext,
@@ -108,7 +150,7 @@ async function hydrateRelayedFiles(
     }
     if (item.streamUrl) {
       out.push({
-        token: item.token || `ext-${Date.now()}`,
+        token: item.token || allocToken(),
         path: item.path || item.name,
         name: item.name,
         ext: item.ext,
@@ -135,13 +177,18 @@ const WorkshopStage: React.FC<{
   const [standaloneNative, setStandaloneNative] = useState<boolean>(() =>
     backend.isNativeBackendAvailable(),
   );
+  const [standaloneAuthRequired, setStandaloneAuthRequired] = useState(false);
   const [jobDrawerOpen, setJobDrawerOpen] = useState(false);
-  const [latestJobsSnapshot, setLatestJobsSnapshot] = useState<{
-    readonly seq: number;
-    readonly jobs: readonly JobRecord[];
-  } | null>(null);
+  const [latestJobsSnapshot, setLatestJobsSnapshot] = useState<JobQueueExternalSnapshot | null>(
+    null,
+  );
   const unmountedRef = useRef(false);
   const processedRelayIdRef = useRef<string | null>(null);
+  const relaySeqRef = useRef(0);
+  const extTokenSeqRef = useRef(0);
+  const localRelaySeqRef = useRef(0);
+  const externalJobsSeqRef = useRef(0);
+  const blobUrlsRef = useRef<Set<string>>(new Set());
   const lastJobDrawerSeqRef = useRef(0);
   const lastCloseJobDrawerSeqRef = useRef(0);
   const lastReconnectSeqRef = useRef(0);
@@ -149,8 +196,15 @@ const WorkshopStage: React.FC<{
 
   useEffect(() => {
     unmountedRef.current = false;
+    const blobUrls = blobUrlsRef.current;
     return () => {
       unmountedRef.current = true;
+      for (const url of blobUrls) {
+        if (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+          URL.revokeObjectURL(url);
+        }
+      }
+      blobUrls.clear();
     };
   }, []);
 
@@ -172,6 +226,7 @@ const WorkshopStage: React.FC<{
       const next = backend.isNativeBackendAvailable();
       setStandaloneNative(next);
       if (next) {
+        setStandaloneAuthRequired(false);
         void traceManager.hydrateFromBackend();
       }
     });
@@ -186,13 +241,27 @@ const WorkshopStage: React.FC<{
       .then((body) => {
         if (cancelled) return;
         if (body && body.ok && body.service === "boundlessd") {
+          if (body.requireToken === true && !backend.getSessionToken()) {
+            setStandaloneNative(false);
+            setStandaloneAuthRequired(true);
+            showMoteToast(
+              "本地引擎已启用令牌鉴权，请通过宿主挂载或以 --dev-no-token 联调",
+              { tone: "warning" },
+            );
+            return;
+          }
+          setStandaloneAuthRequired(false);
           backend.setHttpBaseUrl(window.location.origin);
           backend.setNativeBackendAvailable(true);
           setStandaloneNative(true);
           void traceManager.hydrateFromBackend();
+        } else {
+          setStandaloneAuthRequired(false);
         }
       })
-      .catch(() => {})
+      .catch(() => {
+        if (!cancelled) setStandaloneAuthRequired(false);
+      })
       .finally(() => {
         if (!cancelled) setStandaloneProbing(false);
       });
@@ -267,9 +336,33 @@ const WorkshopStage: React.FC<{
     if (!incoming) return;
     if (processedRelayIdRef.current === incoming.id) return;
     processedRelayIdRef.current = incoming.id;
-    void hydrateRelayedFiles(backend, incoming.files)
+    const relaySeq = ++relaySeqRef.current;
+    const createdBlobUrls: string[] = [];
+    void hydrateRelayedFiles(
+      backend,
+      incoming.files,
+      () => `ext-${++extTokenSeqRef.current}-${Date.now()}`,
+      (url) => createdBlobUrls.push(url),
+    )
       .then((hydrated) => {
-        if (unmountedRef.current) return;
+        if (unmountedRef.current || relaySeq !== relaySeqRef.current) {
+          for (const url of createdBlobUrls) {
+            URL.revokeObjectURL(url);
+          }
+          return;
+        }
+        for (const url of createdBlobUrls) {
+          blobUrlsRef.current.add(url);
+        }
+        const droppedCount = incoming.files.length - hydrated.length;
+        if (droppedCount > 0) {
+          const warnMsg = `有 ${droppedCount} 个投递文件已失效或无法读取，已跳过`;
+          if (isEmbedded) {
+            bridge.emitToast(warnMsg, "warning");
+          } else {
+            showMoteToast(warnMsg, { tone: "warning" });
+          }
+        }
         if (hydrated.length > 0) {
           setLocalTray((prev) => [...hydrated, ...prev].slice(0, 60));
         }
@@ -283,7 +376,10 @@ const WorkshopStage: React.FC<{
         });
       })
       .catch((err) => {
-        if (unmountedRef.current) return;
+        for (const url of createdBlobUrls) {
+          URL.revokeObjectURL(url);
+        }
+        if (unmountedRef.current || relaySeq !== relaySeqRef.current) return;
         const msg = err instanceof Error ? err.message : "读取投递文件失败";
         if (isEmbedded) {
           bridge.emitToast(msg, "warning");
@@ -298,7 +394,9 @@ const WorkshopStage: React.FC<{
     if (!bridge || !isEmbedded || !nativeBackend || !isActive) return;
     let cancelled = false;
     let snapshotSeq = 0;
+    let activeCountSeq = 0;
     let inFlightSeq: number | null = null;
+    const pendingJobUpdates = new Map<string, JobRecord>();
     let needsResyncOnOpen = false;
     let suppressNextOpenSync = false;
 
@@ -319,17 +417,30 @@ const WorkshopStage: React.FC<{
       }
       if (inFlightSeq !== null && inFlightSeq === snapshotSeq) return;
       const seq = ++snapshotSeq;
+      const countSeq = ++activeCountSeq;
       inFlightSeq = seq;
       void backend
         .call("jobs.snapshot", {})
         .then((res) => {
           if (inFlightSeq === seq) inFlightSeq = null;
-          if (cancelled || seq !== snapshotSeq) return;
+          if (cancelled) return;
+          if (countSeq === activeCountSeq) {
+            bridge.emitJobStatus(extractActiveCount(res));
+          }
+          if (seq !== snapshotSeq) return;
           needsResyncOnOpen = false;
-          bridge.emitJobStatus(extractActiveCount(res));
           const list = (res as { jobs?: JobRecord[] } | null)?.jobs;
           if (Array.isArray(list)) {
-            setLatestJobsSnapshot({ seq, jobs: list });
+            let merged = list.slice();
+            for (const pending of pendingJobUpdates.values()) {
+              merged = mergeJobIntoList(merged, pending);
+            }
+            pendingJobUpdates.clear();
+            setLatestJobsSnapshot({
+              seq: ++externalJobsSeqRef.current,
+              jobs: merged,
+              kind: "snapshot",
+            });
           }
         })
         .catch((err) => {
@@ -343,12 +454,39 @@ const WorkshopStage: React.FC<{
     syncJobSnapshotRef.current = syncJobSnapshot;
 
     const unsubUpdated = backend.subscribe("jobs.updated", (payload) => {
-      snapshotSeq += 1;
+      // 仅推进 activeCountSeq 以防旧快照覆写活跃数；绝不推进 snapshotSeq 作废在途全量快照
+      activeCountSeq += 1;
       bridge.emitJobStatus(extractActiveCount(payload));
+      const nextJob = (payload as { job?: JobRecord } | null)?.job;
+      if (nextJob?.id) {
+        if (inFlightSeq !== null) {
+          const prevPending = pendingJobUpdates.get(nextJob.id);
+          if (!prevPending || (nextJob.updatedAt ?? 0) >= (prevPending.updatedAt ?? 0)) {
+            pendingJobUpdates.set(nextJob.id, nextJob);
+          }
+        }
+        const nextSeq = ++externalJobsSeqRef.current;
+        setLatestJobsSnapshot((prev) => ({
+          seq: nextSeq,
+          jobs: mergeJobIntoList(prev?.jobs ?? [], nextJob),
+          kind: "delta",
+          deltaJob: nextJob,
+        }));
+      }
     });
     const unsubSnapshot = backend.subscribe("jobs.snapshot", (payload) => {
+      activeCountSeq += 1;
       snapshotSeq += 1;
+      pendingJobUpdates.clear();
       bridge.emitJobStatus(extractActiveCount(payload));
+      const list = (payload as { jobs?: JobRecord[] } | null)?.jobs;
+      if (Array.isArray(list)) {
+        setLatestJobsSnapshot({
+          seq: ++externalJobsSeqRef.current,
+          jobs: list,
+          kind: "snapshot",
+        });
+      }
     });
     const unsubOpen = backend.subscribeEventStreamOpen(({ isReconnect }) => {
       if (suppressNextOpenSync && !needsResyncOnOpen) {
@@ -357,6 +495,14 @@ const WorkshopStage: React.FC<{
       }
       if (isReconnect || needsResyncOnOpen) {
         syncJobSnapshot();
+      }
+    });
+    const unsubStreamState = backend.subscribeEventStreamState((state) => {
+      if (state === "unauthorized" && !cancelled) {
+        bridge.emitToast(
+          "本地会话鉴权已失效，实时状态同步已暂停，请重新连接无界引擎",
+          "warning",
+        );
       }
     });
 
@@ -369,6 +515,7 @@ const WorkshopStage: React.FC<{
       unsubUpdated();
       unsubSnapshot();
       unsubOpen();
+      unsubStreamState();
     };
   }, [backend, bridge, isActive, isEmbedded, nativeBackend]);
 
@@ -464,7 +611,7 @@ const WorkshopStage: React.FC<{
         if (payload.targetRoute === workshopId) {
           setActiveRelay({
             ...payload,
-            id: `local-${Date.now()}`,
+            id: `local-${++localRelaySeqRef.current}-${Date.now()}`,
           });
           return;
         }
@@ -485,6 +632,8 @@ const WorkshopStage: React.FC<{
     [activeRelay, bridge, consumeRelay, isActive, isEmbedded, localTray, notifyUser, workshopId],
   );
 
+  const authRequired = isEmbedded ? false : standaloneAuthRequired;
+
   const renderWorkshop = () => {
     switch (workshopId) {
       case "vision":
@@ -492,11 +641,16 @@ const WorkshopStage: React.FC<{
       case "doc":
         return <LazyDocPage />;
       case "media":
-        return <LazyMediaPage />;
+        return <LazyMediaPage authRequired={authRequired} />;
       case "sysgeek":
         return <LazySysGeekPage />;
       case "engines":
-        return <LazyEnginesPage />;
+        return (
+          <LazyEnginesPage
+            authRequired={authRequired}
+            onAuthRequiredChange={isEmbedded ? undefined : setStandaloneAuthRequired}
+          />
+        );
       default:
         return (
           <div className="flex h-full w-full items-center justify-center text-sm text-ink-muted">
@@ -536,6 +690,7 @@ const WorkshopStage: React.FC<{
         {showNativeOnlyBanner && (
           <div
             data-testid="boundless-native-required-banner"
+            data-auth-required={authRequired ? "true" : "false"}
             className="flex shrink-0 items-center justify-between gap-3 border-b px-4 py-2 text-xs"
             style={{
               backgroundColor: "var(--mote-warning-soft)",
@@ -545,7 +700,9 @@ const WorkshopStage: React.FC<{
           >
             <span className="inline-flex items-center gap-2 font-medium">
               <PlugZap size={14} />
-              当前为纯 Web 模式，该工坊需要连接本地引擎才能使用。
+              {authRequired
+                ? "本地引擎已启用令牌鉴权，请通过宿主挂载并传入会话令牌，或开发联调时附带 --dev-no-token 启动"
+                : "当前为纯 Web 模式，该工坊需要连接本地引擎才能使用。"}
             </span>
           </div>
         )}

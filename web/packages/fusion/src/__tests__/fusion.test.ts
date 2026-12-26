@@ -2,12 +2,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   BoundlessHostClient,
   BOUNDLESS_PROTOCOL_VERSION,
+  classifyBoundlessFileExt,
   discoverBoundlessManifest,
   matchBoundlessDroppedFiles,
   matchBoundlessFileTrayTargets,
   mountBoundlessWorkshop,
   normalizeBoundlessEndpoint,
   renderBoundlessIconSvg,
+  resolveDocAutoSubTab,
+  resolveWorkshopEntryUrl,
   sniffBoundlessSmartText,
   type BoundlessManifest,
   type BoundlessThemeTokens,
@@ -266,10 +269,11 @@ describe("@boundless/fusion host SDK", () => {
   });
 
   it("discovers manifest, manages workshop toggles, and uninstalls cleanly", async () => {
-    const fetchMock = vi.fn(async () => ({
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => ({
       ok: true,
       status: 200,
-      json: async () => MOCK_MANIFEST,
+      json: async () =>
+        String(input).endsWith("/api/rpc") ? { ok: true, result: { nativeBackend: true } } : MOCK_MANIFEST,
     })) as unknown as typeof fetch;
 
     const manifest = await discoverBoundlessManifest("http://127.0.0.1:18280/", {
@@ -296,11 +300,12 @@ describe("@boundless/fusion host SDK", () => {
   });
 
   it("preserves existing mounted session when switching to a failing or invalid endpoint", async () => {
-    const fetchA = vi.fn(async () => ({
+    const fetchA = vi.fn(async (input: RequestInfo | URL) => ({
       ok: true,
       status: 200,
       headers: { get: () => "application/json" },
-      json: async () => MOCK_MANIFEST,
+      json: async () =>
+        String(input).endsWith("/api/rpc") ? { ok: true, result: { nativeBackend: true } } : MOCK_MANIFEST,
     })) as unknown as typeof fetch;
 
     const client = new BoundlessHostClient();
@@ -587,11 +592,17 @@ describe("@boundless/fusion host SDK", () => {
       "http://127.0.0.1:18280",
       [],
     );
+    expect(
+      postMessageSpy.mock.calls.some((call) => call[0]?.type === "boundless:navigate-subtab"),
+    ).toBe(false);
+
+    // ready 后动态切换子页仍正常发送 boundless:navigate-subtab
+    handle.navigateSubTab("compress", null);
     expect(postMessageSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         type: "boundless:navigate-subtab",
-        subTab: "upscale",
-        highlightEngineId: "upscayl-ncnn",
+        subTab: "compress",
+        highlightEngineId: null,
       }),
       "http://127.0.0.1:18280",
       undefined,
@@ -757,5 +768,149 @@ describe("@boundless/fusion host SDK", () => {
     expect(sniffBoundlessSmartText(pathWorkshops, "/users/profile")).toEqual([]);
     expect(sniffBoundlessSmartText(pathWorkshops, "/api/v1.0")).toEqual([]);
     expect(sniffBoundlessSmartText(pathWorkshops, "/users/john.doe")).toEqual([]);
+  });
+
+  it("R1-P0-01: resolveWorkshopEntryUrl 强制同源与 http/https 协议校验，并保留子路径", () => {
+    expect(
+      resolveWorkshopEntryUrl("https://example.com/sub", "/workshops/vision?tab=a", "ch-1"),
+    ).toBe("https://example.com/sub/workshops/vision?tab=a&embedded=1&channel=ch-1");
+    expect(resolveWorkshopEntryUrl("http://127.0.0.1:18280", "/?workshop=doc", "ch-2")).toBe(
+      "http://127.0.0.1:18280/?workshop=doc&embedded=1&channel=ch-2",
+    );
+
+    for (const badEntry of [
+      "",
+      "   ",
+      "/workshops/vision\n",
+      "/\\evil.example.com/workshops/vision",
+      "\\/evil.example.com/workshops/vision",
+      "http://user:pass@127.0.0.1:18280/workshops/vision",
+      "https://evil.example.com/workshops/vision",
+      "http://127.0.0.1:19999/workshops/vision",
+      "//evil.example.com/workshops/vision",
+      "\\\\evil.example.com/workshops/vision",
+      "javascript:alert(1)",
+      "data:text/html,<h1>x</h1>",
+    ]) {
+      expect(() =>
+        resolveWorkshopEntryUrl("http://127.0.0.1:18280", badEntry, "ch-bad"),
+      ).toThrow();
+    }
+
+    const host = document.createElement("div");
+    expect(() =>
+      mountBoundlessWorkshop(host, {
+        endpoint: "http://127.0.0.1:18280",
+        workshop: { ...MOCK_MANIFEST.workshops[0]!, entryPath: "https://evil.example.com/steal" },
+        sessionToken: "secret-never-leak",
+        nativeBackend: true,
+        theme: LIGHT_THEME,
+      }),
+    ).toThrow("已拒绝跨源工坊入口地址");
+    expect(host.children.length).toBe(0);
+  });
+
+  it("R1-P0-01: discoverBoundlessManifest 严格校验非 undefined 的 protocolVersion 类型", async () => {
+    for (const badVersion of [1, null, {}, [], "", false, "2.0", "1.", "1.x", "1.0-alpha", "1.2.3.4"]) {
+      const fetchMock = vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        headers: { get: () => "application/json" },
+        json: async () => ({ ...MOCK_MANIFEST, protocolVersion: badVersion }),
+      })) as unknown as typeof fetch;
+      await expect(
+        discoverBoundlessManifest("http://127.0.0.1:18280", { fetchImpl: fetchMock }),
+      ).rejects.toThrow("不兼容的 Boundless 协议版本");
+    }
+
+    for (const okVersion of ["1.0", "1.2", "1.2.3"]) {
+      const fetchMock = vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        headers: { get: () => "application/json" },
+        json: async () => ({ ...MOCK_MANIFEST, protocolVersion: okVersion }),
+      })) as unknown as typeof fetch;
+      const res = await discoverBoundlessManifest("http://127.0.0.1:18280", {
+        fetchImpl: fetchMock,
+      });
+      expect(res.protocolVersion).toBe(okVersion);
+    }
+
+    const omittedVersionFetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => "application/json" },
+      json: async () => {
+        const rest: Partial<BoundlessManifest> = { ...MOCK_MANIFEST };
+        delete rest.protocolVersion;
+        return rest;
+      },
+    })) as unknown as typeof fetch;
+    const discovered = await discoverBoundlessManifest("http://127.0.0.1:18280", {
+      fetchImpl: omittedVersionFetch,
+    });
+    expect(discovered.protocolVersion).toBe(BOUNDLESS_PROTOCOL_VERSION);
+  });
+
+  it("R1-P0-01: verifyBoundlessAuth 严格校验 ok === true，拒绝 {} / null / {result:{}} / HTML", async () => {
+    const client = new BoundlessHostClient();
+    const cases: Array<{ name: string; contentType: string; json: () => Promise<unknown> }> = [
+      { name: "empty object", contentType: "application/json", json: async () => ({}) },
+      { name: "null", contentType: "application/json", json: async () => null },
+      { name: "result without ok", contentType: "application/json", json: async () => ({ result: {} }) },
+      { name: "array", contentType: "application/json", json: async () => [] },
+      {
+        name: "html",
+        contentType: "text/html; charset=utf-8",
+        json: async () => "<html>ok</html>",
+      },
+      {
+        name: "bad json",
+        contentType: "application/json",
+        json: async () => {
+          throw new SyntaxError("Unexpected token '<'");
+        },
+      },
+    ];
+
+    for (const c of cases) {
+      const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).endsWith("/boundless/manifest.json")) {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => "application/json" },
+            json: async () => MOCK_MANIFEST,
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => c.contentType },
+          json: c.json,
+        };
+      }) as unknown as typeof fetch;
+
+      const res = await client.connect({
+        endpoint: "http://127.0.0.1:18280",
+        sessionToken: "tok",
+        fetchImpl: fetchMock,
+      });
+      expect(res.status, c.name).toBe("error");
+      expect(res.manifest, c.name).toBeNull();
+      expect(res.error, c.name).toBe("本地引擎鉴权响应格式异常");
+    }
+  });
+
+  it("R2-P1-06: OFFICE_EXTS 覆盖 markdown/htm/tsv/tex 且 resolveDocAutoSubTab 中 pdf 优先于 txt", () => {
+    for (const ext of ["markdown", "htm", "tsv", "tex"]) {
+      expect(classifyBoundlessFileExt(`sample.${ext}`), ext).toBe("office");
+    }
+    expect(resolveDocAutoSubTab(["a.pdf", "readme.txt"])).toBe("pdf-pages");
+    expect(resolveDocAutoSubTab(["readme.txt"])).toBe("word-studio");
+    expect(resolveDocAutoSubTab(["notes.markdown"])).toBe("word-studio");
+    expect(resolveDocAutoSubTab(["page.htm"])).toBe("word-studio");
+    expect(resolveDocAutoSubTab(["sheet.tsv"])).toBe("excel-studio");
+    expect(resolveDocAutoSubTab(["paper.tex"])).toBe("doc-engine-convert");
   });
 });

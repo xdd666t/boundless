@@ -88,6 +88,55 @@ export async function readLocalFileRefToBytes(
   return new Uint8Array(await resp.arrayBuffer());
 }
 
+export async function saveDocBlob(
+  env: AppEnvironment,
+  options: {
+    bytes: Uint8Array;
+    fileName: string;
+    outputDir?: string;
+    sourcePath?: string;
+    targetPath?: string;
+  },
+): Promise<{ path: string; fileName: string; sizeBytes: number }> {
+  const exact = options.targetPath?.trim() ?? "";
+  const headers: Record<string, string> = {
+    "Content-Type": "application/octet-stream",
+    "X-Doc-File-Name": encodeURIComponent(options.fileName || "boundless_document.pdf"),
+  };
+  if (exact) headers["X-Doc-Target-Path"] = encodeURIComponent(exact);
+  else if (options.outputDir?.trim()) headers["X-Doc-Dir"] = encodeURIComponent(options.outputDir.trim());
+
+  const buf = new ArrayBuffer(options.bytes.byteLength);
+  new Uint8Array(buf).set(options.bytes);
+  const resp = await env.backend.fetchBinaryResponse("/api/doc/write-file", {
+    method: "POST",
+    headers,
+    body: buf,
+  });
+  if (resp.ok) {
+    const body = (await resp.json().catch(() => null)) as {
+      result?: { path: string; fileName: string; sizeBytes: number };
+    } | null;
+    if (body?.result?.path) return body.result;
+    throw new Error("文档写入响应格式异常");
+  }
+  if ((resp.status === 404 || resp.status === 405) && !exact && options.bytes.byteLength <= 5 * 1024 * 1024) {
+    let binary = "";
+    const view = new Uint8Array(buf);
+    for (let i = 0; i < view.byteLength; i += 0x8000) {
+      binary += String.fromCharCode(...view.subarray(i, Math.min(i + 0x8000, view.byteLength)));
+    }
+    return (await env.backend.call("doc.saveBlob", {
+      dataBase64: btoa(binary),
+      fileName: options.fileName,
+      outputDir: options.outputDir,
+      sourcePath: options.sourcePath,
+    })) as { path: string; fileName: string; sizeBytes: number };
+  }
+  const errBody = (await resp.json().catch(() => null)) as { error?: string } | null;
+  throw new Error(errBody?.error || `写入文档失败 (${resp.status})`);
+}
+
 export function createMotePlatformBridge(env: AppEnvironment | null): PlatformBridge {
   const webFallback = createWebPlatformBridge();
 

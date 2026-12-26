@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net/url"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -22,9 +24,34 @@ type Store struct {
 	nonPortable map[string]struct{}
 }
 
+func buildSQLiteDSN(dbPath string) (string, error) {
+	raw := strings.TrimSpace(dbPath)
+	const pragmas = "_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)"
+	if raw == ":memory:" {
+		return "file::memory:?" + pragmas, nil
+	}
+	absPath, err := filepath.Abs(raw)
+	if err != nil {
+		return "", fmt.Errorf("解析 SQLite 路径失败: %w", err)
+	}
+	uriPath := filepath.ToSlash(absPath)
+	if !strings.HasPrefix(uriPath, "/") {
+		uriPath = "/" + uriPath
+	}
+	u := url.URL{
+		Scheme:   "file",
+		Path:     uriPath,
+		RawQuery: pragmas,
+	}
+	return u.String(), nil
+}
+
 // OpenStore 打开并初始化 Mote SQLite 数据库与全部核心表结构。
 func OpenStore(dbPath string) (*Store, error) {
-	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)", dbPath)
+	dsn, err := buildSQLiteDSN(dbPath)
+	if err != nil {
+		return nil, err
+	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("打开 SQLite 失败: %w", err)

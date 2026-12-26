@@ -25,10 +25,12 @@ type EngineStatusSnapshot struct {
 	BinaryPath     string     `json:"binaryPath"`
 	VersionText    string     `json:"versionText"`
 	DiskBytes      int64      `json:"diskBytes"`
-	InstallJobID   string     `json:"installJobId,omitempty"`
-	LastError      string     `json:"lastError,omitempty"`
-	CanUninstall   bool       `json:"canUninstall"`
-	CanInstallAuto bool       `json:"canInstallAuto"`
+	InstallJobID      string     `json:"installJobId,omitempty"`
+	LastError         string     `json:"lastError,omitempty"`
+	CustomPath        string     `json:"customPath,omitempty"`
+	CustomPathMissing bool       `json:"customPathMissing,omitempty"`
+	CanUninstall      bool       `json:"canUninstall"`
+	CanInstallAuto    bool       `json:"canInstallAuto"`
 }
 
 // BuiltinCatalog 列出全部官方认证开源引擎清单（严禁私造内核，全部直连上游权威发布源）。

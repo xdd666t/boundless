@@ -55,16 +55,22 @@ func (r *Runtime) ScanDiskCleanup(ctx context.Context, req CleanupScanRequest) (
 		if cErr == nil {
 			return res, nil
 		}
+		if ctx.Err() != nil {
+			return CleanupScanResult{}, ctx.Err()
+		}
 		if mode == "similar_images" {
 			return CleanupScanResult{}, fmt.Errorf("czkawka-cli 相似图扫描失败: %w", cErr)
 		}
 	}
+	if ctx.Err() != nil {
+		return CleanupScanResult{}, ctx.Err()
+	}
 
 	switch mode {
 	case "big_files":
-		return scanBigFilesBuiltin(ctx, root, req.MinSizeBytes, t0), nil
+		return scanBigFilesBuiltin(ctx, root, req.MinSizeBytes, t0)
 	case "empty_dirs":
-		return scanEmptyDirsBuiltin(ctx, root, t0), nil
+		return scanEmptyDirsBuiltin(ctx, root, t0)
 	case "similar_images":
 		return CleanupScanResult{}, fmt.Errorf("相似图片视觉去重需先前往引擎中心拉取 czkawka-cli 引擎")
 	default:
@@ -190,24 +196,54 @@ func parseCzkawkaGenericJSON(raw []byte, mode string) []CleanupFileItem {
 	if json.Unmarshal(raw, &generic) != nil {
 		return items
 	}
+	groupedMode := mode == "duplicates" || mode == "similar_images"
 	groupIdx := 0
+	isFileEntryMap := func(m map[string]any) bool {
+		p, ok := m["path"].(string)
+		return ok && p != ""
+	}
+	isGroupSlice := func(arr []any) bool {
+		if len(arr) == 0 {
+			return false
+		}
+		for _, el := range arr {
+			if m, ok := el.(map[string]any); ok && isFileEntryMap(m) {
+				return true
+			}
+		}
+		return false
+	}
 	var walk func(v any, gid string)
 	walk = func(v any, gid string) {
 		switch node := v.(type) {
 		case map[string]any:
-			if p, ok := node["path"].(string); ok && p != "" {
+			if isFileEntryMap(node) {
 				var sz int64
 				if f, ok := node["size"].(float64); ok {
 					sz = int64(f)
 				}
-				items = append(items, CleanupFileItem{Path: p, SizeBytes: sz, GroupID: gid, Detail: mode})
+				items = append(items, CleanupFileItem{Path: node["path"].(string), SizeBytes: sz, GroupID: gid, Detail: mode})
 				return
 			}
 			for _, child := range node {
-				groupIdx++
-				walk(child, fmt.Sprintf("分组 #%d", groupIdx))
+				if groupedMode {
+					if arr, ok := child.([]any); ok && isGroupSlice(arr) {
+						groupIdx++
+						walk(arr, fmt.Sprintf("分组 #%d", groupIdx))
+						continue
+					}
+				}
+				walk(child, gid)
 			}
 		case []any:
+			if groupedMode && gid == "" && isGroupSlice(node) {
+				groupIdx++
+				myGid := fmt.Sprintf("分组 #%d", groupIdx)
+				for _, elem := range node {
+					walk(elem, myGid)
+				}
+				return
+			}
 			for _, elem := range node {
 				walk(elem, gid)
 			}
@@ -217,12 +253,12 @@ func parseCzkawkaGenericJSON(raw []byte, mode string) []CleanupFileItem {
 	return items
 }
 
-func scanBigFilesBuiltin(ctx context.Context, root string, minSize int64, t0 time.Time) CleanupScanResult {
+func scanBigFilesBuiltin(ctx context.Context, root string, minSize int64, t0 time.Time) (CleanupScanResult, error) {
 	if minSize <= 0 {
 		minSize = 10 * 1024 * 1024 // default 10 MB
 	}
 	items := make([]CleanupFileItem, 0, 64)
-	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, wErr error) error {
+	walkErr := filepath.WalkDir(root, func(p string, d fs.DirEntry, wErr error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -241,6 +277,12 @@ func scanBigFilesBuiltin(ctx context.Context, root string, minSize int64, t0 tim
 		}
 		return nil
 	})
+	if walkErr != nil {
+		return CleanupScanResult{}, walkErr
+	}
+	if ctx.Err() != nil {
+		return CleanupScanResult{}, ctx.Err()
+	}
 	sort.Slice(items, func(i, j int) bool { return items[i].SizeBytes > items[j].SizeBytes })
 	if len(items) > 150 {
 		items = items[:150]
@@ -256,12 +298,12 @@ func scanBigFilesBuiltin(ctx context.Context, root string, minSize int64, t0 tim
 		Items:            items,
 		ReclaimableBytes: total,
 		ElapsedMs:        time.Since(t0).Milliseconds(),
-	}
+	}, nil
 }
 
-func scanEmptyDirsBuiltin(ctx context.Context, root string, t0 time.Time) CleanupScanResult {
+func scanEmptyDirsBuiltin(ctx context.Context, root string, t0 time.Time) (CleanupScanResult, error) {
 	items := make([]CleanupFileItem, 0, 32)
-	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, wErr error) error {
+	walkErr := filepath.WalkDir(root, func(p string, d fs.DirEntry, wErr error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -277,13 +319,19 @@ func scanEmptyDirsBuiltin(ctx context.Context, root string, t0 time.Time) Cleanu
 		}
 		return nil
 	})
+	if walkErr != nil {
+		return CleanupScanResult{}, walkErr
+	}
+	if ctx.Err() != nil {
+		return CleanupScanResult{}, ctx.Err()
+	}
 	return CleanupScanResult{
 		RootDir:    root,
 		Mode:       "empty_dirs",
 		EngineUsed: "builtin-go",
 		Items:      items,
 		ElapsedMs:  time.Since(t0).Milliseconds(),
-	}
+	}, nil
 }
 
 // TrashCleanupFiles 将选中冗余文件安全送入操作系统回收站（绝不执行不可逆永久删除）。

@@ -23,9 +23,12 @@ type ArchiveEntry struct {
 	PackedBytes int64  `json:"packedBytes"`
 	IsDir       bool   `json:"isDir"`
 	Modified    string `json:"modified"`
-	Encrypted   bool   `json:"encrypted"`
-	IsSymlink   bool   `json:"-"`
-	LinkTarget  string `json:"-"`
+	Encrypted         bool   `json:"encrypted"`
+	IsSymlink         bool   `json:"-"`
+	IsHardLink        bool   `json:"-"`
+	IsAlternateStream bool   `json:"-"`
+	InvalidSize       bool   `json:"-"`
+	LinkTarget        string `json:"-"`
 }
 
 type ArchiveListResult struct {
@@ -151,7 +154,15 @@ func parse7zSLT(raw string) ([]ArchiveEntry, int64) {
 			case "Path":
 				ent.Path = strings.TrimSpace(v)
 			case "Size":
-				ent.SizeBytes, _ = strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+				szStr := strings.TrimSpace(v)
+				if szStr != "" {
+					sz, pErr := strconv.ParseInt(szStr, 10, 64)
+					if pErr != nil || sz < 0 {
+						ent.InvalidSize = true
+					} else {
+						ent.SizeBytes = sz
+					}
+				}
 			case "Packed Size":
 				ent.PackedBytes, _ = strconv.ParseInt(strings.TrimSpace(v), 10, 64)
 			case "Folder":
@@ -169,6 +180,17 @@ func parse7zSLT(raw string) ([]ArchiveEntry, int64) {
 				if target != "" {
 					ent.IsSymlink = true
 					ent.LinkTarget = target
+				}
+			case "Hard Link":
+				target := strings.TrimSpace(v)
+				if target != "" {
+					ent.IsHardLink = true
+					ent.LinkTarget = target
+				}
+			case "Alternate Stream":
+				val := strings.TrimSpace(v)
+				if val != "" && val != "-" && !strings.EqualFold(val, "false") {
+					ent.IsAlternateStream = true
 				}
 			case "Modified":
 				ent.Modified = strings.TrimSpace(v)
@@ -282,25 +304,63 @@ func escapesBaseDir(absBase, target string) bool {
 	return err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(rel)
 }
 
-// validate7zEntries 无论是否 Overwrite=true，均强制拦截 ../、绝对路径与逃逸符号链接。
-func validate7zEntries(entries []ArchiveEntry, absOut string, overwrite bool) error {
-	for _, ent := range entries {
-		norm := filepath.FromSlash(ent.Path)
-		if filepath.IsAbs(norm) || strings.HasPrefix(ent.Path, "/") || strings.HasPrefix(ent.Path, "\\") || isWindowsAbsPath(ent.Path) {
-			return fmt.Errorf("检测到恶意绝对路径条目: %s", ent.Path)
+func safeArchiveDest(absOut, rawPath string) (string, error) {
+	slashPath := strings.ReplaceAll(rawPath, "\\", "/")
+	if strings.Contains(rawPath, "\x00") || strings.HasPrefix(slashPath, "/") || filepath.IsAbs(filepath.FromSlash(slashPath)) || isWindowsAbsPath(slashPath) || strings.Contains(slashPath, ":") {
+		return "", fmt.Errorf("检测到恶意绝对路径、盘符或 ADS 条目: %s", rawPath)
+	}
+	for _, seg := range strings.Split(slashPath, "/") {
+		if seg == ".." {
+			return "", fmt.Errorf("检测到恶意路径穿越条目: %s", rawPath)
 		}
-		dest := filepath.Join(absOut, norm)
-		if escapesBaseDir(absOut, dest) {
-			return fmt.Errorf("检测到恶意路径穿越条目: %s", ent.Path)
+	}
+	dest := filepath.Join(absOut, filepath.FromSlash(slashPath))
+	if escapesBaseDir(absOut, dest) {
+		return "", fmt.Errorf("检测到恶意路径穿越条目: %s", rawPath)
+	}
+	return dest, nil
+}
+
+// validate7zEntries 无论是否 Overwrite=true，均强制拦截 ../、绝对路径、盘符/ADS、硬链接、逃逸符号链接与解压炸弹。
+func validate7zEntries(entries []ArchiveEntry, absOut string, overwrite bool) error {
+	var fileCount int
+	var totalBytes int64
+	for _, ent := range entries {
+		dest, err := safeArchiveDest(absOut, ent.Path)
+		if err != nil {
+			return err
+		}
+		if ent.IsHardLink {
+			return fmt.Errorf("检测到不安全的硬链接条目: %s", ent.Path)
+		}
+		if ent.IsAlternateStream {
+			return fmt.Errorf("检测到不安全的备用数据流条目: %s", ent.Path)
 		}
 		if ent.IsSymlink {
-			if ent.LinkTarget == "" || filepath.IsAbs(filepath.FromSlash(ent.LinkTarget)) || strings.HasPrefix(ent.LinkTarget, "/") || strings.HasPrefix(ent.LinkTarget, "\\") || isWindowsAbsPath(ent.LinkTarget) {
+			linkSlash := strings.ReplaceAll(ent.LinkTarget, "\\", "/")
+			if linkSlash == "" || strings.HasPrefix(linkSlash, "/") || filepath.IsAbs(filepath.FromSlash(linkSlash)) || isWindowsAbsPath(linkSlash) || strings.Contains(linkSlash, ":") {
 				return fmt.Errorf("检测到不安全的符号链接条目: %s", ent.Path)
 			}
-			resolved := filepath.Join(filepath.Dir(dest), filepath.FromSlash(ent.LinkTarget))
+			resolved := filepath.Join(filepath.Dir(dest), filepath.FromSlash(linkSlash))
 			if escapesBaseDir(absOut, resolved) {
 				return fmt.Errorf("检测到逃逸目标目录的符号链接条目: %s", ent.Path)
 			}
+		}
+		if !ent.IsDir {
+			fileCount++
+			if fileCount > netutil.MaxExtractFiles {
+				return fmt.Errorf("归档文件数超出安全上限 (%d)", netutil.MaxExtractFiles)
+			}
+			if ent.InvalidSize {
+				return fmt.Errorf("归档文件大小非法或溢出: %s", ent.Path)
+			}
+			if ent.SizeBytes > netutil.MaxExtractSingleFile {
+				return fmt.Errorf("归档单文件体积超出安全上限 (%d bytes)", ent.SizeBytes)
+			}
+			if ent.SizeBytes > netutil.MaxExtractTotalBytes-totalBytes {
+				return fmt.Errorf("归档总解压体积超出安全上限 (%d bytes)", netutil.MaxExtractTotalBytes)
+			}
+			totalBytes += ent.SizeBytes
 		}
 		if !overwrite && !ent.IsDir {
 			if _, statErr := os.Stat(dest); statErr == nil {
@@ -315,14 +375,14 @@ func extractZipEntries(files []*zip.File, absOut string, overwrite bool, maxSing
 	var fileCount int
 	var totalBytes int64
 	for _, f := range files {
-		if strings.HasPrefix(f.Name, "/") || strings.HasPrefix(f.Name, "\\") || filepath.IsAbs(f.Name) {
-			return fmt.Errorf("检测到恶意绝对路径条目: %s", f.Name)
+		if f.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("拒绝解压符号链接条目: %s", f.Name)
 		}
-		dest := filepath.Join(absOut, filepath.FromSlash(f.Name))
-		rel, relErr := filepath.Rel(absOut, dest)
-		if relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(rel) {
-			return fmt.Errorf("检测到恶意路径穿越条目: %s", f.Name)
+		dest, err := safeArchiveDest(absOut, f.Name)
+		if err != nil {
+			return err
 		}
+		rel, _ := filepath.Rel(absOut, dest)
 		if f.FileInfo().IsDir() {
 			if mkErr := os.MkdirAll(dest, 0o755); mkErr != nil {
 				return mkErr
@@ -332,6 +392,18 @@ func extractZipEntries(files []*zip.File, absOut string, overwrite bool, maxSing
 		fileCount++
 		if maxFiles > 0 && fileCount > maxFiles {
 			return fmt.Errorf("归档文件数超出内置安全上限 (%d)", maxFiles)
+		}
+		limit := maxSingleBytes
+		hitTotal := false
+		if maxTotalBytes > 0 {
+			remaining := maxTotalBytes - totalBytes
+			if remaining < 0 {
+				return fmt.Errorf("归档总解压体积超出内置安全上限 (%d bytes)", maxTotalBytes)
+			}
+			if remaining < limit {
+				limit = remaining
+				hitTotal = true
+			}
 		}
 		if mkErr := os.MkdirAll(filepath.Dir(dest), 0o755); mkErr != nil {
 			return mkErr
@@ -353,7 +425,7 @@ func extractZipEntries(files []*zip.File, absOut string, overwrite bool, maxSing
 			_ = os.Remove(dest)
 			return openErr
 		}
-		written, copyErr := io.Copy(outFile, io.LimitReader(rc, maxSingleBytes+1))
+		written, copyErr := io.Copy(outFile, io.LimitReader(rc, limit+1))
 		_ = rc.Close()
 		closeErr := outFile.Close()
 		if copyErr != nil {
@@ -364,15 +436,14 @@ func extractZipEntries(files []*zip.File, absOut string, overwrite bool, maxSing
 			_ = os.Remove(dest)
 			return closeErr
 		}
-		if written > maxSingleBytes {
+		if written > limit {
 			_ = os.Remove(dest)
+			if hitTotal {
+				return fmt.Errorf("归档总解压体积超出内置安全上限 (%d bytes)", maxTotalBytes)
+			}
 			return fmt.Errorf("单文件解压体积超过内置限制 (512 MB)，请安装 7-Zip 引擎处理大文件: %s", f.Name)
 		}
 		totalBytes += written
-		if maxTotalBytes > 0 && totalBytes > maxTotalBytes {
-			_ = os.Remove(dest)
-			return fmt.Errorf("归档总解压体积超出内置安全上限 (%d bytes)", maxTotalBytes)
-		}
 	}
 	return nil
 }

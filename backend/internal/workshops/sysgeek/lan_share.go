@@ -143,7 +143,7 @@ func (l *lanShareServer) statusLocked() LANShareStatus {
 	if l.shareDir != "" {
 		if ents, err := os.ReadDir(l.shareDir); err == nil {
 			for _, e := range ents {
-				if !e.IsDir() {
+				if !e.IsDir() && e.Type()&os.ModeSymlink == 0 {
 					cnt++
 				}
 			}
@@ -296,7 +296,7 @@ func (l *lanShareServer) handleIndex(w http.ResponseWriter, r *http.Request) {
 	entries, _ := os.ReadDir(dir)
 	var listHTML strings.Builder
 	for _, e := range entries {
-		if e.IsDir() {
+		if e.IsDir() || e.Type()&os.ModeSymlink != 0 {
 			continue
 		}
 		name := e.Name()
@@ -342,40 +342,63 @@ func (l *lanShareServer) handleDownload(w http.ResponseWriter, r *http.Request) 
 	l.mu.Unlock()
 
 	target := filepath.Join(dir, name)
-	fi, err := os.Stat(target)
-	if err != nil || !fi.Mode().IsRegular() {
+	fi, err := os.Lstat(target)
+	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		http.Error(w, "403 Forbidden symlink", http.StatusForbidden)
+		return
+	}
+	if !fi.Mode().IsRegular() {
+		http.NotFound(w, r)
+		return
+	}
+	evalDir, dirErr := filepath.EvalSymlinks(dir)
+	evalTarget, tgtErr := filepath.EvalSymlinks(target)
+	if dirErr != nil || tgtErr != nil || escapesBaseDir(evalDir, evalTarget) {
+		http.Error(w, "403 Forbidden path escape", http.StatusForbidden)
+		return
+	}
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename*=UTF-8''%s`, url.PathEscape(name)))
-	http.ServeFile(w, r, target)
+	http.ServeFile(w, r, evalTarget)
 }
 
-func uniqueUploadPath(dir, rawName string) (string, string) {
+func sanitizeUploadBaseName(rawName string) string {
 	normalized := strings.ReplaceAll(rawName, "\\", "/")
 	safeName := filepath.Base(normalized)
 	if safeName == "" || safeName == "." || safeName == ".." {
 		safeName = fmt.Sprintf("upload_%d.bin", time.Now().Unix())
 	}
-	safeName = strings.Map(func(r rune) rune {
+	return strings.Map(func(r rune) rune {
 		if r < 32 || strings.ContainsRune(`/\:*?"<>|`, r) {
 			return '_'
 		}
 		return r
 	}, safeName)
+}
 
+func createUniqueUploadFile(dir, rawName string) (*os.File, string, string, error) {
+	safeName := sanitizeUploadBaseName(rawName)
 	ext := filepath.Ext(safeName)
 	stem := strings.TrimSuffix(safeName, ext)
 	candidateName := safeName
 	for i := 1; i <= 9999; i++ {
 		full := filepath.Join(dir, candidateName)
-		if _, err := os.Stat(full); os.IsNotExist(err) {
-			return full, candidateName
+		f, err := os.OpenFile(full, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o644)
+		if err == nil {
+			return f, full, candidateName, nil
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return nil, "", "", err
 		}
 		candidateName = fmt.Sprintf("%s (%d)%s", stem, i, ext)
 	}
 	fallback := fmt.Sprintf("%s_%d%s", stem, time.Now().UnixNano(), ext)
-	return filepath.Join(dir, fallback), fallback
+	full := filepath.Join(dir, fallback)
+	f, err := os.OpenFile(full, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o644)
+	return f, full, fallback, err
 }
 
 func (l *lanShareServer) handleUpload(w http.ResponseWriter, r *http.Request) {
@@ -410,8 +433,7 @@ func (l *lanShareServer) handleUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	defer file.Close()
 
-	destPath, savedName := uniqueUploadPath(dir, hdr.Filename)
-	out, err := os.Create(destPath)
+	out, destPath, savedName, err := createUniqueUploadFile(dir, hdr.Filename)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -432,6 +454,12 @@ func (l *lanShareServer) handleUpload(w http.ResponseWriter, r *http.Request) {
 		_ = out.Close()
 		_ = os.Remove(destPath)
 		http.Error(w, "文件大小超过 512 MB 上传上限", http.StatusRequestEntityTooLarge)
+		return
+	}
+	if syncErr := out.Sync(); syncErr != nil {
+		_ = out.Close()
+		_ = os.Remove(destPath)
+		http.Error(w, syncErr.Error(), http.StatusInternalServerError)
 		return
 	}
 	if closeErr := out.Close(); closeErr != nil {

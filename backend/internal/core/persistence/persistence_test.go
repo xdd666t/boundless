@@ -81,3 +81,35 @@ func TestStoreTraceNamespaceRegistrationAndPersistence(t *testing.T) {
 		t.Fatalf("persisted trace not restored: %q", reopened.ReadTrace("demo.saved"))
 	}
 }
+
+func TestOpenStoreWithSpecialURICharsInPath(t *testing.T) {
+	specialDir := filepath.Join(t.TempDir(), "100%#test")
+	if err := os.MkdirAll(specialDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(specialDir, "boundless.db")
+	store, err := OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore on special path failed: %v", err)
+	}
+	if err = store.PutDocument(context.Background(), "ns", "k1", `{"ok":true}`, 1000); err != nil {
+		_ = store.Close()
+		t.Fatalf("PutDocument failed: %v", err)
+	}
+	if err = store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, statErr := os.Stat(dbPath); statErr != nil {
+		t.Fatalf("expected SQLite file created at exact path %q, err=%v", dbPath, statErr)
+	}
+
+	reopened, err := OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("reopen on special path failed: %v", err)
+	}
+	defer reopened.Close()
+	val, ok, err := reopened.GetDocument(context.Background(), "ns", "k1")
+	if err != nil || !ok || val != `{"ok":true}` {
+		t.Fatalf("expected persisted document on special path, got val=%q ok=%v err=%v", val, ok, err)
+	}
+}

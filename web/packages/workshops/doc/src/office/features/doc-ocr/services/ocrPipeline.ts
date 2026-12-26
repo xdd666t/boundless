@@ -48,32 +48,45 @@ export async function runOfflineOcrPipeline(params: {
   const { env, files, pdfDpi, signal, onProgress } = params;
   const results: OcrPageResult[] = [];
   const scale = Math.max(1.5, pdfDpi / 72);
+  const fileCount = Math.max(1, files.length);
+  let maxPct = 0;
+
+  const emitProgress = (rawPct: number, stage: string) => {
+    const clamped = Math.max(0, Math.min(100, Math.round(rawPct)));
+    maxPct = Math.max(maxPct, clamped);
+    onProgress({ current: maxPct, total: 100, stage });
+  };
 
   try {
     for (let fi = 0; fi < files.length; fi += 1) {
       if (signal.aborted) throw new DOMException("已取消识别", "AbortError");
       const file = files[fi]!;
+      const fileStart = (fi / fileCount) * 100;
+      const fileSpan = 100 / fileCount;
 
       if (file.extension === "pdf") {
-        onProgress({ current: fi, total: files.length, stage: `正在解析扫描 PDF：${file.name}` });
+        emitProgress(fileStart, `正在解析扫描 PDF：${file.name}`);
         const pdfDoc = await openPdfJsDocument(file.bytes);
         try {
-          const totalPages = pdfDoc.numPages;
-          for (let p = 1; p <= totalPages; p += 1) {
+          const totalPages = Math.max(1, pdfDoc.numPages);
+          for (let p = 1; p <= pdfDoc.numPages; p += 1) {
             if (signal.aborted) throw new DOMException("已取消识别", "AbortError");
-            onProgress({
-              current: p - 1,
-              total: totalPages,
-              stage: `PaddleOCR 识别 ${file.name} 第 ${p}/${totalPages} 页...`,
-            });
+            emitProgress(
+              fileStart + ((p - 1) / totalPages) * fileSpan,
+              `PaddleOCR 识别 ${file.name} 第 ${p}/${pdfDoc.numPages} 页...`,
+            );
             const page = await pdfDoc.getPage(p);
             const pngBlob = await renderPdfPageToBlob(page, "image/png", 1, scale);
+            if (signal.aborted) throw new DOMException("已取消识别", "AbortError");
             const pngName = `${file.name.replace(/\.pdf$/i, "")}_p${p}.png`;
             const staged = await env.backend.stageFile(new File([pngBlob], pngName, { type: "image/png" }));
+            if (signal.aborted) throw new DOMException("已取消识别", "AbortError");
             const previewUrl = URL.createObjectURL(pngBlob);
             try {
               const dims = await measureImageDimensions(previewUrl);
+              if (signal.aborted) throw new DOMException("已取消识别", "AbortError");
               const ocr = await runSingleOcrCall(env, staged.path);
+              if (signal.aborted) throw new DOMException("已取消识别", "AbortError");
               results.push({
                 id: `${file.id}-p${p}`,
                 label: `${file.name} · 第 ${p} 页`,
@@ -82,6 +95,10 @@ export async function runOfflineOcrPipeline(params: {
                 height: dims.height,
                 ...ocr,
               });
+              emitProgress(
+                fileStart + (p / totalPages) * fileSpan,
+                `已完成 ${file.name} 第 ${p}/${pdfDoc.numPages} 页`,
+              );
             } catch (err) {
               URL.revokeObjectURL(previewUrl);
               throw err;
@@ -93,14 +110,17 @@ export async function runOfflineOcrPipeline(params: {
         continue;
       }
 
-      onProgress({ current: fi, total: files.length, stage: `PaddleOCR 识别图片：${file.name}` });
+      emitProgress(fileStart, `PaddleOCR 识别图片：${file.name}`);
       const imgPath = await ensureLocalImagePath(env, file);
+      if (signal.aborted) throw new DOMException("已取消识别", "AbortError");
       const copy = new ArrayBuffer(file.bytes.byteLength);
       new Uint8Array(copy).set(file.bytes);
       const previewUrl = URL.createObjectURL(new Blob([copy], { type: file.mimeType || "image/png" }));
       try {
         const dims = await measureImageDimensions(previewUrl);
+        if (signal.aborted) throw new DOMException("已取消识别", "AbortError");
         const ocr = await runSingleOcrCall(env, imgPath);
+        if (signal.aborted) throw new DOMException("已取消识别", "AbortError");
         results.push({
           id: file.id,
           label: file.name,
@@ -109,12 +129,14 @@ export async function runOfflineOcrPipeline(params: {
           height: dims.height,
           ...ocr,
         });
+        emitProgress(fileStart + fileSpan, `已完成图片：${file.name}`);
       } catch (err) {
         URL.revokeObjectURL(previewUrl);
         throw err;
       }
     }
 
+    emitProgress(100, "识别完成");
     return results;
   } catch (err) {
     for (const item of results) {

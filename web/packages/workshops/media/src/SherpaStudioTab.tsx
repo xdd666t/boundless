@@ -38,13 +38,14 @@ import {
 
 export const SherpaStudioTab: React.FC<{
   readonly nativeBackend?: boolean;
+  readonly authRequired?: boolean;
   readonly avail: MediaAvailability;
   readonly activeFile: LocalFileRef | null;
   readonly latestSrtEvent?: { readonly path: string; readonly jobId: string } | null;
   readonly lastOutput: LocalFileRef | null;
   readonly onOutputReady: (path: string) => void;
   readonly onPickMedia: () => void;
-}> = ({ nativeBackend = true, avail, activeFile, latestSrtEvent, lastOutput, onOutputReady, onPickMedia }) => {
+}> = ({ nativeBackend = true, authRequired = false, avail, activeFile, latestSrtEvent, lastOutput, onOutputReady, onPickMedia }) => {
   const env = useAppEnvironment();
   const nav = useMoteNavigation();
   const playerRef = useRef<HTMLVideoElement | null>(null);
@@ -60,14 +61,27 @@ export const SherpaStudioTab: React.FC<{
 
   const [segments, setSegments] = useState<TranscriptSegment[]>([]);
   const [loadedSrtPath, setLoadedSrtPath] = useState("");
+  const activeFilePathRef = useRef<string>(activeFile?.path ?? "");
+  activeFilePathRef.current = activeFile?.path ?? "";
+  const loadedSrtForMediaRef = useRef<string>("");
   const [searchQuery, setSearchQuery] = useState("");
   const [playbackSec, setPlaybackSec] = useState(0);
 
+  useEffect(() => {
+    const cur = activeFile?.path ?? "";
+    if (loadedSrtPath && cur !== loadedSrtForMediaRef.current) {
+      setLoadedSrtPath("");
+      loadedSrtForMediaRef.current = "";
+    }
+  }, [activeFile?.path, loadedSrtPath]);
+
   const loadTranscriptFile = async (filePath: string) => {
     try {
+      const boundMedia = activeFilePathRef.current;
       const doc = (await env.backend.call("media.readTranscript", { path: filePath })) as unknown as TranscriptDocument;
       setSegments([...(doc.segments ?? [])]);
       setLoadedSrtPath(doc.srtPath || filePath);
+      loadedSrtForMediaRef.current = boundMedia;
       showMoteToast(`已载入 ${doc.segments?.length ?? 0} 条时间轴字幕`);
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : "载入字幕失败");
@@ -172,8 +186,9 @@ export const SherpaStudioTab: React.FC<{
     const srtOut = `${base}_edited.srt`;
     setBurning(true);
     try {
-      await env.backend.call("media.exportTranscript", { outputPath: srtOut, format: "srt", segments });
-      await env.backend.call("media.burnSubtitle", { videoPath: activeFile.path, subtitlePath: srtOut, hardBurn: true });
+      const exported = await env.backend.call("media.exportTranscript", { outputPath: srtOut, format: "srt", segments });
+      const actualSrt = exported?.outputPath || srtOut;
+      await env.backend.call("media.burnSubtitle", { videoPath: activeFile.path, subtitlePath: actualSrt, hardBurn: true });
       showMoteToast("已将校对后的字幕送往 FFmpeg 硬烧录进视频");
       nav.openJobDrawer();
     } catch (err) {
@@ -223,7 +238,7 @@ export const SherpaStudioTab: React.FC<{
                   icon={<Cpu size={12} />}
                   onClick={() => nav.navigate(MainRouteIds.engines, { highlightEngineId: "sherpa-onnx" })}
                 >
-                  未连接本地引擎
+                  {authRequired ? "本地引擎已启用令牌鉴权" : "未连接本地引擎"}
                 </MoteButton>
               ) : !avail.sherpaReady && (
                 <MoteButton

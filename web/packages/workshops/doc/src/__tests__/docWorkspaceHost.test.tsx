@@ -442,4 +442,135 @@ describe("DocPage immersive 15-workshop host with twin sidebar", () => {
       okSpy.mockRestore();
     }
   });
+
+  it("R4-P1-06: 全局暂存箱读取失败允许重试且防并发重复拉取；跨工坊接力 Promise.allSettled 保留成功项并提示跳过数", async () => {
+    const warnSpy = vi.spyOn(moteToast, "warning").mockImplementation(() => "w");
+    const origFetch = globalThis.fetch;
+    const mdBytes = new TextEncoder().encode("# Valid");
+
+    try {
+      // 1. 暂存箱首次读取失败 -> 令牌不得写入 loadedGlobalTokensRef，后续重渲染可重试成功
+      let failAttempts = 0;
+      let resolveRetry!: (res: Response) => void;
+      const fetchMock = vi.fn(async (url: string) => {
+        if (url.includes("tok-retry")) {
+          failAttempts += 1;
+          if (failAttempts === 1) {
+            return { ok: false, status: 500, arrayBuffer: async () => new ArrayBuffer(0) } as unknown as Response;
+          }
+          return new Promise<Response>((resolve) => {
+            resolveRetry = resolve;
+          });
+        }
+        if (url.includes("tok-bad")) {
+          return { ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) } as unknown as Response;
+        }
+        return {
+          ok: true,
+          status: 200,
+          arrayBuffer: async () => mdBytes.buffer.slice(0),
+        } as unknown as Response;
+      });
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+      const env = createMockEnv();
+      const trayRef = {
+        token: "tok-retry",
+        path: "retry.md",
+        name: "retry.md",
+        ext: "md",
+        sizeBytes: mdBytes.byteLength,
+        mimeType: "text/markdown",
+        streamUrl: "/api/local-file/tok-retry",
+        addedAt: Date.now(),
+      };
+      let navState: NavigationContextValue = { ...createMockNav(), fileTray: [trayRef] };
+      let ctrlRef: ReturnType<typeof useDocWorkspaceController> | null = null;
+      const Harness = ({ nav }: { nav: NavigationContextValue }) => (
+        <AppEnvironmentProvider value={env}>
+          <NavigationProvider value={nav}>
+            <CtrlGrabber onCtrl={(c) => { ctrlRef = c; }} />
+          </NavigationProvider>
+        </AppEnvironmentProvider>
+      );
+      const CtrlGrabber = ({ onCtrl }: { onCtrl: (c: ReturnType<typeof useDocWorkspaceController>) => void }) => {
+        const c = useDocWorkspaceController();
+        onCtrl(c);
+        return null;
+      };
+
+      const view = render(<Harness nav={navState} />);
+      await waitFor(() => expect(failAttempts).toBe(1));
+      expect(ctrlRef!.localTrayItems.length).toBe(0);
+
+      // 触发重渲染 -> 重试（进入 loadingGlobalTokensRef），再次重渲染不应并发重复 fetch
+      navState = { ...navState, fileTray: [{ ...trayRef }] };
+      view.rerender(<Harness nav={navState} />);
+      await waitFor(() => expect(failAttempts).toBe(2));
+      view.rerender(<Harness nav={{ ...navState, fileTray: [{ ...trayRef }] }} />);
+      await Promise.resolve();
+      expect(failAttempts).toBe(2);
+
+      await act(async () => {
+        resolveRetry({
+          ok: true,
+          status: 200,
+          arrayBuffer: async () => mdBytes.buffer.slice(0),
+        } as unknown as Response);
+      });
+      await waitFor(() => {
+        expect(ctrlRef!.localTrayItems.length).toBe(1);
+        expect(ctrlRef!.localTrayItems[0]?.name).toBe("retry.md");
+      });
+
+      // 2. 跨工坊接力含 1 个失效文件 + 1 个有效文件 -> 保留有效项进入 word-studio 并弹跳过提示
+      let consumed = false;
+      const relay = {
+        id: "relay-partial-1",
+        targetRoute: "doc",
+        subTab: "word-studio",
+        files: [
+          {
+            token: "tok-bad",
+            path: "missing.md",
+            name: "missing.md",
+            ext: "md",
+            sizeBytes: 10,
+            mimeType: "text/markdown",
+            streamUrl: "/api/local-file/tok-bad",
+            addedAt: Date.now(),
+          },
+          {
+            token: "tok-good",
+            path: "good.md",
+            name: "good.md",
+            ext: "md",
+            sizeBytes: mdBytes.byteLength,
+            mimeType: "text/markdown",
+            streamUrl: "/api/local-file/tok-good",
+            addedAt: Date.now(),
+          },
+        ],
+        sourceLabel: "测试投递",
+      };
+      const relayNav: NavigationContextValue = {
+        ...navState,
+        pendingRelay: relay,
+        consumeRelay: vi.fn((route: string) => {
+          if (consumed || route !== "doc") return null;
+          consumed = true;
+          return relay;
+        }),
+      };
+      view.rerender(<Harness nav={relayNav} />);
+      await waitFor(() => {
+        expect(warnSpy).toHaveBeenCalledWith("已跳过 1 个无法读取的文件", expect.anything());
+        expect(ctrlRef!.activeToolId).toBe("word-studio");
+      });
+      expect(ctrlRef!.toolInputs["word-studio"]?.map((f) => f.name)).toEqual(["good.md"]);
+    } finally {
+      globalThis.fetch = origFetch;
+      warnSpy.mockRestore();
+    }
+  });
 });

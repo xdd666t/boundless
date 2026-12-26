@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { ArrowRightLeft, CheckCircle2, Cpu, Play, Trash2 } from "lucide-react";
 import { MoteSelect, useAppEnvironment } from "@boundless/workshop-sdk";
 import {
@@ -51,46 +51,110 @@ export const EngineBatchConvertTab: React.FC<{
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<{ current: number; total: number; stage: string } | null>(null);
   const [outputs, setOutputs] = useState<OfficeFileItem[]>([]);
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => {
+    abortRef.current?.abort();
+  }, []);
+
+  const allMissing = !avail?.libreOfficeReady && !avail?.pandocReady && !avail?.typstReady;
 
   const handleBatchConvert = async () => {
-    if (queue.length === 0 || running) return;
+    if (queue.length === 0 || running || allMissing) return;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setRunning(true);
     setOutputs([]);
     const produced: OfficeFileItem[] = [];
     const enginesUsed = new Set<string>();
+    let failedCount = 0;
+    let firstError = "";
+    let cancelled = false;
     try {
       for (let i = 0; i < queue.length; i += 1) {
+        if (controller.signal.aborted) {
+          cancelled = true;
+          break;
+        }
         const item = queue[i]!;
         setProgress({ current: i, total: queue.length, stage: `正在转换 ${item.name} → ${targetFormat.toUpperCase()}...` });
-        let inputPath = item.localPath;
-        if (!inputPath) {
-          const copy = new ArrayBuffer(item.bytes.byteLength);
-          new Uint8Array(copy).set(item.bytes);
-          const staged = await env.backend.stageFile(new File([copy], item.name, { type: item.mimeType }));
-          inputPath = staged.path;
-        }
-        const res = (await env.backend.call("doc.convertDocument", {
-          inputPath,
-          targetFormat,
-          engineHint,
-        })) as { outputPath: string; engineUsed: string };
-        enginesUsed.add(res.engineUsed);
-        const refs = await env.backend.registerLocalFiles([res.outputPath]);
-        if (refs[0]) {
-          const outBytes = await readLocalFileRefToBytes(env, refs[0]);
-          produced.push(
-            createOfficeFileFromBytes({
-              name: refs[0].name,
-              bytes: outBytes,
-              localPath: refs[0].path,
-              sourceToolId: "doc-engine-convert",
-              sourceLabel: `${res.engineUsed} 转换`,
-            }),
-          );
+        try {
+          let inputPath = item.localPath;
+          if (!inputPath) {
+            const copy = new ArrayBuffer(item.bytes.byteLength);
+            new Uint8Array(copy).set(item.bytes);
+            const staged = await env.backend.stageFile(new File([copy], item.name, { type: item.mimeType }));
+            inputPath = staged.path;
+          }
+          if (controller.signal.aborted) {
+            cancelled = true;
+            break;
+          }
+          const res = (await env.backend.call("doc.convertDocument", {
+            inputPath,
+            targetFormat,
+            engineHint,
+          })) as { outputPath: string; engineUsed: string };
+          if (controller.signal.aborted) {
+            cancelled = true;
+            break;
+          }
+          enginesUsed.add(res.engineUsed);
+          const refs = await env.backend.registerLocalFiles([res.outputPath]);
+          if (refs[0]) {
+            const outBytes = await readLocalFileRefToBytes(env, refs[0]);
+            produced.push(
+              createOfficeFileFromBytes({
+                name: refs[0].name,
+                bytes: outBytes,
+                localPath: refs[0].path,
+                sourceToolId: "doc-engine-convert",
+                sourceLabel: `${res.engineUsed} 转换`,
+              }),
+            );
+          }
+        } catch (itemErr) {
+          if (controller.signal.aborted) {
+            cancelled = true;
+            break;
+          }
+          failedCount += 1;
+          if (!firstError) {
+            firstError = itemErr instanceof Error ? itemErr.message : String(itemErr || "转换失败");
+          }
         }
       }
       setOutputs(produced);
-      if (produced.length > 0) {
+      if (cancelled) {
+        if (produced.length > 0) {
+          onRecordHistory({
+            toolId: "doc-engine-convert",
+            toolName: "格式转换与排版",
+            inputNames: queue.map((q) => q.name),
+            outputNames: produced.map((o) => o.name),
+            summary: `已取消：保留 ${produced.length} 份已转换产物 → ${targetFormat.toUpperCase()}`,
+            status: "success",
+          });
+          onToast(`已取消后续转换，保留已完成的 ${produced.length} 份产物`, "info");
+        } else {
+          onToast("已取消批量转换", "info");
+        }
+      } else if (failedCount > 0) {
+        const suffix = firstError ? `：${firstError}` : "";
+        onRecordHistory({
+          toolId: "doc-engine-convert",
+          toolName: "格式转换与排版",
+          inputNames: queue.map((q) => q.name),
+          outputNames: produced.map((o) => o.name),
+          summary: `成功 ${produced.length} / 失败 ${failedCount} → ${targetFormat.toUpperCase()}`,
+          status: produced.length > 0 ? "success" : "error",
+        });
+        onToast(
+          `转换完成：成功 ${produced.length} / 失败 ${failedCount}${suffix}`,
+          produced.length > 0 ? "warning" : "error",
+        );
+      } else if (produced.length > 0) {
         onRecordHistory({
           toolId: "doc-engine-convert",
           toolName: "格式转换与排版",
@@ -101,15 +165,12 @@ export const EngineBatchConvertTab: React.FC<{
         });
         onToast(`已完成 ${produced.length} 份本地引擎无损转换`, "success");
       }
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : "本地引擎转换失败", "error");
     } finally {
+      if (abortRef.current === controller) abortRef.current = null;
       setRunning(false);
       setProgress(null);
     }
   };
-
-  const allMissing = !avail?.libreOfficeReady && !avail?.pandocReady && !avail?.typstReady;
 
   return (
     <div className="space-y-3">
@@ -204,22 +265,50 @@ export const EngineBatchConvertTab: React.FC<{
             ))}
           </div>
 
-          <div className="flex items-center justify-between pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <button type="button" disabled={running} onClick={onClearQueue} className="om-btn-secondary px-3 py-1.5 text-xs">
               <Trash2 className="h-3.5 w-3.5" />
               清空队列
             </button>
-            <button type="button" disabled={running} onClick={() => void handleBatchConvert()} className="om-btn-primary px-4 py-1.5 text-xs">
-              <Play className="h-3.5 w-3.5" />
-              {running ? "引擎转换中..." : `开始批量转换 (${queue.length} 份)`}
-            </button>
+            <div className="flex items-center gap-2">
+              {allMissing && (
+                <button
+                  type="button"
+                  onClick={() => runtime.onOpenEngines?.("pandoc")}
+                  className="text-2xs font-semibold text-accent-ink hover:underline"
+                >
+                  前往引擎中心
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={running || allMissing}
+                onClick={() => void handleBatchConvert()}
+                className="om-btn-primary px-4 py-1.5 text-xs"
+              >
+                <Play className="h-3.5 w-3.5" />
+                {running ? "引擎转换中..." : `开始批量转换 (${queue.length} 份)`}
+              </button>
+            </div>
           </div>
         </div>
       )}
 
       {running && progress && (
-        <div className="rounded-xl border border-line bg-surface px-4 py-3">
-          <ProgressBar value={Math.round(((progress.current + 0.5) / Math.max(1, progress.total)) * 100)} label={progress.stage} detail={`${progress.current + 1}/${progress.total}`} />
+        <div className="flex items-center gap-3 rounded-xl border border-line bg-surface px-4 py-3">
+          <ProgressBar
+            value={Math.round(((progress.current + 0.5) / Math.max(1, progress.total)) * 100)}
+            label={progress.stage}
+            detail={`${progress.current + 1}/${progress.total}`}
+            className="flex-1"
+          />
+          <button
+            type="button"
+            onClick={() => abortRef.current?.abort()}
+            className="om-btn-secondary px-2.5 py-1 text-xs"
+          >
+            取消
+          </button>
         </div>
       )}
 

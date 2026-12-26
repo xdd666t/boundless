@@ -2,7 +2,7 @@
   "protocolVersion": "1.0",
   "moduleId": "boundless",
   "moduleName": "无界工坊 (Boundless)",
-  "version": "0.1.3",
+  "version": "0.1.5",
   "capabilities": {
     "nativeBackend": false,
     "fileStream": false,

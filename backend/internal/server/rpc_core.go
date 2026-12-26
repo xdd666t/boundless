@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"time"
 
 	"github.com/xdd666t/boundless/backend/internal/core/contract"
@@ -142,26 +145,7 @@ func (r *BoundlessRuntime) registerCoreRPC() {
 		if err != nil {
 			return nil, err
 		}
-		src := filepath.Clean(p.SourcePath)
-		data, err := os.ReadFile(src)
-		if err != nil {
-			return nil, fmt.Errorf("读取源文件失败: %w", err)
-		}
-		defPath := p.DefaultName
-		if defPath == "" {
-			defPath = filepath.Base(src)
-		}
-		dest, err := foundation.SaveFileDialog(p.Title, defPath, nil)
-		if err != nil {
-			return nil, err
-		}
-		if dest == "" {
-			return map[string]any{"savedPath": nil}, nil
-		}
-		if err = persistence.AtomicWriteFile(dest, data, 0o644); err != nil {
-			return nil, err
-		}
-		return map[string]any{"savedPath": dest}, nil
+		return saveFileAsWithDialog(p.SourcePath, p.Title, p.DefaultName, foundation.SaveFileDialog)
 	})
 	reg("host.writeClipboard", func(_ context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct{ Text string `json:"text"` }](raw)
@@ -240,4 +224,108 @@ func (r *BoundlessRuntime) registerCoreRPC() {
 		r.Logger.Clear()
 		return map[string]any{"ok": true}, nil
 	})
+}
+
+func saveFileAsWithDialog(
+	sourcePath string,
+	title string,
+	defaultName string,
+	dialogFn func(title, defaultPath string, filters []foundation.FileFilter) (string, error),
+) (any, error) {
+	rawSrc := strings.TrimSpace(sourcePath)
+	if rawSrc == "" {
+		return nil, fmt.Errorf("源文件路径不能为空")
+	}
+	src := filepath.Clean(rawSrc)
+	srcInfo, err := os.Stat(src)
+	if err != nil {
+		return nil, fmt.Errorf("读取源文件信息失败: %w", err)
+	}
+	if srcInfo.IsDir() {
+		return nil, fmt.Errorf("源路径为目录而非文件: %s", src)
+	}
+	defPath := defaultName
+	if defPath == "" {
+		defPath = filepath.Base(src)
+	}
+	dest, err := dialogFn(title, defPath, nil)
+	if err != nil {
+		return nil, err
+	}
+	if dest == "" {
+		return map[string]any{"savedPath": nil}, nil
+	}
+	cleanDest := filepath.Clean(dest)
+	if isSameExistingFile(src, srcInfo, cleanDest) {
+		return map[string]any{"savedPath": cleanDest}, nil
+	}
+	if err = copyFileAtomic(src, cleanDest); err != nil {
+		return nil, err
+	}
+	return map[string]any{"savedPath": cleanDest}, nil
+}
+
+func isSameExistingFile(src string, srcInfo os.FileInfo, dest string) bool {
+	if persistence.IsSameFilePath(src, dest) {
+		return true
+	}
+	if destInfo, err := os.Stat(dest); err == nil && os.SameFile(srcInfo, destInfo) {
+		return true
+	}
+	return false
+}
+
+func copyFileAtomic(srcPath, destPath string) error {
+	in, err := os.Open(srcPath)
+	if err != nil {
+		return fmt.Errorf("打开源文件失败: %w", err)
+	}
+	defer in.Close()
+
+	dir := filepath.Dir(destPath)
+	if err = os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("创建目标目录失败 (%s): %w", dir, err)
+	}
+
+	tmp, err := os.CreateTemp(dir, ".boundless-save-*.tmp")
+	if err != nil {
+		return fmt.Errorf("创建临时文件失败 (%s): %w", dir, err)
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if runtime.GOOS != "windows" {
+		if chmodErr := tmp.Chmod(0o644); chmodErr != nil {
+			_ = tmp.Close()
+			return fmt.Errorf("设置临时文件权限失败: %w", chmodErr)
+		}
+	}
+	if _, copyErr := io.Copy(tmp, in); copyErr != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("流式拷贝文件失败: %w", copyErr)
+	}
+	if syncErr := tmp.Sync(); syncErr != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("刷盘临时文件失败: %w", syncErr)
+	}
+	if closeErr := tmp.Close(); closeErr != nil {
+		return fmt.Errorf("关闭临时文件句柄失败: %w", closeErr)
+	}
+	if renameErr := persistence.RenameFileAtomic(tmpPath, destPath); renameErr != nil {
+		return fmt.Errorf("原子替换目标文件失败 (%s): %w", destPath, renameErr)
+	}
+	cleanup = false
+
+	if runtime.GOOS != "windows" {
+		if dirFile, openErr := os.Open(dir); openErr == nil {
+			_ = dirFile.Sync()
+			_ = dirFile.Close()
+		}
+	}
+	return nil
 }

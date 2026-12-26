@@ -103,7 +103,7 @@ func ScrubOfficeMetadata(filePath string) (string, error) {
 		return "", fmt.Errorf("Office 文件不存在: %s", clean)
 	}
 	if fi.Size() > maxScrubOfficeBytes {
-		return "", fmt.Errorf("Office 文件体积超过 200 MB 安全上限，无法在内存中安全清理元数据")
+		return "", fmt.Errorf("Office 文件体积超出 200 MB 安全处理上限")
 	}
 	zr, err := zip.OpenReader(clean)
 	if err != nil {
@@ -111,8 +111,25 @@ func ScrubOfficeMetadata(filePath string) (string, error) {
 	}
 	defer zr.Close()
 
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
+	ext := filepath.Ext(clean)
+	outPath := strings.TrimSuffix(clean, ext) + "_scrubbed" + ext
+	if isSameFilePath(clean, outPath) {
+		return "", fmt.Errorf("输出路径不能与源文件相同: %s", outPath)
+	}
+	outPath = deduplicateDocPath(outPath)
+
+	tmp, err := os.CreateTemp(filepath.Dir(outPath), ".mote-scrub-*.tmp")
+	if err != nil {
+		return "", fmt.Errorf("创建元数据清理临时文件失败: %w", err)
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	zw := zip.NewWriter(tmp)
 
 	cleanCoreXML := `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/"></cp:coreProperties>`
 	cleanAppXML := `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"></Properties>`
@@ -128,16 +145,19 @@ func ScrubOfficeMetadata(filePath string) (string, error) {
 			w, createErr := zw.CreateHeader(hdr)
 			if createErr != nil {
 				_ = zw.Close()
+				_ = tmp.Close()
 				return "", createErr
 			}
 			if low == "docprops/core.xml" {
 				if _, wErr := w.Write([]byte(cleanCoreXML)); wErr != nil {
 					_ = zw.Close()
+					_ = tmp.Close()
 					return "", wErr
 				}
 			} else {
 				if _, wErr := w.Write([]byte(cleanAppXML)); wErr != nil {
 					_ = zw.Close()
+					_ = tmp.Close()
 					return "", wErr
 				}
 			}
@@ -145,22 +165,26 @@ func ScrubOfficeMetadata(filePath string) (string, error) {
 		}
 		if copyErr := zw.Copy(f); copyErr != nil {
 			_ = zw.Close()
+			_ = tmp.Close()
 			return "", copyErr
 		}
 	}
 	if err = zw.Close(); err != nil {
+		_ = tmp.Close()
 		return "", err
 	}
-
-	ext := filepath.Ext(clean)
-	outPath := strings.TrimSuffix(clean, ext) + "_scrubbed" + ext
-	if isSameFilePath(clean, outPath) {
-		return "", fmt.Errorf("输出路径不能与源文件相同: %s", outPath)
+	if err = tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return "", fmt.Errorf("刷盘临时文件失败: %w", err)
+	}
+	if err = tmp.Close(); err != nil {
+		return "", fmt.Errorf("关闭临时文件句柄失败: %w", err)
 	}
 	outPath = deduplicateDocPath(outPath)
-	if err = persistence.AtomicWriteFile(outPath, buf.Bytes(), 0o644); err != nil {
-		return "", err
+	if err = persistence.RenameFileAtomic(tmpPath, outPath); err != nil {
+		return "", fmt.Errorf("原子落盘清理后文档失败: %w", err)
 	}
+	cleanup = false
 	return outPath, nil
 }
 
@@ -313,6 +337,9 @@ func (r *Runtime) ConvertDocument(ctx context.Context, req ConvertDocRequest) (C
 
 	// 1. Typst 编译 (.typ -> .pdf)
 	if hint == "typst" || (inExt == ".typ" && targetFmt == "pdf") {
+		if inExt != ".typ" {
+			return ConvertDocResult{}, fmt.Errorf("Typst 仅支持编译 .typ 源码文件")
+		}
 		bin, ok := r.lookup("typst")
 		if !ok {
 			return ConvertDocResult{}, fmt.Errorf("未安装 Typst 引擎，请在引擎中心一键拉取")

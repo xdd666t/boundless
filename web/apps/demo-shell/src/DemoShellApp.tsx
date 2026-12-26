@@ -25,8 +25,10 @@ import {
   fetchLatestBoundlessRelease,
   formatConnectionError,
   inferConnectionMode,
+  isAuthConnectionError,
   readStoredJson,
   writeStoredJson,
+  type DemoToastAction,
   type DemoToastItem,
   type DemoToastTone,
   type DemoUpdateStatus,
@@ -36,6 +38,14 @@ const ACCENT_PRESETS = ["#2563EB", "#4F46E5", "#0D9488", "#7C3AED", "#E11D48", "
 const NARROW_VIEWPORT_PX = 880;
 const MAX_MEMORY_RELAY_BYTES = 100 * 1024 * 1024;
 const MAX_STAGE_UPLOAD_BYTES = 512 * 1024 * 1024;
+const STAGE_UPLOAD_TIMEOUT_MS = 120_000;
+
+function isAbortError(err: unknown): boolean {
+  return (
+    (typeof DOMException !== "undefined" && err instanceof DOMException && err.name === "AbortError") ||
+    (err instanceof Error && err.name === "AbortError")
+  );
+}
 
 function checkIsNarrowViewport(): boolean {
   return typeof window !== "undefined" && window.innerWidth > 0 && window.innerWidth < NARROW_VIEWPORT_PX;
@@ -229,6 +239,23 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
   const autoConnectedClientRef = useRef<BoundlessHostClient | null>(null);
   const handledEndpointNoticeRef = useRef<boolean>(false);
   const mountedReadyIdsRef = useRef<Set<string>>(new Set());
+  const remoteDialogOpenRef = useRef<boolean>(false);
+  const dialogSessionIdRef = useRef<number>(0);
+  const activeRouteRef = useRef<string>(activeRoute);
+  const stageAbortRef = useRef<AbortController | null>(null);
+  const stagingFilesRef = useRef<boolean>(false);
+  activeRouteRef.current = activeRoute;
+
+  useEffect(() => {
+    remoteDialogOpenRef.current = showRemoteForm;
+  }, [showRemoteForm]);
+
+  useEffect(() => {
+    return () => {
+      stageAbortRef.current?.abort();
+      stageAbortRef.current = null;
+    };
+  }, []);
 
   const [theme, setTheme] = useState<BoundlessThemeTokens>(() =>
     readStoredJson<BoundlessThemeTokens>(STORAGE_KEYS.theme, {
@@ -253,7 +280,13 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
   }, []);
 
   const showToast = useCallback(
-    (message: string, tone: DemoToastTone = "info", durationMs = 3000, slot?: string) => {
+    (
+      message: string,
+      tone: DemoToastTone = "info",
+      durationMs = 3000,
+      slot?: string,
+      action?: DemoToastAction,
+    ) => {
       const prevSlotId = slot ? toastSlotIdsRef.current.get(slot) : undefined;
       if (prevSlotId) {
         const oldTimer = toastTimersRef.current.get(prevSlotId);
@@ -268,7 +301,7 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
       }
       setToasts((prev) => {
         const base = prevSlotId ? prev.filter((item) => item.id !== prevSlotId) : prev;
-        return [...base.slice(-1), { id, message, tone }];
+        return [...base.slice(-1), { id, message, tone, action }];
       });
       const timer = window.setTimeout(() => {
         dismissToast(id);
@@ -385,9 +418,19 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
     visitedIds,
   ]);
 
+  const prevResolvedDarkRef = useRef<boolean | null>(null);
+
   // 持久化宿主外观与固定配置，并动态计算实心强调色按钮的高对比度前景/背景
   useEffect(() => {
     const root = document.documentElement;
+    const prevDark = prevResolvedDarkRef.current;
+    const themeChanged = prevDark !== null && prevDark !== theme.resolvedDark;
+    prevResolvedDarkRef.current = theme.resolvedDark;
+    let raf1 = 0;
+    let raf2 = 0;
+    if (themeChanged) {
+      root.dataset.themeSwitching = "true";
+    }
     const solid = computeAccentSolidTokens(theme.accentColor);
     root.dataset.theme = theme.resolvedDark ? "dark" : "light";
     root.classList.toggle("dark", theme.resolvedDark);
@@ -396,6 +439,27 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
     root.style.setProperty("--demo-accent-solid-fg", solid.fg);
     root.style.accentColor = theme.accentColor;
     writeStoredJson(STORAGE_KEYS.theme, theme);
+
+    if (themeChanged) {
+      void root.offsetHeight;
+      if (typeof requestAnimationFrame === "function") {
+        raf1 = requestAnimationFrame(() => {
+          raf2 = requestAnimationFrame(() => {
+            delete root.dataset.themeSwitching;
+          });
+        });
+      } else {
+        delete root.dataset.themeSwitching;
+      }
+    }
+
+    return () => {
+      if (raf1 && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf1);
+      if (raf2 && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf2);
+      if (themeChanged) {
+        delete root.dataset.themeSwitching;
+      }
+    };
   }, [theme]);
 
   useEffect(() => {
@@ -464,7 +528,24 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
     }
   }, [highlightEngineId, running, visitedIds]);
 
+  const openRemoteDialogForEndpoint = useCallback(
+    (targetEndpoint?: string) => {
+      const snap = hostClient.getSnapshot();
+      setRemoteError(null);
+      setEndpointDraft(targetEndpoint || snap.endpoint || lastValidEndpoint);
+      setTokenDraft(
+        targetEndpoint && targetEndpoint !== snap.endpoint ? "" : (snap.sessionToken ?? ""),
+      );
+      dialogSessionIdRef.current += 1;
+      remoteDialogOpenRef.current = true;
+      setShowRemoteForm(true);
+    },
+    [hostClient, lastValidEndpoint],
+  );
+
   const closeRemoteDialog = useCallback(() => {
+    dialogSessionIdRef.current += 1;
+    remoteDialogOpenRef.current = false;
     setRemoteError(null);
     setShowRemoteForm(false);
     setEndpointDraft(snapshot.endpoint || lastValidEndpoint);
@@ -480,6 +561,10 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
     ) => {
       const target = endpoint.trim();
       if (!target) return;
+      const reqDialogSessionId = source === "dialog" ? dialogSessionIdRef.current : -1;
+      const beforeSnap = hostClient.getSnapshot();
+      const prevEndpoint = beforeSnap.endpoint;
+      const prevToken = (beforeSnap.sessionToken ?? "").trim();
       setBusyAction("connect");
       if (source === "dialog") setRemoteError(null);
       try {
@@ -488,37 +573,78 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
           sessionToken: token?.trim() || undefined,
           enabledWorkshopIds: persistedEnabledIdsRef.current,
         });
+        const isCurrentDialog =
+          source === "dialog" &&
+          remoteDialogOpenRef.current &&
+          dialogSessionIdRef.current === reqDialogSessionId;
         if (res.switchError) {
           const friendly = formatConnectionError(res.switchError, target);
-          if (source === "dialog") {
+          const isAuth = isAuthConnectionError(res.switchError);
+          if (isCurrentDialog) {
             setRemoteError(friendly);
           } else {
-            showToast(friendly, "error", 4000, "mount-state");
+            showToast(
+              friendly,
+              "error",
+              isAuth ? 6000 : 4000,
+              "mount-state",
+              isAuth
+                ? {
+                    label: "填写令牌",
+                    testId: "demo-toast-fill-token-btn",
+                    onClick: () => openRemoteDialogForEndpoint(target),
+                  }
+                : undefined,
+            );
           }
           return res;
         }
         if (res.status === "mounted") {
           const canonicalEndpoint = res.endpoint || target;
-          const prevEndpoint = snapshot.endpoint;
+          const nextToken = (res.sessionToken ?? "").trim();
           setLastValidEndpoint(canonicalEndpoint);
           writeStoredJson(STORAGE_KEYS.lastEndpoint, canonicalEndpoint);
-          setEndpointDraft(canonicalEndpoint);
-          setTokenDraft("");
-          if (prevEndpoint && prevEndpoint !== canonicalEndpoint) {
+          if (
+            prevEndpoint &&
+            (prevEndpoint !== canonicalEndpoint || prevToken !== nextToken)
+          ) {
             mountedReadyIdsRef.current.clear();
             setJobDrawerSeqByWorkshop({});
+            setCloseJobDrawerSeqByWorkshop({});
+            setActiveJobsByWorkshop({});
             setPendingRelay(null);
             setHighlightEngineId(null);
           }
           setPaused(false);
-          setShowRemoteForm(false);
-          setRemoteError(null);
+          if (source !== "dialog" || isCurrentDialog) {
+            setEndpointDraft(canonicalEndpoint);
+            setTokenDraft("");
+            dialogSessionIdRef.current += 1;
+            remoteDialogOpenRef.current = false;
+            setShowRemoteForm(false);
+            setRemoteError(null);
+          }
           setUpdateStatus(null);
           showToast(successMessage ?? "无界扩展已挂载至百宝箱", "success", 3000, "mount-state");
         } else if (res.error) {
           const friendly = formatConnectionError(res.error, target);
-          if (source === "dialog") {
+          const isAuth = isAuthConnectionError(res.error);
+          if (isCurrentDialog) {
             setRemoteError(friendly);
+          } else if (source === "dialog") {
+            showToast(
+              friendly,
+              "error",
+              isAuth ? 6000 : 4000,
+              "mount-state",
+              isAuth
+                ? {
+                    label: "填写令牌",
+                    testId: "demo-toast-fill-token-btn",
+                    onClick: () => openRemoteDialogForEndpoint(target),
+                  }
+                : undefined,
+            );
           }
         }
         return res;
@@ -526,7 +652,7 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
         setBusyAction(null);
       }
     },
-    [hostClient, showToast, snapshot.endpoint],
+    [hostClient, openRemoteDialogForEndpoint, showToast],
   );
 
   const handleReconnect = useCallback(async () => {
@@ -554,10 +680,6 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
 
   const handleSwitchToLocal = useCallback(() => {
     setRemoteError(null);
-    setEndpointDraft(DEFAULT_LOCAL_ENDPOINT);
-    setTokenDraft("");
-    setLastValidEndpoint(DEFAULT_LOCAL_ENDPOINT);
-    writeStoredJson(STORAGE_KEYS.lastEndpoint, DEFAULT_LOCAL_ENDPOINT);
     void connectToEndpoint(DEFAULT_LOCAL_ENDPOINT, undefined, "已切回本地引擎", "bar");
   }, [connectToEndpoint]);
 
@@ -686,6 +808,8 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
 
   const handlePause = useCallback(() => {
     setPaused(true);
+    dialogSessionIdRef.current += 1;
+    remoteDialogOpenRef.current = false;
     setShowRemoteForm(false);
     setVisitedIds([]);
     mountedReadyIdsRef.current.clear();
@@ -693,18 +817,23 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
     setHighlightEngineId(null);
     setActiveJobsByWorkshop({});
     setJobDrawerSeqByWorkshop({});
+    setCloseJobDrawerSeqByWorkshop({});
     setActiveRoute("toolbox");
     showToast("无界扩展已暂停", "info", 3000, "mount-state");
   }, [showToast]);
 
   const handleResume = useCallback(() => {
     setPaused(false);
+    dialogSessionIdRef.current += 1;
+    remoteDialogOpenRef.current = false;
     setShowRemoteForm(false);
     showToast("无界扩展已恢复", "success", 3000, "mount-state");
   }, [showToast]);
 
   const handleConfirmUninstall = useCallback(() => {
     setUninstallDialogOpen(false);
+    dialogSessionIdRef.current += 1;
+    remoteDialogOpenRef.current = false;
     setShowRemoteForm(false);
     hostClient.uninstall();
     setPaused(false);
@@ -714,6 +843,7 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
     setHighlightEngineId(null);
     setActiveJobsByWorkshop({});
     setJobDrawerSeqByWorkshop({});
+    setCloseJobDrawerSeqByWorkshop({});
     setUpdateStatus(null);
     setActiveRoute("toolbox");
     showToast("已卸载无界扩展", "success", 3000, "mount-state");
@@ -725,6 +855,24 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
       const wasEnabled = snapshot.enabledWorkshopIds.includes(id);
       if (wasEnabled) {
         mountedReadyIdsRef.current.delete(id);
+        setActiveJobsByWorkshop((prev) => {
+          if (!(id in prev)) return prev;
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
+        setJobDrawerSeqByWorkshop((prev) => {
+          if (!(id in prev)) return prev;
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
+        setCloseJobDrawerSeqByWorkshop((prev) => {
+          if (!(id in prev)) return prev;
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
         setPendingRelay((cur) => (cur?.targetWorkshopId === id ? null : cur));
         if (id === "engines") setHighlightEngineId(null);
       }
@@ -854,7 +1002,7 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
     [dropFiles, activeWorkshops, nativeBackend],
   );
 
-  const stageLargeFileToBackend = async (file: File) => {
+  const stageLargeFileToBackend = async (file: File, signal?: AbortSignal) => {
     const endpoint = snapshot.endpoint?.replace(/\/+$/, "");
     if (!endpoint) throw new Error("未连接本地引擎");
     const headers: Record<string, string> = {
@@ -864,46 +1012,82 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
     if (snapshot.sessionToken) {
       headers["X-Boundless-Token"] = snapshot.sessionToken;
     }
-    const resp = await fetch(
-      `${endpoint}/api/stage-file?name=${encodeURIComponent(file.name || "dropped-file.bin")}`,
-      { method: "POST", headers, body: file },
-    );
-    const parsed = (await resp.json().catch(() => null)) as {
-      ok?: boolean;
-      error?: string;
-      file?: {
-        token?: string;
-        path?: string;
-        name?: string;
-        ext?: string;
-        sizeBytes?: number;
-        mimeType?: string;
-        streamUrl?: string;
-        addedAt?: number;
-      };
-    } | null;
-    if (!resp.ok || !parsed?.ok || !parsed.file) {
-      throw new Error(parsed?.error || `暂存文件失败 (HTTP ${resp.status})`);
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, STAGE_UPLOAD_TIMEOUT_MS);
+    const onExternalAbort = () => controller.abort();
+    if (signal?.aborted) {
+      window.clearTimeout(timer);
+      const abortErr = new Error("已取消暂存");
+      abortErr.name = "AbortError";
+      throw abortErr;
     }
-    const f = parsed.file;
-    return {
-      token: f.token,
-      path: f.path,
-      name: f.name || file.name,
-      ext: f.ext || (file.name.includes(".") ? file.name.split(".").pop()!.toLowerCase() : ""),
-      sizeBytes: f.sizeBytes ?? file.size,
-      mimeType: f.mimeType || file.type || "application/octet-stream",
-      streamUrl: f.streamUrl,
-      addedAt: f.addedAt,
-    };
+    signal?.addEventListener("abort", onExternalAbort, { once: true });
+    try {
+      const resp = await fetch(
+        `${endpoint}/api/stage-file?name=${encodeURIComponent(file.name || "dropped-file.bin")}`,
+        { method: "POST", headers, body: file, signal: controller.signal },
+      );
+      const parsed = (await resp.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+        file?: {
+          token?: string;
+          path?: string;
+          name?: string;
+          ext?: string;
+          sizeBytes?: number;
+          mimeType?: string;
+          streamUrl?: string;
+          addedAt?: number;
+        };
+      } | null;
+      if (!resp.ok || !parsed?.ok || !parsed.file) {
+        throw new Error(parsed?.error || `暂存文件失败 (HTTP ${resp.status})`);
+      }
+      const f = parsed.file;
+      return {
+        token: f.token,
+        path: f.path,
+        name: f.name || file.name,
+        ext: f.ext || (file.name.includes(".") ? file.name.split(".").pop()!.toLowerCase() : ""),
+        sizeBytes: f.sizeBytes ?? file.size,
+        mimeType: f.mimeType || file.type || "application/octet-stream",
+        streamUrl: f.streamUrl,
+        addedAt: f.addedAt,
+      };
+    } catch (err) {
+      if (timedOut) {
+        throw new Error(`暂存「${file.name || "未命名文件"}」超时，请稍后重试`);
+      }
+      throw err;
+    } finally {
+      window.clearTimeout(timer);
+      signal?.removeEventListener("abort", onExternalAbort);
+    }
   };
 
   const canStreamStage = Boolean(
     nativeBackend && snapshot.manifest?.capabilities.fileStream && snapshot.endpoint,
   );
 
+  const cancelStagingFiles = useCallback(() => {
+    const controller = stageAbortRef.current;
+    stageAbortRef.current = null;
+    if (controller) {
+      controller.abort();
+    }
+    stagingFilesRef.current = false;
+    setStagingFiles(false);
+    setDropFiles([]);
+    showToast("已取消暂存", "info", 3000, "drop-relay");
+  }, [showToast]);
+
   const relayDroppedFiles = async (targetWorkshopId: string, subTab?: string) => {
-    if (stagingFiles) return;
+    if (stagingFilesRef.current || stagingFiles) return;
     const tooLargeForStage = dropFiles.find((f) => f.size > MAX_STAGE_UPLOAD_BYTES);
     if (tooLargeForStage && canStreamStage) {
       setDropFiles([]);
@@ -929,12 +1113,17 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
     }
 
     const needsStaging = canStreamStage && dropFiles.some((f) => f.size > MAX_MEMORY_RELAY_BYTES);
-    if (needsStaging) setStagingFiles(true);
+    const controller = needsStaging ? new AbortController() : null;
+    if (needsStaging && controller) {
+      stageAbortRef.current = controller;
+      stagingFilesRef.current = true;
+      setStagingFiles(true);
+    }
     try {
       const relayed = await Promise.all(
         dropFiles.map(async (file) => {
           if (file.size > MAX_MEMORY_RELAY_BYTES && canStreamStage) {
-            return stageLargeFileToBackend(file);
+            return stageLargeFileToBackend(file, controller?.signal);
           }
           return {
             name: file.name,
@@ -945,6 +1134,7 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
           };
         }),
       );
+      if (controller?.signal.aborted) return;
       setDropFiles([]);
       setPendingRelay({
         id: `drop-${Date.now()}`,
@@ -955,20 +1145,42 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
       });
       openWorkshop(targetWorkshopId);
     } catch (err) {
+      if (controller?.signal.aborted || isAbortError(err)) {
+        return;
+      }
       const msg = err instanceof Error ? err.message : String(err);
       showToast(`投递大文件失败：${msg}`, "error", 5000, "drop-relay");
     } finally {
-      if (needsStaging) setStagingFiles(false);
+      if (needsStaging && controller && stageAbortRef.current === controller) {
+        stageAbortRef.current = null;
+        stagingFilesRef.current = false;
+        setStagingFiles(false);
+      }
     }
   };
 
   const handleGlobalDrop = (dropped: File[]) => {
     if (dropped.length === 0) return;
+    if (stagingFilesRef.current || stagingFiles) {
+      showToast("正在暂存上一批文件，请稍候", "info", 3000, "drop-relay");
+      return;
+    }
     const limitBytes = canStreamStage ? MAX_STAGE_UPLOAD_BYTES : MAX_MEMORY_RELAY_BYTES;
     const limitLabel = canStreamStage ? "512 MB" : "100 MB";
     const allowed = dropped.filter((f) => f.size <= limitBytes);
     const skipped = dropped.filter((f) => f.size > limitBytes);
-    if (allowed.length > 0 && skipped.length > 0) {
+    if (allowed.length === 0) {
+      const first = skipped[0] ?? dropped[0]!;
+      const msg =
+        skipped.length > 1
+          ? `${skipped.length} 个文件均超过 ${limitLabel} 上限（如「${first.name}」），请直接前往工坊内选择本地文件`
+          : canStreamStage
+            ? `「${first.name}」超过 ${limitLabel} 暂存上限，请直接前往工坊内选择本地文件`
+            : `「${first.name}」超过 ${limitLabel}，当前模式不支持内存直传，请连接本地引擎或直接前往工坊内选择文件`;
+      showToast(msg, "warning", 5500, "drop-relay");
+      return;
+    }
+    if (skipped.length > 0) {
       // 混合拖入时保留合法文件照常弹窗，仅跳过超限项并明确提示
       setDropFiles(allowed);
       showToast(
@@ -979,8 +1191,10 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
       );
       return;
     }
-    setDropFiles(dropped);
+    setDropFiles(allowed);
   };
+
+  const effectiveEndpoint = snapshot.endpoint || lastValidEndpoint;
 
   return (
     <div
@@ -1149,16 +1363,15 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
               paused={paused}
               busyAction={busyAction}
               update={updateStatus}
-              endpointDraft={lastValidEndpoint}
+              endpointDraft={effectiveEndpoint}
               hideErrorBanner={showRemoteForm}
               pinnedIds={pinnedIds}
-              onOpenRemoteDialog={() => {
-                setRemoteError(null);
-                setEndpointDraft(snapshot.endpoint || lastValidEndpoint);
-                setTokenDraft(snapshot.sessionToken ?? "");
-                setShowRemoteForm(true);
+              onOpenRemoteDialog={() => openRemoteDialogForEndpoint()}
+              onPrimaryConnect={() => {
+                const token =
+                  snapshot.endpoint === effectiveEndpoint ? snapshot.sessionToken : undefined;
+                void connectToEndpoint(effectiveEndpoint, token, undefined, "bar");
               }}
-              onPrimaryConnect={() => void connectToEndpoint(lastValidEndpoint, undefined, undefined, "bar")}
               onConnectPreset={(ep) => {
                 void connectToEndpoint(ep, undefined, undefined, "preset");
               }}
@@ -1233,8 +1446,31 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
                           3500,
                           "workshop-notice",
                         ),
-                      onJobStatus: (count) =>
-                        setActiveJobsByWorkshop(() => (count > 0 ? { [wsId]: count } : {})),
+                      onJobStatus: (count) => {
+                        const safeCount = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+                        const activeRouteNow = activeRouteRef.current;
+                        setActiveJobsByWorkshop((prev) => {
+                          if (wsId === activeRouteNow) {
+                            if (safeCount > 0) return { [wsId]: safeCount };
+                            return Object.keys(prev).length === 0 ? prev : {};
+                          }
+                          if (activeRouteNow === "toolbox") {
+                            if (safeCount === 0) {
+                              if (!(wsId in prev)) return prev;
+                              const next = { ...prev };
+                              delete next[wsId];
+                              return next;
+                            }
+                            return prev[wsId] === safeCount ? prev : { [wsId]: safeCount };
+                          }
+                          if (safeCount === 0 && (prev[wsId] ?? 0) > 0) {
+                            const next = { ...prev };
+                            delete next[wsId];
+                            return next;
+                          }
+                          return prev;
+                        });
+                      },
                       onHostRequest: handleHostRequest,
                     }}
                   />
@@ -1252,7 +1488,8 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
         ariaLabel={`投递 ${dropFiles.length} 个文件至无界工坊`}
         clickMaskDismiss={!stagingFiles}
         onClose={() => {
-          if (!stagingFiles) setDropFiles([]);
+          if (stagingFilesRef.current) cancelStagingFiles();
+          else setDropFiles([]);
         }}
         header={
           <div className="flex items-start justify-between gap-3">
@@ -1266,10 +1503,12 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
             </div>
             <button
               type="button"
-              aria-label="关闭投递弹窗"
-              disabled={stagingFiles}
-              onClick={() => setDropFiles([])}
-              className="demo-hover-btn inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] disabled:cursor-not-allowed disabled:opacity-45"
+              aria-label={stagingFiles ? "取消上传并关闭" : "关闭投递弹窗"}
+              onClick={() => {
+                if (stagingFilesRef.current) cancelStagingFiles();
+                else setDropFiles([]);
+              }}
+              className="demo-hover-btn inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[7px]"
               style={{ color: "var(--demo-muted)" }}
             >
               <X size={15} />
@@ -1278,19 +1517,34 @@ export const DemoShellApp: React.FC<DemoShellAppProps> = ({
         }
         footer={
           <div className="flex items-center justify-end gap-2">
-            <button
-              type="button"
-              disabled={stagingFiles}
-              onClick={() => setDropFiles([])}
-              className="demo-hover-btn box-border inline-flex h-8 items-center justify-center rounded-[8px] border px-3.5 text-[12px] font-medium disabled:cursor-not-allowed disabled:opacity-45"
-              style={{
-                borderColor: "var(--demo-border)",
-                backgroundColor: "var(--demo-surface)",
-                color: "var(--demo-text)",
-              }}
-            >
-              取消
-            </button>
+            {stagingFiles ? (
+              <button
+                type="button"
+                data-testid="demo-cancel-stage-btn"
+                onClick={cancelStagingFiles}
+                className="demo-hover-btn box-border inline-flex h-8 cursor-pointer items-center justify-center rounded-[8px] border px-3.5 text-[12px] font-medium"
+                style={{
+                  borderColor: "var(--demo-danger-fg)",
+                  backgroundColor: "var(--demo-surface)",
+                  color: "var(--demo-danger-fg)",
+                }}
+              >
+                取消上传
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setDropFiles([])}
+                className="demo-hover-btn box-border inline-flex h-8 cursor-pointer items-center justify-center rounded-[8px] border px-3.5 text-[12px] font-medium"
+                style={{
+                  borderColor: "var(--demo-border)",
+                  backgroundColor: "var(--demo-surface)",
+                  color: "var(--demo-text)",
+                }}
+              >
+                取消
+              </button>
+            )}
             {isMounted && paused && (
               <button
                 type="button"

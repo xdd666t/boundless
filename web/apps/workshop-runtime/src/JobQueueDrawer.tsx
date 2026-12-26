@@ -11,6 +11,25 @@ import {
 
 const TERMINAL_STATUSES = new Set<JobRecord["status"]>(["succeeded", "failed", "cancelled"]);
 
+function mergeJobIntoList(base: readonly JobRecord[], nextJob: JobRecord): JobRecord[] {
+  const idx = base.findIndex((j) => j.id === nextJob.id);
+  if (idx < 0) return [nextJob, ...base];
+  const existing = base[idx]!;
+  if ((nextJob.updatedAt ?? 0) < (existing.updatedAt ?? 0)) {
+    return base.slice();
+  }
+  const copy = base.slice();
+  copy[idx] = nextJob;
+  return copy;
+}
+
+export interface JobQueueExternalSnapshot {
+  readonly seq: number;
+  readonly jobs: readonly JobRecord[];
+  readonly kind?: "snapshot" | "delta";
+  readonly deltaJob?: JobRecord;
+}
+
 function statusBadge(status: JobRecord["status"]) {
   switch (status) {
     case "running":
@@ -32,7 +51,7 @@ export interface JobQueueDrawerProps {
   readonly onClose: () => void;
   readonly backend: BackendClient;
   readonly nativeBackend: boolean;
-  readonly externalSnapshot?: { readonly seq: number; readonly jobs: readonly JobRecord[] } | null;
+  readonly externalSnapshot?: JobQueueExternalSnapshot | null;
   readonly disableAutoReconnectFetch?: boolean;
 }
 
@@ -46,11 +65,15 @@ export const JobQueueDrawer: React.FC<JobQueueDrawerProps> = ({
 }) => {
   const [jobs, setJobs] = useState<JobRecord[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [cancellingIds, setCancellingIds] = useState<ReadonlySet<string>>(() => new Set());
   const [clearing, setClearing] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const snapshotSeqRef = useRef(0);
+  const pendingUpdatesRef = useRef<Map<string, JobRecord>>(new Map());
+  const lastConsumedExtSeqRef = useRef(0);
+  const wasOpenRef = useRef(false);
   const unmountedRef = useRef(false);
 
   useEffect(() => {
@@ -67,21 +90,31 @@ export const JobQueueDrawer: React.FC<JobQueueDrawerProps> = ({
   const fetchSnapshot = useCallback(async () => {
     if (!nativeBackend) {
       setJobs([]);
+      setLoadError(null);
       return;
     }
     const seq = ++snapshotSeqRef.current;
     setLoading(true);
+    setLoadError(null);
     try {
       const res = (await backend.call("jobs.snapshot", {})) as unknown as {
         jobs?: JobRecord[];
       };
       if (unmountedRef.current || seq !== snapshotSeqRef.current) return;
       if (Array.isArray(res?.jobs)) {
-        setJobs(res.jobs);
+        let merged = res.jobs.slice();
+        for (const pending of pendingUpdatesRef.current.values()) {
+          merged = mergeJobIntoList(merged, pending);
+        }
+        pendingUpdatesRef.current.clear();
+        setJobs(merged);
       }
+      setLoadError(null);
     } catch (err) {
       if (unmountedRef.current || seq !== snapshotSeqRef.current) return;
-      showMoteToast(err instanceof Error ? err.message : "读取任务队列失败", { tone: "error" });
+      const msg = err instanceof Error ? err.message : "读取任务队列失败";
+      setLoadError(msg);
+      showMoteToast(msg, { tone: "error" });
     } finally {
       if (!unmountedRef.current && seq === snapshotSeqRef.current) {
         setLoading(false);
@@ -91,26 +124,35 @@ export const JobQueueDrawer: React.FC<JobQueueDrawerProps> = ({
 
   useEffect(() => {
     if (!open || !nativeBackend) {
-      if (!nativeBackend) setJobs([]);
+      if (!nativeBackend) {
+        pendingUpdatesRef.current.clear();
+        setJobs([]);
+        setLoadError(null);
+      }
       return;
     }
+    const recordPendingUpdate = (nextJob: JobRecord) => {
+      const existing = pendingUpdatesRef.current.get(nextJob.id);
+      if (!existing || (nextJob.updatedAt ?? 0) >= (existing.updatedAt ?? 0)) {
+        pendingUpdatesRef.current.set(nextJob.id, nextJob);
+      }
+    };
     void fetchSnapshot();
     const unsubUpdate = backend.subscribe("jobs.updated", (payload) => {
-      snapshotSeqRef.current += 1;
+      // 单条增量绝不自增 snapshotSeqRef，防止作废在途全量 fetchSnapshot()
       const nextJob = (payload as { job?: JobRecord } | null)?.job;
       if (!nextJob?.id) return;
-      setJobs((prev) => {
-        const idx = prev.findIndex((j) => j.id === nextJob.id);
-        if (idx < 0) return [nextJob, ...prev];
-        const copy = prev.slice();
-        copy[idx] = nextJob;
-        return copy;
-      });
+      recordPendingUpdate(nextJob);
+      setLoadError(null);
+      setJobs((prev) => mergeJobIntoList(prev, nextJob));
     });
     const unsubSnapshot = backend.subscribe("jobs.snapshot", (payload) => {
       snapshotSeqRef.current += 1;
+      pendingUpdatesRef.current.clear();
       const list = (payload as { jobs?: JobRecord[] } | null)?.jobs;
       if (Array.isArray(list)) {
+        setLoadError(null);
+        setLoading(false);
         setJobs(list);
       }
     });
@@ -123,6 +165,7 @@ export const JobQueueDrawer: React.FC<JobQueueDrawerProps> = ({
         });
     return () => {
       snapshotSeqRef.current += 1;
+      pendingUpdatesRef.current.clear();
       unsubUpdate();
       unsubSnapshot();
       unsubOpen();
@@ -130,8 +173,35 @@ export const JobQueueDrawer: React.FC<JobQueueDrawerProps> = ({
   }, [backend, disableAutoReconnectFetch, fetchSnapshot, nativeBackend, open]);
 
   useEffect(() => {
-    if (!open || !externalSnapshot) return;
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (!wasOpenRef.current) {
+      // 打开抽屉瞬间记录既有 externalSnapshot 序号，避免陈旧快照作废刚发起的 fetchSnapshot()
+      wasOpenRef.current = true;
+      if (externalSnapshot && externalSnapshot.seq > lastConsumedExtSeqRef.current) {
+        lastConsumedExtSeqRef.current = externalSnapshot.seq;
+      }
+      return;
+    }
+    if (!externalSnapshot) return;
+    if (externalSnapshot.seq <= lastConsumedExtSeqRef.current) return;
+    lastConsumedExtSeqRef.current = externalSnapshot.seq;
+    if (externalSnapshot.kind === "delta" && externalSnapshot.deltaJob) {
+      const nextJob = externalSnapshot.deltaJob;
+      const existing = pendingUpdatesRef.current.get(nextJob.id);
+      if (!existing || (nextJob.updatedAt ?? 0) >= (existing.updatedAt ?? 0)) {
+        pendingUpdatesRef.current.set(nextJob.id, nextJob);
+      }
+      setLoadError(null);
+      setJobs((prev) => mergeJobIntoList(prev, nextJob));
+      return;
+    }
     snapshotSeqRef.current += 1;
+    pendingUpdatesRef.current.clear();
+    setLoadError(null);
+    setLoading(false);
     setJobs([...externalSnapshot.jobs]);
   }, [externalSnapshot, open]);
 
@@ -175,8 +245,15 @@ export const JobQueueDrawer: React.FC<JobQueueDrawerProps> = ({
       return next;
     });
     try {
-      await backend.call("jobs.cancel", { jobId });
-      showMoteToast("已发送取消请求", { tone: "info" });
+      const res = (await backend.call("jobs.cancel", { jobId })) as unknown as {
+        cancelled?: boolean;
+      };
+      if (res?.cancelled === false) {
+        showMoteToast("任务已结束或无法取消", { tone: "info" });
+        void fetchSnapshot();
+      } else {
+        showMoteToast("已发送取消请求", { tone: "info" });
+      }
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : "取消任务失败", { tone: "error" });
     } finally {
@@ -248,6 +325,23 @@ export const JobQueueDrawer: React.FC<JobQueueDrawerProps> = ({
         >
           <Loader2 size={14} className="animate-spin" />
           <span>正在读取任务列表...</span>
+        </div>
+      ) : loadError && jobs.length === 0 ? (
+        <div
+          data-testid="job-queue-error"
+          className="flex h-full min-h-[200px] flex-col items-center justify-center gap-2.5 p-4 text-center text-xs"
+          style={{ color: "var(--mote-text-secondary)" }}
+        >
+          <XCircle size={18} style={{ color: "var(--mote-danger)" }} />
+          <span className="max-w-[300px] break-words">{loadError}</span>
+          <MoteButton
+            size="sm"
+            variant="secondary"
+            data-testid="job-queue-retry-btn"
+            onClick={() => void fetchSnapshot()}
+          >
+            重试
+          </MoteButton>
         </div>
       ) : jobs.length === 0 ? (
         <div

@@ -150,41 +150,39 @@ func (r *Runtime) InstallModel(modelID string) (jobs.JobRecord, error) {
 			URLs:     urls,
 			DestPath: tmpFile,
 			OnProgress: func(downloaded, total int64) {
+				mb := float64(downloaded) / (1024 * 1024)
 				if total > 0 {
 					pct := 10 + int(float64(downloaded)/float64(total)*72.0)
-					report(pct, "下载权重中", fmt.Sprintf("%.1f / %.1f MB", float64(downloaded)/(1024*1024), float64(total)/(1024*1024)))
+					report(pct, "下载权重中", fmt.Sprintf("%.1f / %.1f MB", mb, float64(total)/(1024*1024)))
+					return
 				}
+				report(10, "下载权重中", fmt.Sprintf("已下载 %.1f MB", mb))
 			},
 		})
 		if err != nil {
-			r.setLastError(lockKey, err.Error())
-			return "", err
+			return "", r.handleInstallErr(lockKey, ctx, err)
 		}
 
 		report(86, "安全解压与校验权重", spec.ID)
 		stageDir := filepath.Join(r.modelsRootDir(), spec.ID+".staging")
 		_ = os.RemoveAll(stageDir)
 		if mkErr := os.MkdirAll(stageDir, 0o755); mkErr != nil {
-			r.setLastError(lockKey, mkErr.Error())
-			return "", mkErr
+			return "", r.handleInstallErr(lockKey, ctx, mkErr)
 		}
 		defer func() { _ = os.RemoveAll(stageDir) }()
 
 		if err = r.extractOrStageFile(ctx, tmpFile, spec.ArchiveName, stageDir, 0o644); err != nil {
-			r.setLastError(lockKey, err.Error())
-			return "", err
+			return "", r.handleInstallErr(lockKey, ctx, err)
 		}
 
 		if findModelDirContaining(stageDir, spec.RequiredFiles) == "" {
 			err = fmt.Errorf("模型包缺少预期文件 (%v)", spec.RequiredFiles)
-			r.setLastError(lockKey, err.Error())
-			return "", err
+			return "", r.handleInstallErr(lockKey, ctx, err)
 		}
 
 		finalDir := filepath.Join(r.modelsRootDir(), spec.ID)
 		if err = swapDirAtomically(stageDir, finalDir); err != nil {
-			r.setLastError(lockKey, err.Error())
-			return "", err
+			return "", r.handleInstallErr(lockKey, ctx, err)
 		}
 		r.setLastError(lockKey, "")
 		return findModelDirContaining(finalDir, spec.RequiredFiles), nil

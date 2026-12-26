@@ -88,50 +88,67 @@ export const BoundlessWorkshopSurface: React.FC<BoundlessWorkshopSurfaceProps> =
   const handleRef = useRef<BoundlessMountedHandle | null>(null);
   const callbacksRef = useRef(callbacks);
   const onErrorRef = useRef(onError);
-  const skipInitialNavRef = useRef(true);
+  const lastSyncedNavRef = useRef<{ subTab: string | null; highlightEngineId: string | null }>({
+    subTab: null,
+    highlightEngineId: null,
+  });
   const lastJobDrawerSeqRef = useRef(0);
   const lastCloseJobDrawerSeqRef = useRef(closeJobDrawerSeq);
   const lastReconnectSeqRef = useRef(reconnectSeq);
+  const [mountError, setMountError] = React.useState<string | null>(null);
   callbacksRef.current = callbacks;
   onErrorRef.current = onError;
 
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    skipInitialNavRef.current = true;
-    const handle = mountBoundlessWorkshop(el, {
-      endpoint,
-      workshop,
-      sessionToken,
-      nativeBackend,
-      theme,
-      active,
-      hostCapabilities,
-      initialRelay: pendingRelay ?? null,
-      initialSubTab: subTab ?? null,
-      highlightEngineId: highlightEngineId ?? null,
-      readyTimeoutMs,
-      callbacks: {
-        onReady: (id) => callbacksRef.current?.onReady?.(id),
-        onError: (err, id) => {
-          onErrorRef.current?.(err, id);
-          callbacksRef.current?.onError?.(err, id);
+    setMountError(null);
+    let handle: BoundlessMountedHandle;
+    try {
+      handle = mountBoundlessWorkshop(el, {
+        endpoint,
+        workshop,
+        sessionToken,
+        nativeBackend,
+        theme,
+        active,
+        hostCapabilities,
+        initialRelay: pendingRelay ?? null,
+        initialSubTab: subTab ?? null,
+        highlightEngineId: highlightEngineId ?? null,
+        readyTimeoutMs,
+        callbacks: {
+          onReady: (id) => callbacksRef.current?.onReady?.(id),
+          onError: (err, id) => {
+            onErrorRef.current?.(err, id);
+            callbacksRef.current?.onError?.(err, id);
+          },
+          onNavigateWorkshop: (id, opts) => callbacksRef.current?.onNavigateWorkshop?.(id, opts),
+          onRelayFiles: (payload) => callbacksRef.current?.onRelayFiles?.(payload),
+          onAddToFileTray: (files, src) => callbacksRef.current?.onAddToFileTray?.(files, src),
+          onToast: (msg, tone) => callbacksRef.current?.onToast?.(msg, tone),
+          onOpenCommandPalette: () => callbacksRef.current?.onOpenCommandPalette?.(),
+          onOpenSettings: () => callbacksRef.current?.onOpenSettings?.(),
+          onJobStatus: (count) => callbacksRef.current?.onJobStatus?.(count),
+          onHostRequest: (action, params) => {
+            const fn = callbacksRef.current?.onHostRequest;
+            if (!fn) return Promise.reject(new Error("HOST_UNSUPPORTED"));
+            return fn(action, params);
+          },
         },
-        onNavigateWorkshop: (id, opts) => callbacksRef.current?.onNavigateWorkshop?.(id, opts),
-        onRelayFiles: (payload) => callbacksRef.current?.onRelayFiles?.(payload),
-        onAddToFileTray: (files, src) => callbacksRef.current?.onAddToFileTray?.(files, src),
-        onToast: (msg, tone) => callbacksRef.current?.onToast?.(msg, tone),
-        onOpenCommandPalette: () => callbacksRef.current?.onOpenCommandPalette?.(),
-        onOpenSettings: () => callbacksRef.current?.onOpenSettings?.(),
-        onJobStatus: (count) => callbacksRef.current?.onJobStatus?.(count),
-        onHostRequest: (action, params) => {
-          const fn = callbacksRef.current?.onHostRequest;
-          if (!fn) return Promise.reject(new Error("HOST_UNSUPPORTED"));
-          return fn(action, params);
-        },
-      },
-    });
+      });
+    } catch (err) {
+      const normalized = err instanceof Error ? err : new Error(String(err));
+      setMountError(normalized.message);
+      onErrorRef.current?.(normalized, workshop.id);
+      callbacksRef.current?.onError?.(normalized, workshop.id);
+      return;
+    }
     handleRef.current = handle;
+    lastSyncedNavRef.current = {
+      subTab: subTab ?? null,
+      highlightEngineId: highlightEngineId ?? null,
+    };
     return () => {
       handle.destroy();
       handleRef.current = null;
@@ -155,12 +172,20 @@ export const BoundlessWorkshopSurface: React.FC<BoundlessWorkshopSurfaceProps> =
   }, [pendingRelay, workshop.id]);
 
   useEffect(() => {
-    if (skipInitialNavRef.current) {
-      skipInitialNavRef.current = false;
+    const nextSubTab = subTab ?? null;
+    const nextHighlight = highlightEngineId ?? null;
+    if (
+      lastSyncedNavRef.current.subTab === nextSubTab &&
+      lastSyncedNavRef.current.highlightEngineId === nextHighlight
+    ) {
       return;
     }
-    if (subTab || highlightEngineId) {
-      handleRef.current?.navigateSubTab(subTab ?? undefined, highlightEngineId);
+    lastSyncedNavRef.current = {
+      subTab: nextSubTab,
+      highlightEngineId: nextHighlight,
+    };
+    if (nextSubTab || nextHighlight) {
+      handleRef.current?.navigateSubTab(nextSubTab ?? undefined, nextHighlight);
     }
   }, [subTab, highlightEngineId]);
 
@@ -190,7 +215,28 @@ export const BoundlessWorkshopSurface: React.FC<BoundlessWorkshopSurfaceProps> =
       ref={containerRef}
       data-boundless-surface={workshop.id}
       className={className}
-      style={{ width: "100%", height: "100%", overflow: "hidden" }}
-    />
+      style={{ width: "100%", height: "100%", overflow: "hidden", position: "relative" }}
+    >
+      {mountError ? (
+        <div
+          role="alert"
+          data-boundless-mount-error={workshop.id}
+          style={{
+            position: "absolute",
+            inset: 0,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: "16px",
+            textAlign: "center",
+            fontSize: "12px",
+            color: theme.resolvedDark ? "#9fb0c8" : "#4b5563",
+            backgroundColor: theme.resolvedDark ? "#0f131b" : "#f6f7f9",
+          }}
+        >
+          {mountError}
+        </div>
+      ) : null}
+    </div>
   );
 };

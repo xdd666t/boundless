@@ -141,6 +141,13 @@
   --color-danger: 251 113 133;
 }
 
+/* 明暗主题切换瞬时同帧落色：禁用过渡防止文字瞬变而背景滞后 150-180ms 产生低对比闪烁 */
+:root[data-theme-switching="true"] *,
+:root[data-theme-switching="true"] *::before,
+:root[data-theme-switching="true"] *::after {
+  transition: none !important;
+}
+
 html,
 body,
 #root {

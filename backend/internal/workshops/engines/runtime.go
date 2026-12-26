@@ -47,6 +47,7 @@ type Runtime struct {
 	githubAPIBase  string
 	exiftoolVerURL string
 	exiftoolURLTpl string
+	sevenZipFinder func() string
 	customPaths    map[string]string
 	installing     map[string]string // engineID or "model:<id>" -> jobID
 	lastErrors     map[string]string
@@ -248,8 +249,9 @@ func (r *Runtime) probeSingle(spec EngineSpec, platKey, customPath, installJobID
 		return snap
 	}
 
-	// 1. 优先检查自定义路径
+	// 1. 优先检查自定义路径（失效时保留 CustomPath 并标记 CustomPathMissing，便于前端提示与清除绑定）
 	if trimmed := strings.TrimSpace(customPath); trimmed != "" {
+		snap.CustomPath = trimmed
 		if info, err := os.Stat(trimmed); err == nil && !info.IsDir() {
 			snap.Status = "ready"
 			snap.Source = "custom_path"
@@ -257,6 +259,7 @@ func (r *Runtime) probeSingle(spec EngineSpec, platKey, customPath, installJobID
 			snap.VersionText = r.probeVersionQuick(trimmed, spec.HealthArgs)
 			return snap
 		}
+		snap.CustomPathMissing = true
 	}
 
 	// 2. 检查 Mote 托管目录

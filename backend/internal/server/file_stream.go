@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -14,11 +15,13 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const (
 	maxRegisteredLocalFiles = 512
 	maxStageUploadBytes     = 512 * 1024 * 1024 // 512 MB per staged file
+	maxStagedNameBytes      = 180
 	maxStagedFileAge        = 24 * time.Hour
 	stagedCleanupInterval   = time.Hour
 	jsonContentTypeUTF8     = "application/json; charset=utf-8"
@@ -150,7 +153,17 @@ func (r *LocalFileRegistry) RegisterPath(absPath string, baseURL string) (LocalF
 	normKey := strings.ToLower(filepath.ToSlash(abs))
 	r.mu.Lock()
 	token, exists := r.byPath[normKey]
-	if !exists {
+	if exists {
+		for i, entry := range r.order {
+			if entry.path == normKey {
+				if i != len(r.order)-1 {
+					copy(r.order[i:], r.order[i+1:])
+					r.order[len(r.order)-1] = entry
+				}
+				break
+			}
+		}
+	} else {
 		token = randomFileToken()
 		r.byToken[token] = abs
 		r.byPath[normKey] = token
@@ -237,7 +250,7 @@ func (s *IPCServer) handleStageFile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if !s.checkAuth(r) {
+	if !s.checkAuth(r, false) {
 		writeStageJSONError(w, http.StatusUnauthorized, "本地会话鉴权失败，请重新连接无界引擎")
 		return
 	}
@@ -259,10 +272,20 @@ func (s *IPCServer) handleStageFile(w http.ResponseWriter, r *http.Request) {
 	var fileName string
 	contentType := strings.ToLower(r.Header.Get("Content-Type"))
 	if strings.HasPrefix(contentType, "multipart/form-data") {
-		if err := r.ParseMultipartForm(32 << 20); err != nil {
+		if err := parseStageMultipart(w, r, maxStageUploadBytes+1024*1024); err != nil {
+			var maxBytesErr *http.MaxBytesError
+			if errors.As(err, &maxBytesErr) || strings.Contains(strings.ToLower(err.Error()), "request body too large") {
+				writeStageJSONError(w, http.StatusRequestEntityTooLarge, "单文件超出 512MB 暂存上限")
+				return
+			}
 			writeStageJSONError(w, http.StatusBadRequest, "解析上传表单失败: "+err.Error())
 			return
 		}
+		defer func() {
+			if r.MultipartForm != nil {
+				_ = r.MultipartForm.RemoveAll()
+			}
+		}()
 		mf, hdr, err := r.FormFile("file")
 		if err != nil {
 			writeStageJSONError(w, http.StatusBadRequest, "缺少 file 字段: "+err.Error())
@@ -275,7 +298,7 @@ func (s *IPCServer) handleStageFile(w http.ResponseWriter, r *http.Request) {
 		src = r.Body
 		fileName = r.Header.Get("X-File-Name")
 		if fileName != "" {
-			if decoded, err := url.PathUnescape(fileName); err == nil {
+			if decoded, err := url.PathUnescape(fileName); err == nil && utf8.ValidString(decoded) && !strings.ContainsRune(decoded, '\uFFFD') {
 				fileName = decoded
 			}
 		} else {
@@ -323,6 +346,14 @@ func (s *IPCServer) handleStageFile(w http.ResponseWriter, r *http.Request) {
 	meta.Name = safeName
 	w.Header().Set("Content-Type", jsonContentTypeUTF8)
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "file": meta})
+}
+
+func parseStageMultipart(w http.ResponseWriter, r *http.Request, limitBytes int64) error {
+	r.Body = http.MaxBytesReader(w, r.Body, limitBytes)
+	if err := r.ParseMultipartForm(32 << 20); err != nil {
+		return err
+	}
+	return nil
 }
 
 func writeStageJSONError(w http.ResponseWriter, status int, msg string) {
@@ -413,7 +444,41 @@ func sanitizeStagedName(raw string) string {
 	if cleaned == "" || strings.Trim(cleaned, ". ") == "" {
 		return "dropped-file.bin"
 	}
-	return cleaned
+	return truncateStagedNameUTF8(cleaned, maxStagedNameBytes)
+}
+
+func truncateStagedNameUTF8(name string, maxBytes int) string {
+	if len(name) <= maxBytes {
+		return name
+	}
+	ext := filepath.Ext(name)
+	if len(ext) >= maxBytes/2 || ext == name {
+		return truncateUTF8Bytes(name, maxBytes)
+	}
+	stem := strings.TrimSuffix(name, ext)
+	budget := maxBytes - len(ext)
+	if budget <= 0 {
+		return truncateUTF8Bytes(name, maxBytes)
+	}
+	truncatedStem := strings.TrimRight(truncateUTF8Bytes(stem, budget), ". ")
+	if truncatedStem == "" {
+		truncatedStem = "file"
+	}
+	return truncatedStem + ext
+}
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	out := 0
+	for i := range s {
+		if i > maxBytes {
+			break
+		}
+		out = i
+	}
+	return s[:out]
 }
 
 func randomFileToken() string {

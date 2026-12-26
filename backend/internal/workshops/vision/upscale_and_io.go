@@ -1,10 +1,13 @@
 package vision
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -119,6 +122,48 @@ func describeModelID(id, source string) UpscaleModelInfo {
 		Summary:     summary,
 		Source:      source,
 	}
+}
+
+const (
+	maxVisionImageBytes  int64 = 100 * 1024 * 1024
+	maxVisionImageDim          = 16384
+	maxVisionImagePixels int64 = 64_000_000
+)
+
+func readAndDecodeImageBounded(cleanPath string) (image.Image, string, os.FileInfo, error) {
+	info, err := os.Stat(cleanPath)
+	if err != nil || info.IsDir() {
+		return nil, "", nil, fmt.Errorf("图片文件不存在: %s", cleanPath)
+	}
+	if info.Size() > maxVisionImageBytes {
+		return nil, "", nil, fmt.Errorf("图片文件体积超出 100 MB 安全上限: %s", filepath.Base(cleanPath))
+	}
+	f, err := os.Open(cleanPath)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, maxVisionImageBytes+1))
+	if err != nil {
+		return nil, "", nil, err
+	}
+	if int64(len(raw)) > maxVisionImageBytes {
+		return nil, "", nil, fmt.Errorf("图片文件体积超出 100 MB 安全上限: %s", filepath.Base(cleanPath))
+	}
+	cfg, _, cfgErr := image.DecodeConfig(bytes.NewReader(raw))
+	if cfgErr != nil {
+		return nil, "", nil, fmt.Errorf("不支持或损坏的图片 (%s): %w", filepath.Base(cleanPath), cfgErr)
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 ||
+		cfg.Width > maxVisionImageDim || cfg.Height > maxVisionImageDim ||
+		int64(cfg.Width)*int64(cfg.Height) > maxVisionImagePixels {
+		return nil, "", nil, fmt.Errorf("图片尺寸超出安全上限 (%d×%d，单边最大 16384px 且总像素不超过 6400 万)", cfg.Width, cfg.Height)
+	}
+	img, format, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return nil, "", nil, fmt.Errorf("解码图片失败 (%s): %w", filepath.Base(cleanPath), err)
+	}
+	return img, format, info, nil
 }
 
 // DiscoverUpscaleModelInfos 扫描托管目录与可选自定义目录中成对存在的 .param/.bin 模型。
@@ -353,6 +398,9 @@ func (r *Runtime) SubmitAIUpscaleBatch(req BatchUpscaleRequest) (jobs.JobRecord,
 				return "", fmt.Errorf("AI 超分未产出有效图像 (%s)", filepath.Base(inPath))
 			}
 			finalPath := persistence.DeduplicatePath(outPath)
+			if persistence.IsSameFilePath(inPath, finalPath) {
+				return "", fmt.Errorf("输出路径不能与原图相同，避免覆盖原文件")
+			}
 			if mvErr := persistence.RenameFileAtomic(tmpOutPath, finalPath); mvErr != nil {
 				return "", fmt.Errorf("原子落盘超分结果失败: %w", mvErr)
 			}
@@ -436,6 +484,12 @@ func (r *Runtime) WriteExactPath(destPath string, data []byte) (SaveBlobResult, 
 	clean := filepath.Clean(strings.TrimSpace(destPath))
 	if clean == "" || clean == "." {
 		return SaveBlobResult{}, fmt.Errorf("目标保存路径不能为空")
+	}
+	if !filepath.IsAbs(clean) {
+		return SaveBlobResult{}, fmt.Errorf("目标保存路径必须为有效绝对路径")
+	}
+	if info, err := os.Stat(clean); err == nil && info.IsDir() {
+		return SaveBlobResult{}, fmt.Errorf("目标保存路径不能为目录: %s", clean)
 	}
 	if len(data) == 0 {
 		return SaveBlobResult{}, fmt.Errorf("写入内容为空")

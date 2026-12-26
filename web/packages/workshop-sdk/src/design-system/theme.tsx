@@ -134,10 +134,19 @@ export const MoteThemeProvider: React.FC<{
     resolvedDarkOverride !== null
       ? resolvedDarkOverride
       : themeMode === "dark" || (themeMode === "system" && systemDark);
+  const prevResolvedDarkRef = React.useRef<boolean | null>(null);
 
   useEffect(() => {
     if (typeof document === "undefined") return;
     const root = document.documentElement;
+    const prevDark = prevResolvedDarkRef.current;
+    const themeChanged = prevDark !== null && prevDark !== resolvedDark;
+    prevResolvedDarkRef.current = resolvedDark;
+    let raf1 = 0;
+    let raf2 = 0;
+    if (themeChanged) {
+      root.dataset.themeSwitching = "true";
+    }
     root.dataset.theme = resolvedDark ? "dark" : "light";
     root.classList.toggle("dark", resolvedDark);
     const hoverLightHex = adjustHexBrightness(accentColor, 0.88);
@@ -186,6 +195,27 @@ export const MoteThemeProvider: React.FC<{
     // 严格通过根字号 rem 缩放界面，严禁 :root { zoom }
     const scaledRem = (16 * Math.max(85, Math.min(130, uiScale))) / 100;
     root.style.fontSize = `${scaledRem}px`;
+
+    if (themeChanged) {
+      void root.offsetHeight;
+      if (typeof requestAnimationFrame === "function") {
+        raf1 = requestAnimationFrame(() => {
+          raf2 = requestAnimationFrame(() => {
+            delete root.dataset.themeSwitching;
+          });
+        });
+      } else {
+        delete root.dataset.themeSwitching;
+      }
+    }
+
+    return () => {
+      if (raf1 && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf1);
+      if (raf2 && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf2);
+      if (themeChanged) {
+        delete root.dataset.themeSwitching;
+      }
+    };
   }, [resolvedDark, accentColor, fontSize, uiScale]);
 
   const applyAppearance = React.useCallback(

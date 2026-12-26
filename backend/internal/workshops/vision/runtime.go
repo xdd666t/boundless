@@ -206,18 +206,9 @@ func (r *Runtime) lookup(id string) (string, bool) {
 // InspectImage 读取本地图片尺寸、编码、缩略图预览与 EXIF 元数据（有 ExifTool 时深度解析）。
 func (r *Runtime) InspectImage(ctx context.Context, imgPath string) (ImageInspectResult, error) {
 	clean := filepath.Clean(strings.TrimSpace(imgPath))
-	info, err := os.Stat(clean)
-	if err != nil || info.IsDir() {
-		return ImageInspectResult{}, fmt.Errorf("图片文件不存在: %s", clean)
-	}
-
-	raw, err := os.ReadFile(clean)
+	img, format, info, err := readAndDecodeImageBounded(clean)
 	if err != nil {
 		return ImageInspectResult{}, err
-	}
-	img, format, err := image.Decode(bytes.NewReader(raw))
-	if err != nil {
-		return ImageInspectResult{}, fmt.Errorf("解码图片失败 (%s): %w", filepath.Base(clean), err)
 	}
 	bounds := img.Bounds()
 	preview, _ := encodePreviewDataURI(img, 900)
@@ -303,17 +294,9 @@ func (r *Runtime) processOne(
 	suffix string,
 	includePreview bool,
 ) ProcessedImageItem {
-	info, err := os.Stat(inputPath)
-	if err != nil {
-		return ProcessedImageItem{InputPath: inputPath, Error: "文件不存在"}
-	}
-	raw, err := os.ReadFile(inputPath)
+	src, srcFormat, info, err := readAndDecodeImageBounded(inputPath)
 	if err != nil {
 		return ProcessedImageItem{InputPath: inputPath, Error: err.Error()}
-	}
-	src, srcFormat, err := image.Decode(bytes.NewReader(raw))
-	if err != nil {
-		return ProcessedImageItem{InputPath: inputPath, Error: "不支持或损坏的图片: " + err.Error()}
 	}
 
 	dstImg := resizeIfNeeded(src, maxW, maxH)
@@ -352,6 +335,10 @@ func (r *Runtime) processOne(
 	}
 	baseName := strings.TrimSuffix(filepath.Base(inputPath), filepath.Ext(inputPath))
 	outPath := filepath.Join(outDir, baseName+suffix+ext)
+	if persistence.IsSameFilePath(inputPath, outPath) {
+		return ProcessedImageItem{InputPath: inputPath, Error: "输出路径不能与原图相同，避免覆盖原文件"}
+	}
+	outPath = persistence.DeduplicatePath(outPath)
 	if err = persistence.AtomicWriteFile(outPath, encoded.Bytes(), 0o644); err != nil {
 		return ProcessedImageItem{InputPath: inputPath, Error: err.Error()}
 	}
@@ -402,14 +389,40 @@ func (r *Runtime) SubmitAIUpscale(req AIUpscaleRequest) (jobs.JobRecord, error) 
 		base := strings.TrimSuffix(inPath, filepath.Ext(inPath))
 		outPath = fmt.Sprintf("%s_upscale_%dx.png", base, scale)
 	}
+	outPath = filepath.Clean(outPath)
+	if persistence.IsSameFilePath(inPath, outPath) {
+		return jobs.JobRecord{}, fmt.Errorf("输出路径不能与原图相同，避免覆盖原文件")
+	}
+	outPath = persistence.DeduplicatePath(outPath)
 	model := strings.TrimSpace(req.ModelName)
 	if model == "" {
 		model = "realesrgan-x4plus"
 	}
 
 	jobRec := r.jobManager.Submit("vision.upscale", fmt.Sprintf("AI %d× 超分 · %s", scale, filepath.Base(inPath)), func(ctx context.Context, report jobs.Reporter) (string, error) {
+		targetDir := filepath.Dir(outPath)
+		if mkErr := os.MkdirAll(targetDir, 0o755); mkErr != nil {
+			return "", fmt.Errorf("创建输出目录失败: %w", mkErr)
+		}
+		outExt := strings.TrimPrefix(strings.ToLower(filepath.Ext(outPath)), ".")
+		if outExt == "" {
+			outExt = "png"
+		}
+		tmpOutFile, tmpOutErr := os.CreateTemp(targetDir, fmt.Sprintf(".mote-upscale-*.%s", outExt))
+		if tmpOutErr != nil {
+			return "", fmt.Errorf("创建超分临时输出文件失败: %w", tmpOutErr)
+		}
+		tmpOutPath := tmpOutFile.Name()
+		_ = tmpOutFile.Close()
+		cleanupTmpOut := true
+		defer func() {
+			if cleanupTmpOut {
+				_ = os.Remove(tmpOutPath)
+			}
+		}()
+
 		report(18, "初始化 Vulkan GPU 推理", model)
-		args := []string{"-i", inPath, "-o", outPath, "-s", fmt.Sprintf("%d", scale), "-n", model}
+		args := []string{"-i", inPath, "-o", tmpOutPath, "-s", fmt.Sprintf("%d", scale), "-n", model}
 		modelsDir := filepath.Join(filepath.Dir(binPath), "models")
 		if info, err := os.Stat(modelsDir); err == nil && info.IsDir() {
 			args = append(args, "-m", modelsDir)
@@ -428,7 +441,22 @@ func (r *Runtime) SubmitAIUpscale(req AIUpscaleRequest) (jobs.JobRecord, error) 
 		if err != nil {
 			return "", fmt.Errorf("AI 超分失败: %w (%s)", err, strings.TrimSpace(out))
 		}
-		return outPath, nil
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		info, statErr := os.Stat(tmpOutPath)
+		if statErr != nil || info.Size() == 0 {
+			return "", fmt.Errorf("AI 超分未产出有效图像 (%s)", filepath.Base(inPath))
+		}
+		finalPath := persistence.DeduplicatePath(outPath)
+		if persistence.IsSameFilePath(inPath, finalPath) {
+			return "", fmt.Errorf("输出路径不能与原图相同，避免覆盖原文件")
+		}
+		if mvErr := persistence.RenameFileAtomic(tmpOutPath, finalPath); mvErr != nil {
+			return "", fmt.Errorf("原子落盘超分结果失败: %w", mvErr)
+		}
+		cleanupTmpOut = false
+		return finalPath, nil
 	})
 	return jobRec, nil
 }

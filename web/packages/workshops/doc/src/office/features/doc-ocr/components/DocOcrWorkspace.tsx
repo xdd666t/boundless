@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Copy, Cpu, Play, Trash2, Zap } from "lucide-react";
-import { useAppEnvironment } from "@boundless/workshop-sdk";
+import { MoteConfirmDialog, useAppEnvironment } from "@boundless/workshop-sdk";
 import {
   createOfficeFileFromBytes,
   FileDropZone,
@@ -44,6 +44,7 @@ export const DocOcrWorkspace: React.FC<DocOcrWorkspaceProps> = ({
   const [activePageIdx, setActivePageIdx] = useState(0);
   const [selectedBlockIdx, setSelectedBlockIdx] = useState<number | null>(null);
   const [editedText, setEditedText] = useState("");
+  const [pendingFormat, setPendingFormat] = useState<"plain" | "markdown" | null>(null);
   const [copied, setCopied] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
@@ -161,6 +162,20 @@ export const DocOcrWorkspace: React.FC<DocOcrWorkspaceProps> = ({
     window.setTimeout(() => setCopied(false), 1500);
   };
 
+  const handleRequestFormatChange = useCallback(
+    (nextFmt: "plain" | "markdown") => {
+      if (nextFmt === textFormat) return;
+      const baseline = buildMergedText(pages, textFormat);
+      if (editedText !== baseline) {
+        setPendingFormat(nextFmt);
+        return;
+      }
+      setTextFormat(nextFmt);
+      setEditedText(buildMergedText(pages, nextFmt));
+    },
+    [textFormat, pages, editedText, buildMergedText],
+  );
+
   const activeBlockText =
     selectedBlockIdx !== null ? pages[activePageIdx]?.blocks[selectedBlockIdx]?.text ?? null : null;
 
@@ -185,7 +200,16 @@ export const DocOcrWorkspace: React.FC<DocOcrWorkspaceProps> = ({
           </div>
           <button
             type="button"
-            onClick={() => runtime.onOpenEngines?.("paddleocr-json")}
+            onClick={() => {
+              if (!nativeBackend) {
+                onToast(
+                  "当前为纯 Web 模式：请在桌面端宿主或壳层顶部点击「连接本地引擎 / 填写令牌」挂载本地引擎后使用离线 OCR。",
+                  "info",
+                );
+                return;
+              }
+              runtime.onOpenEngines?.("paddleocr-json");
+            }}
             className="om-btn-primary px-3.5 py-1.5 text-xs"
           >
             {nativeBackend ? "前往引擎中心一键拉取" : "连接本地引擎"}
@@ -274,7 +298,11 @@ export const DocOcrWorkspace: React.FC<DocOcrWorkspaceProps> = ({
           <ProgressBar
             value={Math.round((progress.current / Math.max(1, progress.total)) * 100)}
             label={progress.stage}
-            detail={`${progress.current}/${progress.total}`}
+            detail={
+              progress.total === 100
+                ? `${progress.current}%`
+                : `${progress.current}/${progress.total}`
+            }
             className="flex-1"
           />
           <button type="button" onClick={() => abortRef.current?.abort()} className="om-btn-secondary px-2.5 py-1 text-xs">
@@ -302,10 +330,7 @@ export const DocOcrWorkspace: React.FC<DocOcrWorkspaceProps> = ({
                   <button
                     key={fmt}
                     type="button"
-                    onClick={() => {
-                      setTextFormat(fmt);
-                      setEditedText(buildMergedText(pages, fmt));
-                    }}
+                    onClick={() => handleRequestFormatChange(fmt)}
                     className={cn(
                       "rounded-md px-2.5 py-0.5 font-semibold transition",
                       textFormat === fmt ? "bg-accent text-accent-contrast" : "text-ink-muted hover:text-ink",
@@ -348,6 +373,23 @@ export const DocOcrWorkspace: React.FC<DocOcrWorkspaceProps> = ({
           onSaved={(msg) => onToast(msg, "success")}
         />
       )}
+
+      <MoteConfirmDialog
+        open={pendingFormat !== null}
+        title="切换识别文本格式"
+        description="切换格式将用原始识别结果覆盖当前手工修改，是否继续？"
+        confirmLabel="覆盖并切换"
+        cancelLabel="保留当前修改"
+        danger
+        onCancel={() => setPendingFormat(null)}
+        onConfirm={() => {
+          if (pendingFormat) {
+            setTextFormat(pendingFormat);
+            setEditedText(buildMergedText(pages, pendingFormat));
+          }
+          setPendingFormat(null);
+        }}
+      />
     </div>
   );
 };

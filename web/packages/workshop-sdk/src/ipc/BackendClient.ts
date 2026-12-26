@@ -20,6 +20,9 @@ interface RPCResponseEnvelope<T> {
 const PURE_WEB_UNAVAILABLE_MSG = "当前为纯 Web 模式，该操作需连接本地引擎后使用";
 const SSE_BACKOFF_STEPS_MS = [1000, 2000, 4000, 8000, 10000] as const;
 const SSE_MAX_CONSECUTIVE_FAILURES = 5;
+const SSE_AUTH_PROBE_TIMEOUT_MS = 4000;
+
+export type EventStreamState = "connected" | "reconnecting" | "exhausted" | "unauthorized";
 
 export interface EventStreamOpenInfo {
   readonly isReconnect: boolean;
@@ -63,6 +66,10 @@ export class BackendClient {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private sseReconnectAttempts = 0;
   private sseExhausted = false;
+  private sseUnauthorized = false;
+  private sseGeneration = 0;
+  private sseAuthProbeInFlight: AbortController | null = null;
+  private eventStreamState: EventStreamState = "reconnecting";
   private eventStreamSuspended = false;
   private onlineListenerAttached = false;
   private hadEventStreamOpen = false;
@@ -71,6 +78,7 @@ export class BackendClient {
   private readonly topicListeners = new Map<string, Set<(payload: unknown) => void>>();
   private readonly nativeStateListeners = new Set<() => void>();
   private readonly eventStreamOpenListeners = new Set<(info: EventStreamOpenInfo) => void>();
+  private readonly eventStreamStateListeners = new Set<(state: EventStreamState) => void>();
 
   public constructor(opts?: {
     baseUrl?: string;
@@ -110,6 +118,126 @@ export class BackendClient {
     }
   }
 
+  private emitEventStreamState(state: EventStreamState): void {
+    for (const listener of this.eventStreamStateListeners) {
+      try {
+        listener(state);
+      } catch {
+        // isolate subscriber errors
+      }
+    }
+  }
+
+  private setEventStreamState(next: EventStreamState): void {
+    if (next === this.eventStreamState) return;
+    this.eventStreamState = next;
+    this.emitEventStreamState(next);
+  }
+
+  private abortAuthProbe(): void {
+    if (!this.sseAuthProbeInFlight) return;
+    const ctrl = this.sseAuthProbeInFlight;
+    this.sseAuthProbeInFlight = null;
+    ctrl.abort();
+  }
+
+  private async probeEventStreamAuth(): Promise<void> {
+    if (
+      this.closed ||
+      this.sseUnauthorized ||
+      !this.nativeBackend ||
+      !this.httpBaseUrl ||
+      this.sseAuthProbeInFlight ||
+      typeof fetch !== "function"
+    ) {
+      if (
+        !this.closed &&
+        !this.sseUnauthorized &&
+        !this.sseExhausted &&
+        this.hadEventStreamError &&
+        this.hasTopicListeners() &&
+        !this.sseAuthProbeInFlight
+      ) {
+        this.setEventStreamState("reconnecting");
+      }
+      return;
+    }
+    const gen = this.sseGeneration;
+    const controller = new AbortController();
+    this.sseAuthProbeInFlight = controller;
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, SSE_AUTH_PROBE_TIMEOUT_MS);
+    try {
+      const resp = await fetch(`${this.getHttpBaseUrl()}/api/rpc`, {
+        method: "POST",
+        headers: this.buildAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          requestId: "boundless-sse-auth-probe",
+          method: "host.status",
+          params: {},
+        }),
+        signal: controller.signal,
+      });
+      if (
+        this.closed ||
+        this.sseAuthProbeInFlight !== controller ||
+        gen !== this.sseGeneration
+      ) {
+        return;
+      }
+      let unauthorized = resp.status === 401 || resp.status === 403;
+      if (!unauthorized && typeof resp.json === "function") {
+        const envelope = (await resp.json().catch(() => null)) as RPCResponseEnvelope<unknown> | null;
+        if (envelope?.error?.code === "UNAUTHORIZED") {
+          unauthorized = true;
+        }
+      }
+      if (
+        unauthorized &&
+        !this.closed &&
+        gen === this.sseGeneration &&
+        this.sseAuthProbeInFlight === controller
+      ) {
+        this.sseUnauthorized = true;
+        this.clearReconnectTimer();
+        this.closeEventStream();
+        this.setEventStreamState("unauthorized");
+        console.warn(
+          "[boundless/sdk] SSE 会话鉴权失败 (401/403)，已关闭事件流并停止自动重试；请更新令牌后重试。",
+        );
+      } else if (
+        !this.closed &&
+        gen === this.sseGeneration &&
+        !this.sseUnauthorized &&
+        !this.sseExhausted &&
+        this.hadEventStreamError &&
+        this.hasTopicListeners()
+      ) {
+        this.setEventStreamState("reconnecting");
+      }
+    } catch {
+      if (
+        !this.closed &&
+        gen === this.sseGeneration &&
+        (timedOut || !controller.signal.aborted) &&
+        !this.sseUnauthorized &&
+        !this.sseExhausted &&
+        this.hadEventStreamError &&
+        this.hasTopicListeners()
+      ) {
+        this.setEventStreamState("reconnecting");
+      }
+    } finally {
+      clearTimeout(timer);
+      if (this.sseAuthProbeInFlight === controller) {
+        this.sseAuthProbeInFlight = null;
+      }
+    }
+  }
+
   private clearReconnectTimer(): void {
     if (this.reconnectTimer !== null) {
       clearTimeout(this.reconnectTimer);
@@ -118,7 +246,13 @@ export class BackendClient {
   }
 
   private handleBrowserOnline = (): void => {
-    if (this.closed || !this.nativeBackend || this.eventStreamSuspended || !this.hasTopicListeners()) {
+    if (
+      this.closed ||
+      !this.nativeBackend ||
+      this.eventStreamSuspended ||
+      this.sseUnauthorized ||
+      !this.hasTopicListeners()
+    ) {
       return;
     }
     if (this.sseExhausted || !this.eventSource) {
@@ -126,6 +260,7 @@ export class BackendClient {
       this.sseReconnectAttempts = 0;
       this.clearReconnectTimer();
       this.hadEventStreamError = true;
+      this.setEventStreamState("reconnecting");
       this.ensureEventStream();
     }
   };
@@ -143,11 +278,16 @@ export class BackendClient {
   }
 
   private resetEventStreamBackoff(): void {
+    this.sseGeneration += 1;
+    this.abortAuthProbe();
     this.clearReconnectTimer();
     this.sseReconnectAttempts = 0;
     this.sseExhausted = false;
+    this.sseUnauthorized = false;
     this.hadEventStreamOpen = false;
     this.hadEventStreamError = false;
+    // 静默复位内部状态，避免 close()/退订清空/停用后端时误广播虚假重连事件
+    this.eventStreamState = "reconnecting";
   }
 
   private scheduleEventStreamReconnect(): void {
@@ -155,6 +295,7 @@ export class BackendClient {
       this.closed ||
       this.eventStreamSuspended ||
       this.sseExhausted ||
+      this.sseUnauthorized ||
       !this.nativeBackend ||
       !this.hasTopicListeners()
     ) {
@@ -164,6 +305,7 @@ export class BackendClient {
     this.sseReconnectAttempts += 1;
     if (this.sseReconnectAttempts >= SSE_MAX_CONSECUTIVE_FAILURES) {
       this.sseExhausted = true;
+      this.setEventStreamState("exhausted");
       console.warn(
         `[boundless/sdk] SSE 连续重连失败 ${this.sseReconnectAttempts} 次，已暂停自动重试；等待网络恢复、后续 RPC 成功或手动重连。`,
       );
@@ -177,6 +319,7 @@ export class BackendClient {
         !this.closed &&
         !this.eventStreamSuspended &&
         !this.sseExhausted &&
+        !this.sseUnauthorized &&
         this.nativeBackend &&
         this.hasTopicListeners()
       ) {
@@ -193,17 +336,33 @@ export class BackendClient {
     return this.sseExhausted;
   }
 
+  public isEventStreamUnauthorized(): boolean {
+    return this.sseUnauthorized;
+  }
+
+  public getEventStreamState(): EventStreamState {
+    return this.eventStreamState;
+  }
+
   public setEventStreamSuspended(suspended: boolean): boolean {
     const next = Boolean(suspended);
     if (next === this.eventStreamSuspended) return false;
     this.eventStreamSuspended = next;
     if (next) {
+      this.abortAuthProbe();
       this.clearReconnectTimer();
       this.closeEventStream();
       return false;
     }
-    if (!this.closed && this.nativeBackend && this.hasTopicListeners() && !this.sseExhausted) {
+    if (
+      !this.closed &&
+      this.nativeBackend &&
+      this.hasTopicListeners() &&
+      !this.sseExhausted &&
+      !this.sseUnauthorized
+    ) {
       this.hadEventStreamError = this.hadEventStreamOpen || this.hadEventStreamError;
+      this.setEventStreamState("reconnecting");
       this.ensureEventStream();
       return this.eventSource !== null;
     }
@@ -217,7 +376,12 @@ export class BackendClient {
   }
 
   private rebuildEventStreamIfActive(): void {
-    const shouldRebuild = this.eventSource !== null || this.reconnectTimer !== null;
+    const shouldRebuild =
+      this.eventSource !== null ||
+      this.reconnectTimer !== null ||
+      this.sseUnauthorized ||
+      this.sseExhausted;
+    const prevState = this.eventStreamState;
     this.resetEventStreamBackoff();
     this.closeEventStream();
     if (
@@ -227,14 +391,20 @@ export class BackendClient {
       this.nativeBackend &&
       this.hasTopicListeners()
     ) {
+      if (prevState !== "reconnecting") {
+        this.emitEventStreamState("reconnecting");
+      }
       this.ensureEventStream();
     }
   }
 
   public reconnectEventStream(): boolean {
+    this.sseGeneration += 1;
+    this.abortAuthProbe();
     this.clearReconnectTimer();
     this.sseReconnectAttempts = 0;
     this.sseExhausted = false;
+    this.sseUnauthorized = false;
     this.hadEventStreamError = true;
     this.closeEventStream();
     if (
@@ -243,6 +413,7 @@ export class BackendClient {
       this.nativeBackend &&
       this.hasTopicListeners()
     ) {
+      this.setEventStreamState("reconnecting");
       this.ensureEventStream();
       return this.eventSource !== null;
     }
@@ -255,6 +426,15 @@ export class BackendClient {
     this.eventStreamOpenListeners.add(listener);
     return () => {
       this.eventStreamOpenListeners.delete(listener);
+    };
+  };
+
+  public subscribeEventStreamState = (
+    listener: (state: EventStreamState) => void,
+  ): (() => void) => {
+    this.eventStreamStateListeners.add(listener);
+    return () => {
+      this.eventStreamStateListeners.delete(listener);
     };
   };
 
@@ -295,7 +475,12 @@ export class BackendClient {
     this.nativeBackend = next;
     if (next) {
       this.attachOnlineListener();
-      if (!this.eventStreamSuspended && !this.sseExhausted && this.hasTopicListeners()) {
+      if (
+        !this.eventStreamSuspended &&
+        !this.sseExhausted &&
+        !this.sseUnauthorized &&
+        this.hasTopicListeners()
+      ) {
         this.ensureEventStream();
       }
     } else {
@@ -386,7 +571,7 @@ export class BackendClient {
     const f = parsed.file;
     return {
       ...f,
-      name: decodeURIComponent(f.name || file.name),
+      name: f.name || file.name,
       streamUrl: this.resolveStreamUrl(f),
     };
   }
@@ -452,11 +637,15 @@ export class BackendClient {
         envelope?.error?.message ?? `RPC 调用失败 (${method})`,
       );
     }
-    if (this.sseExhausted) {
+    if (this.sseExhausted || this.sseUnauthorized) {
       this.sseExhausted = false;
+      this.sseUnauthorized = false;
       this.sseReconnectAttempts = 0;
+      this.sseGeneration += 1;
+      this.abortAuthProbe();
       if (!this.closed && this.nativeBackend && !this.eventStreamSuspended && this.hasTopicListeners()) {
         this.hadEventStreamError = true;
+        this.setEventStreamState("reconnecting");
         this.ensureEventStream();
       }
     }
@@ -476,7 +665,7 @@ export class BackendClient {
     bucket.add(wrapped);
     if (this.nativeBackend) {
       this.attachOnlineListener();
-      if (!this.eventStreamSuspended && !this.sseExhausted) {
+      if (!this.eventStreamSuspended && !this.sseExhausted && !this.sseUnauthorized) {
         this.ensureEventStream();
       }
     }
@@ -497,6 +686,7 @@ export class BackendClient {
       this.closed ||
       this.eventStreamSuspended ||
       this.sseExhausted ||
+      this.sseUnauthorized ||
       this.eventSource ||
       !this.nativeBackend ||
       typeof window === "undefined"
@@ -506,6 +696,7 @@ export class BackendClient {
     this.attachOnlineListener();
     if (typeof EventSource !== "function") return;
     this.clearReconnectTimer();
+    this.setEventStreamState("reconnecting");
     const qs = this.sessionToken ? `?token=${encodeURIComponent(this.sessionToken)}` : "";
     const es = new EventSource(`${this.getHttpBaseUrl()}/api/events${qs}`);
     es.onopen = () => {
@@ -514,9 +705,13 @@ export class BackendClient {
         this.hadEventStreamOpen || this.hadEventStreamError || this.sseReconnectAttempts > 0;
       this.sseReconnectAttempts = 0;
       this.sseExhausted = false;
+      this.sseUnauthorized = false;
+      this.sseGeneration += 1;
+      this.abortAuthProbe();
       this.clearReconnectTimer();
       this.hadEventStreamOpen = true;
       this.hadEventStreamError = false;
+      this.setEventStreamState("connected");
       this.emitEventStreamOpen(isReconnect);
     };
     es.onmessage = (msg) => {
@@ -533,10 +728,26 @@ export class BackendClient {
       if (this.eventSource !== es) return;
       this.hadEventStreamError = true;
       if (es.readyState === EventSource.CLOSED) {
-        es.close();
-        this.eventSource = null;
+        this.closeEventStream();
         this.scheduleEventStreamReconnect();
+        void this.probeEventStreamAuth();
+        return;
       }
+      if (es.readyState === EventSource.CONNECTING) {
+        this.sseReconnectAttempts += 1;
+        if (this.sseReconnectAttempts >= SSE_MAX_CONSECUTIVE_FAILURES) {
+          this.closeEventStream();
+          this.sseExhausted = true;
+          this.setEventStreamState("exhausted");
+          console.warn(
+            `[boundless/sdk] SSE 连续连接失败 ${this.sseReconnectAttempts} 次，已暂停自动重试；等待网络恢复、后续 RPC 成功或手动重连。`,
+          );
+          return;
+        }
+        void this.probeEventStreamAuth();
+        return;
+      }
+      this.setEventStreamState("reconnecting");
     };
     this.eventSource = es;
   }
@@ -561,5 +772,6 @@ export class BackendClient {
     this.topicListeners.clear();
     this.nativeStateListeners.clear();
     this.eventStreamOpenListeners.clear();
+    this.eventStreamStateListeners.clear();
   }
 }

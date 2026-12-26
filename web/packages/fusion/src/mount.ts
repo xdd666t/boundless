@@ -222,12 +222,12 @@ export function mountBoundlessWorkshop(
     }, SKELETON_FADE_MS);
   };
 
-  const showTimeoutError = () => {
+  const showSkeletonError = (message: string, allowRetry: boolean) => {
     if (destroyed || ready) return;
-    const message = `加载「${opts.workshop.label}」超时，服务可能尚未就绪或地址不可达`;
+    clearTimers();
     spinner.style.display = "none";
     label.textContent = message;
-    retryBtn.style.display = "inline-flex";
+    retryBtn.style.display = allowRetry ? "inline-flex" : "none";
     skeleton.setAttribute("role", "alert");
     skeleton.removeAttribute("aria-hidden");
     skeleton.style.opacity = "1";
@@ -236,6 +236,12 @@ export function mountBoundlessWorkshop(
       wrapper.appendChild(skeleton);
     }
     opts.callbacks?.onError?.(new Error(message), opts.workshop.id);
+  };
+
+  const showTimeoutError = () => {
+    if (destroyed || ready) return;
+    const message = `加载「${opts.workshop.label}」超时，服务可能尚未就绪或地址不可达`;
+    showSkeletonError(message, true);
   };
 
   const armReadyTimer = () => {
@@ -260,6 +266,19 @@ export function mountBoundlessWorkshop(
 
     switch (msg.type) {
       case "boundless:ready": {
+        if (opts.sessionToken) {
+          let endpointOrigin = "";
+          try {
+            endpointOrigin = new URL(opts.endpoint).origin;
+          } catch {
+            endpointOrigin = "";
+          }
+          if (expectedOrigin !== endpointOrigin) {
+            const errMsg = "工坊入口与服务地址不同源，已拒绝发送会话令牌";
+            showSkeletonError(errMsg, false);
+            return;
+          }
+        }
         ready = true;
         const resolvedRelay = queuedRelay
           ? queuedSubTab && queuedRelay.subTab !== queuedSubTab
@@ -292,14 +311,6 @@ export function mountBoundlessWorkshop(
           },
           initTransfer,
         );
-        if (!resolvedRelay && pendingSubTab) {
-          postToIframe({
-            type: "boundless:navigate-subtab",
-            channel,
-            subTab: pendingSubTab,
-            highlightEngineId: pendingHighlight,
-          });
-        }
         if (queuedOpenJobDrawer) {
           postToIframe({
             type: "boundless:open-job-drawer",

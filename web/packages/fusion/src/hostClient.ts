@@ -62,14 +62,20 @@ async function verifyBoundlessAuth(
       throw new Error("本地引擎鉴权响应格式异常");
     }
     const parsed = (await resp.json().catch(() => null)) as {
-      ok?: boolean;
+      ok?: unknown;
       error?: { code?: string; message?: string };
     } | null;
-    if (parsed && typeof parsed === "object" && "ok" in parsed && parsed.ok === false) {
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("本地引擎鉴权响应格式异常");
+    }
+    if (parsed.ok === false) {
       if (parsed.error?.code === "UNAUTHORIZED") {
         throw new Error(AUTH_INVALID_MSG);
       }
       throw new Error(parsed.error?.message || "本地引擎鉴权校验失败");
+    }
+    if (parsed.ok !== true) {
+      throw new Error("本地引擎鉴权响应格式异常");
     }
   } finally {
     clearTimeout(timer);

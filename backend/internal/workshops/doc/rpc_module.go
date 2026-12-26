@@ -3,6 +3,10 @@ package doc
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/url"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/xdd666t/boundless/backend/internal/core/contract"
 )
@@ -14,6 +18,11 @@ func Contract() contract.FeatureContract {
 		RPCPrefixes:      []string{"doc."},
 		FrontendPkg:      "workshops/doc",
 		TraceConstPrefix: "Doc",
+		CORSHeaders: []string{
+			"X-Doc-Target-Path",
+			"X-Doc-Dir",
+			"X-Doc-File-Name",
+		},
 		Trace: &contract.TraceNamespace{
 			Prefix: "doc",
 			Defaults: map[string]string{
@@ -236,4 +245,50 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar) {
 		}
 		return r.SaveBlob(p)
 	})
+
+	reg.RegisterHTTPHandler("/api/doc/write-file", func(w http.ResponseWriter, req *http.Request) {
+		r.handleWriteFile(reg, w, req)
+	})
+}
+
+func decodeDocHeaderValue(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	unescaped, err := url.PathUnescape(trimmed)
+	if err != nil || !utf8.ValidString(unescaped) || strings.ContainsRune(unescaped, '\uFFFD') {
+		return trimmed
+	}
+	return unescaped
+}
+
+func (r *Runtime) handleWriteFile(reg contract.RPCRegistrar, w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !reg.CheckAuthHeaderOnly(req) {
+		writeDocJSONError(w, http.StatusUnauthorized, "本地会话鉴权失败，请重启应用")
+		return
+	}
+	targetPath := decodeDocHeaderValue(req.Header.Get("X-Doc-Target-Path"))
+	outputDir := decodeDocHeaderValue(req.Header.Get("X-Doc-Dir"))
+	fileName := decodeDocHeaderValue(req.Header.Get("X-Doc-File-Name"))
+	if fileName == "" {
+		fileName = strings.TrimSpace(req.URL.Query().Get("name"))
+	}
+	result, status, err := r.SaveStream(req.Body, fileName, outputDir, "", targetPath)
+	if err != nil {
+		writeDocJSONError(w, status, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": result})
+}
+
+func writeDocJSONError(w http.ResponseWriter, status int, msg string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": msg})
 }

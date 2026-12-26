@@ -455,4 +455,50 @@ describe('createMotePlatformBridge', () => {
       URL.revokeObjectURL = origRevokeObjectURL;
     }
   });
+
+  it('R4-P0-01: subscribeJobs unwraps { job, activeCount } envelope and ignores malformed payloads', () => {
+    let listener: ((payload: unknown) => void) | null = null;
+    const env = {
+      backend: {
+        isUsingNativeIPC: () => true,
+        subscribe: vi.fn((topic: string, cb: (payload: unknown) => void) => {
+          if (topic === 'jobs.updated') listener = cb;
+          return () => {
+            listener = null;
+          };
+        }),
+        call: vi.fn(),
+        fetchBinaryResponse: vi.fn(),
+      },
+      traceManager: { get: () => '', set: vi.fn() },
+    };
+    const nav = {
+      navigate: vi.fn(),
+      addToFileTray: vi.fn(),
+      relayToWorkshop: vi.fn(),
+      openCommandPalette: vi.fn(),
+    };
+
+    const { extras } = createMotePlatformBridge(env as never, nav as never);
+    const received: unknown[] = [];
+    const unsub = extras.subscribeJobs((ev) => received.push(ev));
+
+    // 真实服务端 SSE 信封 { job, activeCount }
+    listener?.({
+      job: { id: 'job-env-1', status: 'running', progress: 42, stage: 'GPU' },
+      activeCount: 1,
+    });
+    // 兼容扁平 mock 载荷
+    listener?.({ id: 'job-flat-2', status: 'succeeded', progress: 100 });
+    // 非法/缺字段载荷必须忽略
+    listener?.(null);
+    listener?.({ activeCount: 0 });
+    listener?.({ job: { progress: 10 } });
+
+    expect(received).toEqual([
+      { id: 'job-env-1', status: 'running', progress: 42, stage: 'GPU' },
+      { id: 'job-flat-2', status: 'succeeded', progress: 100 },
+    ]);
+    unsub();
+  });
 });

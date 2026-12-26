@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -82,6 +84,91 @@ func (r *Runtime) SaveBlob(req SaveDocBlobRequest) (SaveDocBlobResult, error) {
 		FileName:  filepath.Base(outPath),
 		SizeBytes: int64(len(data)),
 	}, nil
+}
+
+const maxDocWriteBytes int64 = 200 * 1024 * 1024
+
+// SaveStream 流式校验并原子写入文档二进制（上限 200 MB），避免 Base64 膨胀及大文件撞上 RPC 请求体限制。
+func (r *Runtime) SaveStream(body io.Reader, fileName, outputDir, sourcePath, exactTargetPath string) (SaveDocBlobResult, int, error) {
+	if body == nil {
+		return SaveDocBlobResult{}, http.StatusBadRequest, fmt.Errorf("导出数据为空")
+	}
+	var outPath string
+	isExact := strings.TrimSpace(exactTargetPath) != ""
+	if isExact {
+		clean := filepath.Clean(strings.TrimSpace(exactTargetPath))
+		if clean == "" || clean == "." || !filepath.IsAbs(clean) {
+			return SaveDocBlobResult{}, http.StatusBadRequest, fmt.Errorf("目标保存路径必须为有效绝对路径")
+		}
+		if info, err := os.Stat(clean); err == nil && info.IsDir() {
+			return SaveDocBlobResult{}, http.StatusBadRequest, fmt.Errorf("目标路径不能为目录: %s", clean)
+		}
+		if err := os.MkdirAll(filepath.Dir(clean), 0o755); err != nil {
+			return SaveDocBlobResult{}, http.StatusInternalServerError, fmt.Errorf("创建输出目录失败: %w", err)
+		}
+		outPath = clean
+	} else {
+		safeName := sanitizeDocName(fileName)
+		targetDir := strings.TrimSpace(outputDir)
+		if targetDir == "" && strings.TrimSpace(sourcePath) != "" {
+			srcDir := filepath.Dir(filepath.Clean(strings.TrimSpace(sourcePath)))
+			if info, statErr := os.Stat(srcDir); statErr == nil && info.IsDir() {
+				targetDir = srcDir
+			}
+		}
+		if targetDir == "" {
+			targetDir = filepath.Join(os.TempDir(), "boundless-doc-exports")
+		}
+		if err := os.MkdirAll(targetDir, 0o755); err != nil {
+			return SaveDocBlobResult{}, http.StatusInternalServerError, fmt.Errorf("创建输出目录失败: %w", err)
+		}
+		outPath = deduplicateDocPath(filepath.Join(targetDir, safeName))
+	}
+
+	tmp, err := os.CreateTemp(filepath.Dir(outPath), ".mote-doc-stream-*.tmp")
+	if err != nil {
+		return SaveDocBlobResult{}, http.StatusInternalServerError, fmt.Errorf("创建临时文件失败: %w", err)
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	written, copyErr := io.Copy(tmp, io.LimitReader(body, maxDocWriteBytes+1))
+	if copyErr != nil {
+		_ = tmp.Close()
+		return SaveDocBlobResult{}, http.StatusBadRequest, fmt.Errorf("读取写入数据失败: %w", copyErr)
+	}
+	if written > maxDocWriteBytes {
+		_ = tmp.Close()
+		return SaveDocBlobResult{}, http.StatusRequestEntityTooLarge, fmt.Errorf("单文档体积超过 200 MB 上限")
+	}
+	if written == 0 {
+		_ = tmp.Close()
+		return SaveDocBlobResult{}, http.StatusBadRequest, fmt.Errorf("导出数据为空")
+	}
+	if syncErr := tmp.Sync(); syncErr != nil {
+		_ = tmp.Close()
+		return SaveDocBlobResult{}, http.StatusInternalServerError, fmt.Errorf("刷盘临时文件失败: %w", syncErr)
+	}
+	if closeErr := tmp.Close(); closeErr != nil {
+		return SaveDocBlobResult{}, http.StatusInternalServerError, fmt.Errorf("关闭临时文件句柄失败: %w", closeErr)
+	}
+	if !isExact {
+		outPath = deduplicateDocPath(outPath)
+	}
+	if mvErr := persistence.RenameFileAtomic(tmpPath, outPath); mvErr != nil {
+		return SaveDocBlobResult{}, http.StatusInternalServerError, fmt.Errorf("原子落盘文档失败: %w", mvErr)
+	}
+	cleanup = false
+	return SaveDocBlobResult{
+		Path:      outPath,
+		FileName:  filepath.Base(outPath),
+		SizeBytes: written,
+	}, http.StatusOK, nil
 }
 
 // CompileTypstPreview 将实时编辑的 Typst 源码编译为临时 PDF 以供前端双栏预览。

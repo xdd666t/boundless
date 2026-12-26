@@ -705,4 +705,195 @@ func TestSysGeekHardeningRegressions(t *testing.T) {
 			t.Fatalf("expected early stop to kill fake_rg well before 10s sleep, elapsed=%v", elapsed)
 		}
 	})
+
+	t.Run("Round5LANConcurrentUploadAndSymlinkGuard", func(t *testing.T) {
+		lanDir := filepath.Join(dir, "lan_r5_conc")
+		outsideDir := filepath.Join(dir, "lan_r5_outside")
+		_ = os.MkdirAll(lanDir, 0o755)
+		_ = os.MkdirAll(outsideDir, 0o755)
+		secretFile := filepath.Join(outsideDir, "secret.txt")
+		_ = os.WriteFile(secretFile, []byte("top-secret"), 0o600)
+
+		st, err := rt.StartLANShare(lanDir, 0, true)
+		if err != nil || !st.Running {
+			t.Fatalf("StartLANShare failed: %v", err)
+		}
+		defer rt.StopLANShare(context.Background())
+		portPart := st.URL[strings.LastIndex(st.URL, ":"):]
+		portNum := portPart[1:strings.Index(portPart, "/")]
+		base := "http://127.0.0.1:" + portNum
+		client := &http.Client{Timeout: 5 * time.Second}
+
+		// 1. 5 并发上传同名 dup.bin，生成 5 个独立完整文件无字节交错
+		const n = 5
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+		savedNames := make(map[string]string, n)
+		errs := make([]error, 0)
+		for i := 0; i < n; i++ {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				payload := fmt.Sprintf("payload-%d-%s", idx, strings.Repeat("Z", 1024))
+				var buf bytes.Buffer
+				mw := multipart.NewWriter(&buf)
+				fw, _ := mw.CreateFormFile("file", "dup.bin")
+				_, _ = fw.Write([]byte(payload))
+				_ = mw.Close()
+				req, _ := http.NewRequest(http.MethodPost, base+"/upload?pin="+st.PinCode, &buf)
+				req.Header.Set("Content-Type", mw.FormDataContentType())
+				resp, doErr := client.Do(req)
+				if doErr != nil {
+					mu.Lock()
+					errs = append(errs, doErr)
+					mu.Unlock()
+					return
+				}
+				var up struct {
+					OK      bool   `json:"ok"`
+					SavedAs string `json:"savedAs"`
+				}
+				_ = json.NewDecoder(resp.Body).Decode(&up)
+				resp.Body.Close()
+				if resp.StatusCode != http.StatusOK || !up.OK || up.SavedAs == "" {
+					mu.Lock()
+					errs = append(errs, fmt.Errorf("upload %d bad resp status=%d json=%+v", idx, resp.StatusCode, up))
+					mu.Unlock()
+					return
+				}
+				mu.Lock()
+				savedNames[up.SavedAs] = payload
+				mu.Unlock()
+			}(i)
+		}
+		wg.Wait()
+		if len(errs) > 0 {
+			t.Fatalf("concurrent uploads failed: %v", errs)
+		}
+		if len(savedNames) != n {
+			t.Fatalf("expected %d distinct saved files, got %d: %v", n, len(savedNames), savedNames)
+		}
+		for name, want := range savedNames {
+			got, readErr := os.ReadFile(filepath.Join(lanDir, name))
+			if readErr != nil || string(got) != want {
+				t.Fatalf("file %s content corrupted: len=%d wantLen=%d err=%v", name, len(got), len(want), readErr)
+			}
+		}
+
+		// 2. escapesBaseDir 路径逃逸判定始终有效；符号链接逃逸拒绝下载（Windows 无权创建软链时诚实 Skip）
+		if !escapesBaseDir(lanDir, secretFile) {
+			t.Fatalf("expected escapesBaseDir to flag outside file")
+		}
+		linkPath := filepath.Join(lanDir, "escape_link.txt")
+		if symErr := os.Symlink(secretFile, linkPath); symErr != nil {
+			t.Logf("symlink creation skipped on this OS/privilege (%v)", symErr)
+			return
+		}
+		dlResp, dlErr := client.Get(base + "/dl/escape_link.txt?pin=" + st.PinCode)
+		if dlErr != nil {
+			t.Fatal(dlErr)
+		}
+		dlResp.Body.Close()
+		if dlResp.StatusCode != http.StatusForbidden {
+			t.Fatalf("expected 403 for symlink download, got %d", dlResp.StatusCode)
+		}
+	})
+
+	t.Run("Round5ArchiveHardLinkADSAndZipDrive", func(t *testing.T) {
+		absOut := filepath.Join(dir, "r5_arc_out")
+		parsed, _ := parse7zSLT("Path = hard.txt\nHard Link = ../secret\n\nPath = ads.txt\nAlternate Stream = +\n\nPath = big.bin\nSize = 999999999999999999999999\n\n")
+		if len(parsed) != 3 || !parsed[0].IsHardLink || !parsed[1].IsAlternateStream || !parsed[2].InvalidSize {
+			t.Fatalf("unexpected parse7zSLT output: %+v", parsed)
+		}
+		badCases := []ArchiveEntry{
+			{Path: "hard.txt", IsHardLink: true, LinkTarget: "target.txt"},
+			{Path: "ads.txt", IsAlternateStream: true},
+			{Path: "C:evil.txt"},
+			{Path: `foo.txt:stream`},
+			{Path: `..\evil.txt`},
+			{Path: "overflow.bin", InvalidSize: true},
+			{Path: "a.bin", SizeBytes: 2 * 1024 * 1024 * 1024},
+		}
+		for _, tc := range badCases {
+			if err := validate7zEntries([]ArchiveEntry{tc}, absOut, true); err == nil {
+				t.Fatalf("expected validate7zEntries to block %+v", tc)
+			}
+		}
+		if err := validate7zEntries([]ArchiveEntry{
+			{Path: "p1.bin", SizeBytes: 2 * 1024 * 1024 * 1024},
+			{Path: "p2.bin", SizeBytes: 2 * 1024 * 1024 * 1024},
+		}, absOut, true); err == nil {
+			t.Fatal("expected validate7zEntries to block cumulative > MaxExtractTotalBytes")
+		}
+
+		// 内置 ZIP 拦截盘符与反斜杠穿越
+		for _, badName := range []string{"C:evil.txt", `..\evil.txt`} {
+			zp := filepath.Join(dir, "bad_"+strings.NewReplacer(":", "_", "\\", "_", ".", "_").Replace(badName)+".zip")
+			zf, _ := os.Create(zp)
+			zw := zip.NewWriter(zf)
+			fw, _ := zw.Create(badName)
+			_, _ = fw.Write([]byte("evil"))
+			_ = zw.Close()
+			_ = zf.Close()
+			zr, _ := zip.OpenReader(zp)
+			err := extractZipEntries(zr.File, absOut, true, 1024, 10, 4096)
+			_ = zr.Close()
+			if err == nil {
+				t.Fatalf("expected extractZipEntries to block %q", badName)
+			}
+		}
+	})
+
+	t.Run("Round5DiskCleanupCancelAndJSONGrouping", func(t *testing.T) {
+		scanDir := filepath.Join(dir, "r5_scan")
+		_ = os.MkdirAll(scanDir, 0o755)
+		_ = os.WriteFile(filepath.Join(scanDir, "big.bin"), []byte("123456"), 0o600)
+
+		cancelRt := NewRuntime(paths, nil, nil)
+		cancelRt.SetBinaryResolver(func(id string) (string, bool) {
+			if id == "czkawka-cli" {
+				return filepath.Join(dir, "fake-czkawka.exe"), true
+			}
+			return "", false
+		})
+		cctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if _, err := cancelRt.ScanDiskCleanup(cctx, CleanupScanRequest{RootDir: scanDir, Mode: "big_files", MinSizeBytes: 1}); err != context.Canceled {
+			t.Fatalf("expected context.Canceled without fallback walk, got %v", err)
+		}
+
+		bigItems := parseCzkawkaGenericJSON([]byte(`{"meta":{"ver":1},"files":[{"path":"a.bin","size":100},{"path":"b.bin","size":50}]}`), "big_files")
+		if len(bigItems) != 2 || bigItems[0].GroupID != "" || bigItems[1].GroupID != "" {
+			t.Fatalf("expected empty GroupID for big_files, got %+v", bigItems)
+		}
+		dupItems := parseCzkawkaGenericJSON([]byte(`{"meta":{"ver":1},"hash1":[{"path":"x.bin","size":10},{"path":"y.bin","size":10}]}`), "duplicates")
+		if len(dupItems) != 2 || dupItems[0].GroupID == "" || dupItems[0].GroupID != dupItems[1].GroupID {
+			t.Fatalf("expected single shared GroupID for duplicate file slice, got %+v", dupItems)
+		}
+
+		// 取消时 scanBigFilesBuiltin / scanEmptyDirsBuiltin 必须返回 context.Canceled，不得返回半截结果
+		if _, err := scanBigFilesBuiltin(cctx, scanDir, 1, time.Now()); err != context.Canceled {
+			t.Fatalf("expected scanBigFilesBuiltin to return context.Canceled, got %v", err)
+		}
+		if _, err := scanEmptyDirsBuiltin(cctx, scanDir, time.Now()); err != context.Canceled {
+			t.Fatalf("expected scanEmptyDirsBuiltin to return context.Canceled, got %v", err)
+		}
+
+		// extractZipEntries 必须显式拒绝 ZIP 符号链接条目
+		symZip := filepath.Join(dir, "symlink.zip")
+		sf, _ := os.Create(symZip)
+		szw := zip.NewWriter(sf)
+		hdr := &zip.FileHeader{Name: "link.txt", Method: zip.Store}
+		hdr.SetMode(os.ModeSymlink | 0o777)
+		sw, _ := szw.CreateHeader(hdr)
+		_, _ = sw.Write([]byte("../secret"))
+		_ = szw.Close()
+		_ = sf.Close()
+		szr, _ := zip.OpenReader(symZip)
+		symErr := extractZipEntries(szr.File, filepath.Join(dir, "sym_out"), true, 1024, 10, 4096)
+		_ = szr.Close()
+		if symErr == nil || !strings.Contains(symErr.Error(), "符号链接") {
+			t.Fatalf("expected extractZipEntries to reject symlink entry, got %v", symErr)
+		}
+	})
 }

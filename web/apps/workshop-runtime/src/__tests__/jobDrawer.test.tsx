@@ -236,4 +236,232 @@ describe("JobQueueDrawer", () => {
       expect(callsAfter).toBe(callsBefore + 1);
     });
   });
+
+  it("R2-P0-01: 打开抽屉时陈旧 externalSnapshot 不作废在途 fetchSnapshot()；支持 loadError 重试与 cancelled:false 刷新", async () => {
+    const staleJob: JobRecord = {
+      id: "job-stale",
+      kind: "engine.install",
+      title: "陈旧任务",
+      status: "running",
+      progress: 10,
+      stage: "排队中",
+      detail: "",
+      outputPath: "",
+      errorMessage: "",
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const freshJob: JobRecord = {
+      id: "job-fresh",
+      kind: "engine.install",
+      title: "最新任务",
+      status: "running",
+      progress: 80,
+      stage: "校验中",
+      detail: "",
+      outputPath: "",
+      errorMessage: "",
+      createdAt: 2,
+      updatedAt: 2,
+    };
+
+    let mode: "deferred" | "fail" | "ok" = "deferred";
+    let resolveDeferred!: (val: { jobs: JobRecord[]; activeCount: number }) => void;
+    const listeners = new Map<string, Set<(payload: unknown) => void>>();
+    const call = vi.fn(async (method: string) => {
+      if (method === "jobs.snapshot") {
+        if (mode === "deferred") {
+          return new Promise((resolve) => {
+            resolveDeferred = resolve;
+          });
+        }
+        if (mode === "fail") {
+          throw new Error("模拟读取失败");
+        }
+        return { jobs: [freshJob], activeCount: 1 };
+      }
+      if (method === "jobs.cancel") {
+        return { cancelled: false };
+      }
+      return {};
+    });
+    const subscribe = vi.fn((topic: string, cb: (payload: unknown) => void) => {
+      let set = listeners.get(topic);
+      if (!set) {
+        set = new Set();
+        listeners.set(topic, set);
+      }
+      set.add(cb);
+      return () => set?.delete(cb);
+    });
+    const backend = {
+      call,
+      subscribe,
+      subscribeEventStreamOpen: vi.fn(() => () => {}),
+    } as unknown as BackendClient;
+
+    // 1. 打开抽屉时带着旧 externalSnapshot(seq:1) -> 不得作废刚发出的 fetchSnapshot()
+    const { rerender } = render(
+      <MoteThemeProvider>
+        <MoteOverlayProvider>
+          <JobQueueDrawer
+            open
+            onClose={vi.fn()}
+            backend={backend}
+            nativeBackend
+            externalSnapshot={{ seq: 1, jobs: [staleJob] }}
+            disableAutoReconnectFetch
+          />
+        </MoteOverlayProvider>
+      </MoteThemeProvider>,
+    );
+
+    await act(async () => {
+      resolveDeferred({ jobs: [freshJob], activeCount: 1 });
+    });
+    expect(await screen.findByTestId("job-item-job-fresh")).toBeTruthy();
+    expect(screen.queryByTestId("job-item-job-stale")).toBeNull();
+
+    // 2. 打开状态下收到严格更大 seq:2 的 externalSnapshot -> 立即更新
+    rerender(
+      <MoteThemeProvider>
+        <MoteOverlayProvider>
+          <JobQueueDrawer
+            open
+            onClose={vi.fn()}
+            backend={backend}
+            nativeBackend
+            externalSnapshot={{ seq: 2, jobs: [{ ...freshJob, progress: 95 }] }}
+            disableAutoReconnectFetch
+          />
+        </MoteOverlayProvider>
+      </MoteThemeProvider>,
+    );
+    expect(screen.getByTestId("job-item-job-fresh").textContent).toContain("95%");
+
+    // 3. jobs.cancel 返回 cancelled: false -> 提示「任务已结束或无法取消」并立即刷新快照
+    mode = "ok";
+    const snapBeforeCancel = call.mock.calls.filter((c) => c[0] === "jobs.snapshot").length;
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    await waitFor(() => {
+      expect(document.body.textContent).toContain("任务已结束或无法取消");
+      expect(call.mock.calls.filter((c) => c[0] === "jobs.snapshot").length).toBe(
+        snapBeforeCancel + 1,
+      );
+    });
+
+    // 4. 读取失败且列表为空 -> 展示明确错误态 + 「重试」按钮，点击后恢复
+    cleanup();
+    mode = "fail";
+    render(
+      <MoteThemeProvider>
+        <MoteOverlayProvider>
+          <JobQueueDrawer
+            open
+            onClose={vi.fn()}
+            backend={backend}
+            nativeBackend
+            disableAutoReconnectFetch
+          />
+        </MoteOverlayProvider>
+      </MoteThemeProvider>,
+    );
+    expect(await screen.findByTestId("job-queue-error")).toBeTruthy();
+    expect(screen.getByTestId("job-queue-error").textContent).toContain("模拟读取失败");
+    expect(screen.queryByText("当前暂无后台任务")).toBeNull();
+
+    mode = "ok";
+    fireEvent.click(screen.getByTestId("job-queue-retry-btn"));
+    expect(await screen.findByTestId("job-item-job-fresh")).toBeTruthy();
+  });
+
+  it("R2-REWORK-P1-01: fetchSnapshot() 在途时收到单条 jobs.updated(J5) 与 delta externalSnapshot 不作废全量快照且不卡死 loading", async () => {
+    const mkJob = (id: string, title: string, progress: number, updatedAt: number): JobRecord => ({
+      id,
+      kind: "engine.install",
+      title,
+      status: "running",
+      progress,
+      stage: "下载中",
+      detail: "",
+      outputPath: "",
+      errorMessage: "",
+      createdAt: 1,
+      updatedAt,
+    });
+    const j1 = mkJob("j1", "任务1", 10, 100);
+    const j2 = mkJob("j2", "任务2", 20, 100);
+    const j5Old = mkJob("j5", "任务5", 30, 100);
+    const j5New = mkJob("j5", "任务5", 88, 200);
+    const j5Delta = mkJob("j5", "任务5", 92, 250);
+
+    let resolveSnap!: (val: { jobs: JobRecord[]; activeCount: number }) => void;
+    const listeners = new Map<string, Set<(payload: unknown) => void>>();
+    const backend = {
+      call: vi.fn(
+        () =>
+          new Promise((resolve) => {
+            resolveSnap = resolve;
+          }),
+      ),
+      subscribe: vi.fn((topic: string, cb: (payload: unknown) => void) => {
+        let set = listeners.get(topic);
+        if (!set) {
+          set = new Set();
+          listeners.set(topic, set);
+        }
+        set.add(cb);
+        return () => set?.delete(cb);
+      }),
+      subscribeEventStreamOpen: vi.fn(() => () => {}),
+    } as unknown as BackendClient;
+
+    const { rerender } = render(
+      <MoteThemeProvider>
+        <MoteOverlayProvider>
+          <JobQueueDrawer
+            open
+            onClose={vi.fn()}
+            backend={backend}
+            nativeBackend
+            externalSnapshot={{ seq: 1, jobs: [], kind: "snapshot" }}
+            disableAutoReconnectFetch
+          />
+        </MoteOverlayProvider>
+      </MoteThemeProvider>,
+    );
+
+    // 1. fetchSnapshot() 尚在途中 -> 收到单条 jobs.updated(j5New)
+    act(() => {
+      listeners.get("jobs.updated")?.forEach((cb) => cb({ job: j5New, activeCount: 1 }));
+    });
+    expect(await screen.findByTestId("job-item-j5")).toBeTruthy();
+    expect(screen.getByTestId("job-item-j5").textContent).toContain("88%");
+
+    // 2. 同时收到 delta externalSnapshot(j5Delta) 也不得作废在途 fetchSnapshot()
+    rerender(
+      <MoteThemeProvider>
+        <MoteOverlayProvider>
+          <JobQueueDrawer
+            open
+            onClose={vi.fn()}
+            backend={backend}
+            nativeBackend
+            externalSnapshot={{ seq: 2, jobs: [j5Delta], kind: "delta", deltaJob: j5Delta }}
+            disableAutoReconnectFetch
+          />
+        </MoteOverlayProvider>
+      </MoteThemeProvider>,
+    );
+    expect(screen.getByTestId("job-item-j5").textContent).toContain("92%");
+
+    // 3. 在途 fetchSnapshot() 返回旧全量 [j1, j2, j5Old] -> 保留 j1/j2 并合并保留较新的 j5Delta(92%)
+    await act(async () => {
+      resolveSnap({ jobs: [j1, j2, j5Old], activeCount: 3 });
+    });
+    expect(await screen.findByTestId("job-item-j1")).toBeTruthy();
+    expect(screen.getByTestId("job-item-j2")).toBeTruthy();
+    expect(screen.getByTestId("job-item-j5").textContent).toContain("92%");
+    expect(screen.queryByText("正在读取任务列表...")).toBeNull();
+  });
 });

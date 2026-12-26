@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Activity, Check, Cpu, Download, FolderOpen, Globe, ListVideo } from "lucide-react";
 import { useAppEnvironment, useTraceBool, useTraceState, useTraceString } from "@boundless/workshop-sdk";
 import { MediaTraceKeys } from "./generated/traceKeys";
@@ -28,9 +28,10 @@ const normalizeFormatFilter = (raw: string): "video" | "audio" => (raw === "audi
 
 export const YtdlpStudioTab: React.FC<{
   readonly nativeBackend?: boolean;
+  readonly authRequired?: boolean;
   readonly avail: MediaAvailability;
   readonly initialUrl?: string;
-}> = ({ nativeBackend = true, avail, initialUrl }) => {
+}> = ({ nativeBackend = true, authRequired = false, avail, initialUrl }) => {
   const env = useAppEnvironment();
   const nav = useMoteNavigation();
 
@@ -46,6 +47,7 @@ export const YtdlpStudioTab: React.FC<{
   const [probing, setProbing] = useState(false);
   const [probe, setProbe] = useState<YTDLPProbe | null>(null);
   const [thumbBroken, setThumbBroken] = useState(false);
+  const probeSeqRef = useRef(0);
   const [formatFilter, setFormatFilter] = useTraceState<"video" | "audio">(
     MediaTraceKeys.mediaYtdlpFormatFilter,
     normalizeFormatFilter,
@@ -55,15 +57,26 @@ export const YtdlpStudioTab: React.FC<{
 
   useEffect(() => {
     if (initialUrl && initialUrl !== url) {
+      probeSeqRef.current += 1;
       setUrl(initialUrl);
+      setProbe(null);
       setSelectedFormatId("");
+      setSelectedEntries(new Set());
+      setThumbBroken(false);
+      setProbing(false);
     }
   }, [initialUrl]);
 
   const handleUrlChange = (nextUrl: string) => {
     setUrl(nextUrl);
-    if (probe && nextUrl.trim() !== probe.url) {
+    const trimmed = nextUrl.trim();
+    if (trimmed === "" || trimmed !== probe?.url) {
+      probeSeqRef.current += 1;
+      setProbe(null);
       setSelectedFormatId("");
+      setSelectedEntries(new Set());
+      setThumbBroken(false);
+      setProbing(false);
     }
   };
 
@@ -72,6 +85,7 @@ export const YtdlpStudioTab: React.FC<{
       showMoteToast("请输入视频或播放列表链接");
       return;
     }
+    const reqSeq = ++probeSeqRef.current;
     setProbing(true);
     setThumbBroken(false);
     try {
@@ -80,15 +94,17 @@ export const YtdlpStudioTab: React.FC<{
         cookiesBrowser,
         proxyUrl: proxyUrl.trim(),
       })) as unknown as YTDLPProbe;
+      if (reqSeq !== probeSeqRef.current) return;
       setProbe(res);
       setSelectedFormatId("");
       setSelectedEntries(new Set((res.playlistEntries ?? []).slice(0, 10).map((e) => e.index)));
       showMoteToast(`解析成功：${res.title || "视频信息"} (${res.formats?.length ?? 0} 种可用流)`);
     } catch (err) {
+      if (reqSeq !== probeSeqRef.current) return;
       showMoteToast(err instanceof Error ? err.message : String(err));
       setProbe(null);
     } finally {
-      setProbing(false);
+      if (reqSeq === probeSeqRef.current) setProbing(false);
     }
   };
 
@@ -245,7 +261,7 @@ export const YtdlpStudioTab: React.FC<{
                 icon={<Cpu size={13} />}
                 onClick={() => nav.navigate(MainRouteIds.engines, { highlightEngineId: "yt-dlp" })}
               >
-                未连接本地引擎
+                {authRequired ? "本地引擎已启用令牌鉴权" : "未连接本地引擎"}
               </MoteButton>
             ) : !avail.ytdlpReady ? (
               <MoteButton

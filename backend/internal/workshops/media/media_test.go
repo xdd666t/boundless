@@ -1,12 +1,15 @@
 package media
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/xdd666t/boundless/backend/internal/core/jobs"
 )
@@ -502,5 +505,93 @@ func TestFFmpegTempCommitAndBatchErrorSummary(t *testing.T) {
 	batchErr := formatBatchTranscodeError(2, 5, "bad.mp4", fmt.Errorf("exit status 1"), "codec error")
 	if !strings.Contains(batchErr.Error(), "已完成 2/5 个") || !strings.Contains(batchErr.Error(), "bad.mp4") {
 		t.Fatalf("unexpected batch error message: %v", batchErr)
+	}
+}
+
+func TestRound5SherpaPairDedupWavDurationAndFFmpegRuneTrim(t *testing.T) {
+	dir := t.TempDir()
+
+	// 1. ExportTranscript 默认防覆写既有字幕
+	existingSRT := filepath.Join(dir, "demo_edited.srt")
+	_ = os.WriteFile(existingSRT, []byte("original-srt"), 0o600)
+	exported, err := ExportTranscript(existingSRT, "srt", []TranscriptSegment{
+		{Index: 1, StartSec: 0, EndSec: 1.5, Text: "新字幕"},
+	})
+	if err != nil || exported == existingSRT {
+		t.Fatalf("expected deduplicated ExportTranscript path, got %q err=%v", exported, err)
+	}
+	origBytes, _ := os.ReadFile(existingSRT)
+	if string(origBytes) != "original-srt" {
+		t.Fatalf("existing SRT was overwritten: %q", origBytes)
+	}
+
+	// 2. deduplicateTranscriptPair 确保 .srt 与 .transcript.json 成对同步递增
+	base := filepath.Join(dir, "talk")
+	_ = os.WriteFile(base+".srt", []byte("1"), 0o600)
+	_ = os.WriteFile(base+"_1.transcript.json", []byte("{}"), 0o600)
+	srtOut, jsonOut := deduplicateTranscriptPair(base)
+	if !strings.HasSuffix(srtOut, "talk_2.srt") || !strings.HasSuffix(jsonOut, "talk_2.transcript.json") {
+		t.Fatalf("expected paired _2 names, got srt=%s json=%s", srtOut, jsonOut)
+	}
+
+	// 3. 标准 44.1kHz 立体声 16-bit WAV 头解析（byteRate=176400, 2.0s）
+	var wav bytes.Buffer
+	dataLen := uint32(176400 * 2)
+	wav.WriteString("RIFF")
+	_ = binary.Write(&wav, binary.LittleEndian, uint32(36+dataLen))
+	wav.WriteString("WAVE")
+	wav.WriteString("fmt ")
+	_ = binary.Write(&wav, binary.LittleEndian, uint32(16)) // PCM fmt chunk size
+	_ = binary.Write(&wav, binary.LittleEndian, uint16(1))  // PCM format
+	_ = binary.Write(&wav, binary.LittleEndian, uint16(2))  // stereo
+	_ = binary.Write(&wav, binary.LittleEndian, uint32(44100))
+	_ = binary.Write(&wav, binary.LittleEndian, uint32(176400))
+	_ = binary.Write(&wav, binary.LittleEndian, uint16(4))
+	_ = binary.Write(&wav, binary.LittleEndian, uint16(16))
+	wav.WriteString("data")
+	_ = binary.Write(&wav, binary.LittleEndian, dataLen)
+	wav.Write(make([]byte, dataLen))
+	stereoWav := filepath.Join(dir, "stereo44k.wav")
+	if err = os.WriteFile(stereoWav, wav.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if dur := pcm16kMonoWavDurationSec(stereoWav, 25); dur != 2.0 {
+		t.Fatalf("expected 2.0s for 44.1kHz stereo WAV, got %v", dur)
+	}
+
+	// 3b. 0xFFFFFFFF 流式占位 data 块长度必须钳制到物理剩余字节，绝不算成 37 小时
+	var streamWav bytes.Buffer
+	streamWav.WriteString("RIFF")
+	_ = binary.Write(&streamWav, binary.LittleEndian, uint32(0xFFFFFFFF))
+	streamWav.WriteString("WAVE")
+	streamWav.WriteString("fmt ")
+	_ = binary.Write(&streamWav, binary.LittleEndian, uint32(16))
+	_ = binary.Write(&streamWav, binary.LittleEndian, uint16(1))
+	_ = binary.Write(&streamWav, binary.LittleEndian, uint16(2))
+	_ = binary.Write(&streamWav, binary.LittleEndian, uint32(44100))
+	_ = binary.Write(&streamWav, binary.LittleEndian, uint32(176400))
+	_ = binary.Write(&streamWav, binary.LittleEndian, uint16(4))
+	_ = binary.Write(&streamWav, binary.LittleEndian, uint16(16))
+	streamWav.WriteString("data")
+	_ = binary.Write(&streamWav, binary.LittleEndian, uint32(0xFFFFFFFF))
+	streamWav.Write(make([]byte, 176400)) // 实际仅 1.0s
+	streamPath := filepath.Join(dir, "streaming_placeholder.wav")
+	if err = os.WriteFile(streamPath, streamWav.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if dur := pcm16kMonoWavDurationSec(streamPath, 25); dur != 1.0 {
+		t.Fatalf("expected clamped 1.0s for 0xFFFFFFFF data WAV, got %v", dur)
+	}
+
+	// 4. prepareFFmpegTempPath 按 Rune 安全截断中文/Emoji，保证有效 UTF-8
+	longName := filepath.Join(dir, strings.Repeat("中文🎬测试", 15)+".mp4")
+	tmpPath := prepareFFmpegTempPath(longName)
+	if !utf8.ValidString(tmpPath) {
+		t.Fatalf("temp path contains invalid UTF-8: %q", tmpPath)
+	}
+	tmpBase := strings.TrimPrefix(filepath.Base(tmpPath), ".")
+	stem := strings.SplitN(tmpBase, ".", 2)[0]
+	if len([]rune(stem)) > 32 {
+		t.Fatalf("expected truncated stem <= 32 runes, got %d (%q)", len([]rune(stem)), stem)
 	}
 }

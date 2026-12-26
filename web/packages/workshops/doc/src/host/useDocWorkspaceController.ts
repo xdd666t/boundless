@@ -58,6 +58,7 @@ export function useDocWorkspaceController() {
   );
 
   const loadedGlobalTokensRef = useRef<Set<string>>(new Set());
+  const loadingGlobalTokensRef = useRef<Set<string>>(new Set());
 
   const availQuery = useAvailabilityQuery("doc.availability", {
     enabled: nav.activeRoute === DOC_ROUTE_ID,
@@ -75,25 +76,39 @@ export function useDocWorkspaceController() {
   const avail = availQuery.data ?? DEFAULT_DOC_AVAILABILITY;
 
   useEffect(() => {
-    const pendingRefs = nav.fileTray.filter((f) => !loadedGlobalTokensRef.current.has(f.token));
+    const pendingRefs = nav.fileTray.filter(
+      (f) =>
+        !loadedGlobalTokensRef.current.has(f.token) &&
+        !loadingGlobalTokensRef.current.has(f.token),
+    );
     if (pendingRefs.length === 0) return;
-    for (const ref of pendingRefs) loadedGlobalTokensRef.current.add(ref.token);
+    for (const ref of pendingRefs) loadingGlobalTokensRef.current.add(ref.token);
     void Promise.all(
       pendingRefs.map(async (ref) => {
         try {
           const bytes = await readLocalFileRefToBytes(env, ref);
-          return createOfficeFileFromBytes({
-            name: ref.name,
-            bytes,
-            localPath: ref.path,
-            sourceLabel: ref.sourceLabel ?? "全局暂存箱",
-          });
+          return {
+            token: ref.token,
+            item: createOfficeFileFromBytes({
+              name: ref.name,
+              bytes,
+              localPath: ref.path,
+              sourceLabel: ref.sourceLabel ?? "全局暂存箱",
+            }),
+          };
         } catch {
           return null;
+        } finally {
+          loadingGlobalTokensRef.current.delete(ref.token);
         }
       }),
-    ).then((items) => {
-      const valid = items.filter((x): x is OfficeFileItem => x !== null);
+    ).then((results) => {
+      const valid: OfficeFileItem[] = [];
+      for (const r of results) {
+        if (!r) continue;
+        loadedGlobalTokensRef.current.add(r.token);
+        valid.push(r.item);
+      }
       if (valid.length > 0) docStore.getState().prependLocalTrayItems(valid);
     });
   }, [nav.fileTray, env, docStore]);
@@ -122,7 +137,7 @@ export function useDocWorkspaceController() {
       selectTool(targetTool);
       return;
     }
-    void Promise.all(
+    void Promise.allSettled(
       relay.files.map(async (ref) => {
         const bytes = await readLocalFileRefToBytes(env, ref);
         return createOfficeFileFromBytes({
@@ -132,45 +147,56 @@ export function useDocWorkspaceController() {
           sourceLabel: relay.sourceLabel ?? "全局投递",
         });
       }),
-    )
-      .then((items) => {
-        const toolDef = getToolById(targetTool);
-        const accepted = items.filter((item) => doesToolAcceptFile(toolDef, item.name));
-        const rejected = items.filter((item) => !doesToolAcceptFile(toolDef, item.name));
-        if (accepted.length > 0) {
-          sendFilesToTool(targetTool, accepted, relay.sourceLabel);
-          if (rejected.length > 0) {
-            showMoteToast(
-              formatRejectedFilesNotice(toolDef.shortName, rejected.map((r) => r.name)),
-              { tone: "warning" },
-            );
-          }
-          return;
+    ).then((settled) => {
+      const items: OfficeFileItem[] = [];
+      let failedCount = 0;
+      for (const res of settled) {
+        if (res.status === "fulfilled") items.push(res.value);
+        else failedCount += 1;
+      }
+      if (failedCount > 0) {
+        showMoteToast(`已跳过 ${failedCount} 个无法读取的文件`, { tone: "warning" });
+      }
+      if (items.length === 0) {
+        selectTool(targetTool);
+        return;
+      }
+      const toolDef = getToolById(targetTool);
+      const accepted = items.filter((item) => doesToolAcceptFile(toolDef, item.name));
+      const rejected = items.filter((item) => !doesToolAcceptFile(toolDef, item.name));
+      if (accepted.length > 0) {
+        sendFilesToTool(targetTool, accepted, relay.sourceLabel);
+        if (rejected.length > 0) {
+          showMoteToast(
+            formatRejectedFilesNotice(toolDef.shortName, rejected.map((r) => r.name)),
+            { tone: "warning" },
+          );
         }
-        const firstExt = items[0]?.extension;
-        const fallback = firstExt ? getCompatibleToolsForExtension(firstExt, targetTool)[0] : undefined;
-        if (fallback) {
-          const fallbackAccepted = items.filter((item) => doesToolAcceptFile(fallback, item.name));
-          const fallbackRejected = items.filter((item) => !doesToolAcceptFile(fallback, item.name));
-          sendFilesToTool(fallback.id, fallbackAccepted, relay.sourceLabel);
-          if (fallbackRejected.length > 0) {
-            showMoteToast(
-              formatRejectedFilesNotice(fallback.shortName, fallbackRejected.map((r) => r.name)),
-              { tone: "warning" },
-            );
-          } else {
-            showMoteToast(`已自动转入「${fallback.shortName}」处理 ${fallbackAccepted.length} 个文件`, {
-              tone: "info",
-            });
-          }
-          return;
+        return;
+      }
+      const firstExt = items[0]?.extension;
+      const fallback = firstExt ? getCompatibleToolsForExtension(firstExt, targetTool)[0] : undefined;
+      if (fallback) {
+        const fallbackAccepted = items.filter((item) => doesToolAcceptFile(fallback, item.name));
+        const fallbackRejected = items.filter((item) => !doesToolAcceptFile(fallback, item.name));
+        sendFilesToTool(fallback.id, fallbackAccepted, relay.sourceLabel);
+        if (fallbackRejected.length > 0) {
+          showMoteToast(
+            formatRejectedFilesNotice(fallback.shortName, fallbackRejected.map((r) => r.name)),
+            { tone: "warning" },
+          );
+        } else {
+          showMoteToast(`已自动转入「${fallback.shortName}」处理 ${fallbackAccepted.length} 个文件`, {
+            tone: "info",
+          });
         }
-        showMoteToast(
-          formatRejectedFilesNotice(toolDef.shortName, items.map((r) => r.name)),
-          { tone: "warning" },
-        );
-      })
-      .catch((err) => showMoteToast(err instanceof Error ? err.message : "读取投递文件失败"));
+        return;
+      }
+      showMoteToast(
+        formatRejectedFilesNotice(toolDef.shortName, items.map((r) => r.name)),
+        { tone: "warning" },
+      );
+    });
   }, [nav, nav.pendingRelay, env, selectTool, sendFilesToTool]);
 
   const stageItemsToRefs = useCallback(

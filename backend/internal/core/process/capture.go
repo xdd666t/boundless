@@ -81,6 +81,8 @@ func RunCaptured(ctx context.Context, opts CaptureOptions) (CaptureResult, error
 				overflowErr = fmt.Errorf("子进程 %s 输出超过上限 %d 字节", opts.Name, limit)
 			}
 			readErrMu.Unlock()
+			// 排空管道剩余输出，防止子进程写满 OS 管道缓冲后永久死锁
+			_, _ = io.Copy(io.Discard, r)
 		}
 	}
 	go readBounded(stdoutPipe, &stdoutBuf)

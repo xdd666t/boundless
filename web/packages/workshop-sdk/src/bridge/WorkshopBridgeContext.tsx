@@ -75,6 +75,7 @@ export const WorkshopBridgeProvider: React.FC<WorkshopBridgeProviderProps> = ({
   const pendingRelayRef = useRef<BoundlessRelayPayload | null>(null);
   const parentOriginRef = useRef<string>("*");
   const reqSeqRef = useRef(0);
+  const navSeqRef = useRef(0);
   const pendingRequestsRef = useRef(
     new Map<string, { resolve: (val: unknown) => void; reject: (err: Error) => void }>(),
   );
@@ -115,7 +116,7 @@ export const WorkshopBridgeProvider: React.FC<WorkshopBridgeProviderProps> = ({
             setPendingRelay(msg.initialRelay);
           } else if (msg.initialSubTab) {
             const initRelay: BoundlessRelayPayload = {
-              id: `init-subtab-${Date.now()}`,
+              id: `init-subtab-${++navSeqRef.current}-${Date.now()}`,
               targetWorkshopId: workshopId,
               subTab: msg.initialSubTab,
               files: [],
@@ -146,7 +147,7 @@ export const WorkshopBridgeProvider: React.FC<WorkshopBridgeProviderProps> = ({
           }
           if (msg.subTab) {
             const nextRelay: BoundlessRelayPayload = {
-              id: `subtab-${Date.now()}`,
+              id: `subtab-${++navSeqRef.current}-${Date.now()}`,
               targetWorkshopId: workshopId,
               subTab: msg.subTab,
               files: [],

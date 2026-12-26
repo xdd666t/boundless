@@ -161,7 +161,11 @@ func (s *IPCServer) AllowCORSHeaders(headers ...string) {
 }
 
 func (s *IPCServer) CheckAuth(r *http.Request) bool {
-	return s.checkAuth(r)
+	return s.checkAuth(r, true)
+}
+
+func (s *IPCServer) CheckAuthHeaderOnly(r *http.Request) bool {
+	return s.checkAuth(r, false)
 }
 
 func (s *IPCServer) RegisteredMethods() []string {
@@ -320,7 +324,7 @@ func (s *IPCServer) withLocalCORS(next http.Handler) http.Handler {
 			w.Header().Set("Access-Control-Max-Age", "600")
 		}
 		// 允许本地回环与桌面壳内嵌无界画布
-		w.Header().Set("Content-Security-Policy", "frame-ancestors 'self' http://127.0.0.1:* http://localhost:* http://*.localhost:* https://localhost:* mygo://*;")
+		w.Header().Set("Content-Security-Policy", "frame-ancestors 'self' http://127.0.0.1:* http://localhost:* http://*.localhost:* https://localhost:* mygo://* tauri://* app://*;")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -352,7 +356,7 @@ func isTrustedLoopbackOrigin(origin string) bool {
 		strings.HasSuffix(host, ".localhost")
 }
 
-func (s *IPCServer) checkAuth(r *http.Request) bool {
+func (s *IPCServer) checkAuth(r *http.Request, allowQueryToken bool) bool {
 	if !s.cfg.RequireToken {
 		return true
 	}
@@ -366,7 +370,7 @@ func (s *IPCServer) checkAuth(r *http.Request) bool {
 			token = strings.TrimSpace(auth[7:])
 		}
 	}
-	if token == "" {
+	if allowQueryToken && token == "" {
 		token = strings.TrimSpace(r.URL.Query().Get("token"))
 	}
 	return subtle.ConstantTimeCompare([]byte(token), []byte(s.cfg.SessionToken)) == 1
@@ -374,9 +378,10 @@ func (s *IPCServer) checkAuth(r *http.Request) bool {
 
 func (s *IPCServer) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	body := map[string]any{
-		"ok":      true,
-		"service": "boundlessd",
-		"pid":     os.Getpid(),
+		"ok":           true,
+		"service":      "boundlessd",
+		"pid":          os.Getpid(),
+		"requireToken": s.cfg.RequireToken,
 	}
 	if s.cfg.HealthExtra != nil {
 		for k, v := range s.cfg.HealthExtra() {
@@ -406,7 +411,7 @@ func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if !s.checkAuth(r) {
+	if !s.checkAuth(r, false) {
 		w.Header().Set("Content-Type", jsonContentTypeUTF8)
 		w.WriteHeader(http.StatusUnauthorized)
 		_ = json.NewEncoder(w).Encode(rpcResponse{
@@ -415,9 +420,23 @@ func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, maxRPCBodyBytes))
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxRPCBodyBytes+1))
 	if err != nil {
+		w.Header().Set("Content-Type", jsonContentTypeUTF8)
 		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(rpcResponse{
+			OK:    false,
+			Error: &rpcErrorBody{Code: "BAD_REQUEST", Message: "读取 JSON-RPC 请求体失败"},
+		})
+		return
+	}
+	if len(raw) > maxRPCBodyBytes {
+		w.Header().Set("Content-Type", jsonContentTypeUTF8)
+		w.WriteHeader(http.StatusRequestEntityTooLarge)
+		_ = json.NewEncoder(w).Encode(rpcResponse{
+			OK:    false,
+			Error: &rpcErrorBody{Code: "PAYLOAD_TOO_LARGE", Message: "JSON-RPC 请求体超出 8MB 上限"},
+		})
 		return
 	}
 	var req rpcRequest
@@ -449,7 +468,7 @@ func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *IPCServer) handleSSE(w http.ResponseWriter, r *http.Request) {
-	if !s.checkAuth(r) {
+	if !s.checkAuth(r, true) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}

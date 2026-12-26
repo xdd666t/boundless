@@ -38,17 +38,22 @@ const CategoryDefs: readonly { readonly id: EngineCategory; readonly label: stri
   { id: "system", label: "系统极客" },
 ];
 
-export const EnginesPage: React.FC = () => {
+export interface EnginesPageProps {
+  readonly authRequired?: boolean;
+  readonly onAuthRequiredChange?: (next: boolean) => void;
+}
+
+export const EnginesPage: React.FC<EnginesPageProps> = ({ authRequired, onAuthRequiredChange }) => {
   const env = useAppEnvironment();
   const store = useScopedStore(() => createEnginesStore(env));
   return (
     <EnginesStoreContext.Provider store={store}>
-      <EnginesPageView />
+      <EnginesPageView authRequired={authRequired} onAuthRequiredChange={onAuthRequiredChange} />
     </EnginesStoreContext.Provider>
   );
 };
 
-const EnginesPageView: React.FC = () => {
+const EnginesPageView: React.FC<EnginesPageProps> = ({ authRequired, onAuthRequiredChange }) => {
   const env = useAppEnvironment();
   const nav = useMoteNavigation();
   const store = EnginesStoreContext.useStoreApi();
@@ -64,6 +69,12 @@ const EnginesPageView: React.FC = () => {
   const jobsById = useStore(store, (s) => s.jobsById);
   const cancellingJobIds = useStore(store, (s) => s.cancellingJobIds);
   const [recheckingNative, setRecheckingNative] = useState(false);
+  const [localAuthRequired, setLocalAuthRequired] = useState(false);
+  const effectiveAuthRequired = authRequired !== undefined ? authRequired : localAuthRequired;
+  const updateAuthRequired = (next: boolean) => {
+    setLocalAuthRequired(next);
+    onAuthRequiredChange?.(next);
+  };
   const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const scrolledHighlightRef = useRef<string | null>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -155,9 +166,23 @@ const EnginesPageView: React.FC = () => {
         (typeof window !== "undefined" ? window.location.origin : "");
       const resp = await fetch(`${baseUrl.replace(/\/+$/, "")}/api/health`, { cache: "no-store" });
       const body = resp.ok
-        ? ((await resp.json().catch(() => null)) as { ok?: boolean; service?: string } | null)
+        ? ((await resp.json().catch(() => null)) as {
+            ok?: boolean;
+            service?: string;
+            requireToken?: boolean;
+          } | null)
         : null;
       if (body?.ok && body.service === "boundlessd") {
+        const localToken =
+          typeof env.backend.getSessionToken === "function" ? env.backend.getSessionToken() : "";
+        if (body.requireToken === true && !localToken) {
+          updateAuthRequired(true);
+          showMoteToast("本地引擎已启用令牌鉴权，请通过宿主挂载并填写令牌后使用", {
+            tone: "warning",
+          });
+          return;
+        }
+        updateAuthRequired(false);
         if (typeof env.backend.setHttpBaseUrl === "function" && baseUrl) {
           env.backend.setHttpBaseUrl(baseUrl);
         }
@@ -168,8 +193,10 @@ const EnginesPageView: React.FC = () => {
         showMoteToast("已连接本地引擎", { tone: "success" });
         return;
       }
+      updateAuthRequired(false);
       showMoteToast("仍未检测到本地引擎，请确认服务已启动后重试", { tone: "warning" });
     } catch {
+      updateAuthRequired(false);
       showMoteToast("仍未检测到本地引擎，请确认服务已启动后重试", { tone: "warning" });
     } finally {
       setRecheckingNative(false);
@@ -231,6 +258,7 @@ const EnginesPageView: React.FC = () => {
       >
         <MoteCard
           data-testid="engines-native-unavailable"
+          data-auth-required={effectiveAuthRequired ? "true" : "false"}
           className="flex max-w-md flex-col items-center gap-2.5 px-6 py-8 text-center"
         >
           <span
@@ -243,10 +271,14 @@ const EnginesPageView: React.FC = () => {
             <AlertCircle size={20} />
           </span>
           <div className="text-[14px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
-            引擎中心需连接本地引擎后使用
+            {effectiveAuthRequired
+              ? "本地引擎已运行，但已启用令牌鉴权"
+              : "引擎中心需连接本地引擎后使用"}
           </div>
           <p className="text-xs leading-5" style={{ color: "var(--mote-text-secondary)" }}>
-            当前为纯 Web 模式，无法读取或管理本机工具。请启动本地引擎后重新连接，即可浏览、下载和绑定开源组件。
+            {effectiveAuthRequired
+              ? "请通过宿主挂载并传入会话令牌，或开发联调时附带 --dev-no-token 启动。"
+              : "当前为纯 Web 模式，无法读取或管理本机工具。请启动本地引擎后重新连接，即可浏览、下载和绑定开源组件。"}
           </p>
           <MoteButton
             size="sm"
@@ -401,6 +433,7 @@ const EnginesPageView: React.FC = () => {
             const st = statusMeta(item);
             const highlighted = nav.highlightEngineId === item.spec.id;
             const isReady = item.status === "ready" || item.status === "builtin";
+            const hasBindCta = !isReady && !item.canInstallAuto && item.spec.tier === "sidecar";
             const isSubmitting = busyEngineIds.has(item.spec.id);
             const activeJob =
               item.status === "installing" && item.installJobId
@@ -490,6 +523,16 @@ const EnginesPageView: React.FC = () => {
                       </div>
                     )}
 
+                    {item.customPathMissing && item.customPath && (
+                      <div
+                        data-testid={`engine-custom-missing-${item.spec.id}`}
+                        className="rounded-[8px] px-2.5 py-1 text-[11px]"
+                        style={{ backgroundColor: "var(--mote-warning-soft)", color: "var(--mote-warning)" }}
+                      >
+                        原绑定路径已失效：{item.customPath}（可点击绑定图标更新或清除）
+                      </div>
+                    )}
+
                     {item.lastError && (
                       <div
                         className="rounded-[8px] px-2.5 py-1 text-[11px]"
@@ -541,7 +584,7 @@ const EnginesPageView: React.FC = () => {
                     </span>
 
                     <div className="flex items-center gap-1 shrink-0">
-                      {item.spec.tier !== "builtin" && (
+                      {item.spec.tier !== "builtin" && !hasBindCta && (
                         <MoteIconButton
                           size="sm"
                           title="绑定本机自定义路径"
@@ -617,6 +660,16 @@ const EnginesPageView: React.FC = () => {
                           onClick={() => void store.getState().rescan(item.spec.id)}
                         >
                           {rescanning ? "探测中..." : "探测"}
+                        </MoteButton>
+                      ) : hasBindCta ? (
+                        <MoteButton
+                          size="sm"
+                          variant="secondary"
+                          data-testid={`engine-bind-cta-${item.spec.id}`}
+                          icon={<Link2 size={12} />}
+                          onClick={() => store.getState().openBindModal(item)}
+                        >
+                          绑定路径
                         </MoteButton>
                       ) : isReady ? (
                         <span
@@ -832,9 +885,10 @@ const EnginesDialogsHost: React.FC = () => {
         footer={
           <div className="flex w-full items-center justify-between gap-2">
             <div>
-              {bindModal?.source === "custom_path" && (
+              {(bindModal?.source === "custom_path" || Boolean(bindModal?.customPath)) && (
                 <MoteButton
                   variant="ghost"
+                  data-testid="engines-clear-bind-btn"
                   disabled={submittingBind}
                   onClick={() => void store.getState().submitCustomPath("")}
                 >
@@ -862,6 +916,16 @@ const EnginesDialogsHost: React.FC = () => {
         }
       >
         <div className="flex flex-col gap-2.5">
+          {bindModal?.customPathMissing && bindModal.customPath && (
+            <div
+              data-testid="engines-bind-missing-notice"
+              className="rounded-[8px] px-2.5 py-1.5 text-[11px]"
+              style={{ backgroundColor: "var(--mote-warning-soft)", color: "var(--mote-warning)" }}
+            >
+              已保存的绑定路径已失效：
+              <span className="ml-1 font-mono break-all">{bindModal.customPath}</span>
+            </div>
+          )}
           {bindModal?.currentPath && bindModal.source !== "custom_path" && (
             <div
               className="rounded-[8px] px-2.5 py-1.5 text-[11px]"

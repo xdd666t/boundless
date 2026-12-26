@@ -18,7 +18,13 @@ export type KnownRpcMethod = keyof RpcMethodMap;
 export type KnownBackendEventTopic = keyof BackendEventTopicMap;
 
 export type { CoreBackendEventTopicMap, CoreRpcMethodMap };
-export { BackendClient, BackendRpcError, type HostActionDelegate } from "./BackendClient";
+export {
+  BackendClient,
+  BackendRpcError,
+  type EventStreamOpenInfo,
+  type EventStreamState,
+  type HostActionDelegate,
+} from "./BackendClient";
 export { AppEnvironmentProvider, useAppEnvironment, type AppEnvironment } from "./AppEnvironmentProvider";
 export {
   bindCoreBackendQueryInvalidations,

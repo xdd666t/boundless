@@ -40,6 +40,7 @@ type RPCRegistrar interface {
 	Register(method string, fn HandlerFunc)
 	RegisterHTTPHandler(pattern string, fn http.HandlerFunc)
 	CheckAuth(r *http.Request) bool
+	CheckAuthHeaderOnly(r *http.Request) bool
 	BaseURL() string
 	AllowCORSHeaders(headers ...string)
 }

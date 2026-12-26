@@ -62,11 +62,28 @@ export const DemoToastStack: React.FC<DemoToastStackProps> = ({ items, onDismiss
               <Icon size={12} />
             </span>
             <span className="min-w-0 flex-1 leading-snug">{item.message}</span>
+            {item.action ? (
+              <button
+                type="button"
+                data-testid={item.action.testId}
+                onClick={() => {
+                  item.action!.onClick();
+                  onDismiss(item.id);
+                }}
+                className="inline-flex h-6 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-[6px] px-2 text-[11px] font-semibold transition-opacity hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--demo-accent)]"
+                style={{
+                  backgroundColor: "var(--demo-accent-solid-bg)",
+                  color: "var(--demo-accent-solid-fg)",
+                }}
+              >
+                {item.action.label}
+              </button>
+            ) : null}
             <button
               type="button"
               aria-label="关闭提示"
               onClick={() => onDismiss(item.id)}
-              className="demo-hover-btn inline-flex h-5 w-5 shrink-0 items-center justify-center rounded"
+              className="demo-hover-btn inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded"
               style={{ color: "var(--demo-tertiary)" }}
             >
               <X size={12} />

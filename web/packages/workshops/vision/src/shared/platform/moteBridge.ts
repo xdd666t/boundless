@@ -496,8 +496,14 @@ export function createMotePlatformBridge(
 
     subscribeJobs(handler: (ev: VisionJobUpdate) => void): () => void {
       return env.backend.subscribe('jobs.updated', (payload) => {
-        if (payload && typeof payload === 'object') {
-          handler(payload as unknown as VisionJobUpdate);
+        if (!payload || typeof payload !== 'object') return;
+        const envelope = payload as { job?: unknown };
+        const candidate =
+          envelope.job && typeof envelope.job === 'object'
+            ? (envelope.job as Partial<VisionJobUpdate>)
+            : (payload as Partial<VisionJobUpdate>);
+        if (candidate.id && candidate.status) {
+          handler(candidate as VisionJobUpdate);
         }
       });
     },

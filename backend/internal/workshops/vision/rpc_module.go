@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/xdd666t/boundless/backend/internal/core/contract"
 	"github.com/xdd666t/boundless/backend/internal/core/foundation"
@@ -217,6 +218,11 @@ func (r *Runtime) handleOnlineBinary(reg contract.RPCRegistrar, w http.ResponseW
 	}
 	w.Header().Set("Content-Type", res.MimeType)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox")
+	mimeBase := strings.TrimSpace(strings.Split(res.MimeType, ";")[0])
+	if strings.EqualFold(mimeBase, "image/svg+xml") {
+		w.Header().Set("Content-Disposition", "attachment")
+	}
 	w.Header().Set("X-Mote-Ext", res.Ext)
 	w.Header().Set("X-Mote-Width", strconv.Itoa(res.Width))
 	w.Header().Set("X-Mote-Height", strconv.Itoa(res.Height))
@@ -235,7 +241,7 @@ func (r *Runtime) handleReverseSearch(reg contract.RPCRegistrar, w http.Response
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if !reg.CheckAuth(req) {
+	if !reg.CheckAuthHeaderOnly(req) {
 		writeVisionJSONError(w, http.StatusUnauthorized, "本地会话鉴权失败，请重启应用")
 		return
 	}
@@ -254,12 +260,24 @@ func (r *Runtime) handleReverseSearch(reg contract.RPCRegistrar, w http.Response
 	_ = json.NewEncoder(w).Encode(res)
 }
 
+func decodeVisionHeaderValue(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	unescaped, err := url.PathUnescape(trimmed)
+	if err != nil || !utf8.ValidString(unescaped) || strings.ContainsRune(unescaped, '\uFFFD') {
+		return trimmed
+	}
+	return unescaped
+}
+
 func (r *Runtime) handleWriteFile(reg contract.RPCRegistrar, w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if !reg.CheckAuth(req) {
+	if !reg.CheckAuthHeaderOnly(req) {
 		writeVisionJSONError(w, http.StatusUnauthorized, "本地会话鉴权失败，请重启应用")
 		return
 	}
@@ -269,9 +287,9 @@ func (r *Runtime) handleWriteFile(reg contract.RPCRegistrar, w http.ResponseWrit
 		writeVisionJSONError(w, http.StatusBadRequest, "读取写入数据失败")
 		return
 	}
-	targetPath, _ := url.QueryUnescape(strings.TrimSpace(req.Header.Get("X-Vision-Target-Path")))
-	outputDir, _ := url.QueryUnescape(strings.TrimSpace(req.Header.Get("X-Vision-Dir")))
-	fileName, _ := url.QueryUnescape(strings.TrimSpace(req.Header.Get("X-Vision-File-Name")))
+	targetPath := decodeVisionHeaderValue(req.Header.Get("X-Vision-Target-Path"))
+	outputDir := decodeVisionHeaderValue(req.Header.Get("X-Vision-Dir"))
+	fileName := decodeVisionHeaderValue(req.Header.Get("X-Vision-File-Name"))
 	if fileName == "" {
 		fileName = strings.TrimSpace(req.URL.Query().Get("name"))
 	}

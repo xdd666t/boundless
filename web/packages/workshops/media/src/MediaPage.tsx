@@ -39,7 +39,9 @@ const DEFAULT_AVAIL: MediaAvailability = {
   sileroVadPath: "",
 };
 
-export const MediaPage: React.FC = () => {
+export const MediaPage: React.FC<{ readonly authRequired?: boolean }> = ({
+  authRequired = false,
+}) => {
   const env = useAppEnvironment();
   const nav = useMoteNavigation();
 
@@ -105,7 +107,9 @@ export const MediaPage: React.FC = () => {
       if (j.kind === "media.transcribe" && j.outputPath.toLowerCase().endsWith(".srt")) {
         setLatestSrtEvent({ path: j.outputPath, jobId: j.id });
       }
-      if (j.kind !== "media.ytdlp") {
+      if (j.kind === "media.ytdlp") {
+        showMoteToast(`下载完成，已保存至 ${j.outputPath}`, { tone: "success" });
+      } else {
         registerOutputFile(j.outputPath);
       }
     });
@@ -173,7 +177,11 @@ export const MediaPage: React.FC = () => {
 
   const handleAddMediaFiles = async () => {
     if (!nativeBackend) {
-      showMoteToast("当前为纯 Web 模式，该操作需连接本地引擎后使用");
+      showMoteToast(
+        authRequired
+          ? "本地引擎已启用令牌鉴权，请通过宿主挂载并传入会话令牌，或开发联调时附带 --dev-no-token 启动"
+          : "当前为纯 Web 模式，该操作需连接本地引擎后使用",
+      );
       return;
     }
     try {
@@ -218,7 +226,12 @@ export const MediaPage: React.FC = () => {
     dragDepthRef.current = 0;
     setDropActive(false);
     if (!nativeBackend) {
-      showMoteToast("纯 Web 模式无法直接处理本地音视频，请连接本地引擎", { tone: "warning" });
+      showMoteToast(
+        authRequired
+          ? "本地引擎已启用令牌鉴权，请通过宿主挂载并传入会话令牌"
+          : "纯 Web 模式无法直接处理本地音视频，请连接本地引擎",
+        { tone: "warning" },
+      );
       return;
     }
     const dropped = Array.from(e.dataTransfer?.files ?? []);
@@ -232,22 +245,33 @@ export const MediaPage: React.FC = () => {
       showMoteToast("未检测到支持的音视频文件（如 MP4/MKV/MOV/MP3/WAV）", { tone: "warning" });
       return;
     }
-    void Promise.all(supported.map((f) => env.backend.stageFile(f)))
-      .then((refs) => {
-        appendMediaRefs(refs);
-        if (skipped > 0) {
-          showMoteToast(`已拖入导入 ${refs.length} 个音视频文件，跳过 ${skipped} 个不支持文件`, {
-            tone: "warning",
-          });
-        } else {
-          showMoteToast(`已拖入导入 ${refs.length} 个音视频文件`, { tone: "success" });
-        }
-      })
-      .catch((err) => {
-        showMoteToast(err instanceof Error ? err.message : "拖入音视频文件失败，请重试", {
-          tone: "error",
+    void Promise.allSettled(supported.map((f) => env.backend.stageFile(f))).then((settled) => {
+      const refs: LocalFileRef[] = [];
+      let failedCount = 0;
+      for (const s of settled) {
+        if (s.status === "fulfilled") refs.push(s.value);
+        else failedCount += 1;
+      }
+      if (refs.length > 0) appendMediaRefs(refs);
+      const totalSkipped = skipped + failedCount;
+      if (refs.length === 0) {
+        showMoteToast("拖入音视频文件失败，请重试", { tone: "error" });
+      } else if (failedCount > 0 && skipped > 0) {
+        showMoteToast(`已拖入导入 ${refs.length} 个音视频文件，跳过 ${totalSkipped} 个不支持或失败文件`, {
+          tone: "warning",
         });
-      });
+      } else if (failedCount > 0) {
+        showMoteToast(`已拖入导入 ${refs.length} 个音视频文件，跳过 ${failedCount} 个失败文件`, {
+          tone: "warning",
+        });
+      } else if (skipped > 0) {
+        showMoteToast(`已拖入导入 ${refs.length} 个音视频文件，跳过 ${skipped} 个不支持文件`, {
+          tone: "warning",
+        });
+      } else {
+        showMoteToast(`已拖入导入 ${refs.length} 个音视频文件`, { tone: "success" });
+      }
+    });
   };
 
   const removeFile = (token: string) => {
@@ -290,7 +314,9 @@ export const MediaPage: React.FC = () => {
         >
           {nativeBackend
             ? "松开即可导入本地音视频文件"
-            : "纯 Web 模式无法直接处理本地音视频，请连接本地引擎"}
+            : authRequired
+              ? "本地引擎已启用令牌鉴权，请通过宿主挂载并传入会话令牌"
+              : "纯 Web 模式无法直接处理本地音视频，请连接本地引擎"}
         </div>
       )}
       <div
@@ -348,6 +374,7 @@ export const MediaPage: React.FC = () => {
         {tab === "ffmpeg" && (
           <FFmpegStudioTab
             nativeBackend={nativeBackend}
+            authRequired={authRequired}
             avail={avail}
             files={files}
             activeIndex={activeIndex}
@@ -360,6 +387,7 @@ export const MediaPage: React.FC = () => {
         {tab === "concat_gif" && (
           <ConcatGifTab
             nativeBackend={nativeBackend}
+            authRequired={authRequired}
             ffmpegReady={avail.ffmpegReady}
             files={files}
             activeIndex={activeIndex}
@@ -368,10 +396,18 @@ export const MediaPage: React.FC = () => {
             onAddFiles={() => void handleAddMediaFiles()}
           />
         )}
-        {tab === "ytdlp" && <YtdlpStudioTab nativeBackend={nativeBackend} avail={avail} initialUrl={ytInitialUrl} />}
+        {tab === "ytdlp" && (
+          <YtdlpStudioTab
+            nativeBackend={nativeBackend}
+            authRequired={authRequired}
+            avail={avail}
+            initialUrl={ytInitialUrl}
+          />
+        )}
         {tab === "sherpa" && (
           <SherpaStudioTab
             nativeBackend={nativeBackend}
+            authRequired={authRequired}
             avail={avail}
             activeFile={files[activeIndex] ?? files[0] ?? null}
             latestSrtEvent={latestSrtEvent}

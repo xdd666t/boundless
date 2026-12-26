@@ -1,9 +1,16 @@
 export type DemoToastTone = "info" | "success" | "warning" | "error";
 
+export interface DemoToastAction {
+  readonly label: string;
+  readonly onClick: () => void;
+  readonly testId?: string;
+}
+
 export interface DemoToastItem {
   readonly id: string;
   readonly message: string;
   readonly tone: DemoToastTone;
+  readonly action?: DemoToastAction;
 }
 
 export type DemoUpdatePhase =

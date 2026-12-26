@@ -11,7 +11,7 @@ export type BoundlessFileKind =
   | "other";
 
 const IMG_EXTS = new Set(["png", "jpg", "jpeg", "webp", "avif", "heic", "jxl", "bmp", "tif", "tiff", "svg", "gif", "ico", "qoi"]);
-const OFFICE_EXTS = new Set(["docx", "doc", "xlsx", "xls", "csv", "pptx", "ppt", "md", "epub", "html", "typ", "rtf"]);
+const OFFICE_EXTS = new Set(["docx", "doc", "xlsx", "xls", "csv", "tsv", "pptx", "ppt", "md", "markdown", "epub", "html", "htm", "typ", "tex", "rtf"]);
 const VIDEO_EXTS = new Set(["mp4", "mkv", "mov", "webm", "avi", "flv", "ts", "m4v", "wmv"]);
 const AUDIO_EXTS = new Set(["mp3", "m4a", "wav", "flac", "ogg", "aac", "opus", "wma"]);
 const ARCHIVE_EXTS = new Set(["zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "xz", "zst", "iso"]);
@@ -60,12 +60,13 @@ export interface BoundlessSniffHit {
 
 export function resolveDocAutoSubTab(fileNames: readonly string[]): string {
   const exts = fileNames.map((n) => (n.includes(".") ? n.slice(n.lastIndexOf(".") + 1).toLowerCase() : ""));
-  if (exts.some((e) => ["docx", "doc", "md", "markdown", "html", "htm", "txt"].includes(e))) {
+  if (exts.some((e) => ["docx", "doc", "md", "markdown", "html", "htm"].includes(e))) {
     return "word-studio";
   }
   if (exts.some((e) => ["xlsx", "xls", "csv", "tsv"].includes(e))) return "excel-studio";
   if (exts.some((e) => ["pptx", "ppt"].includes(e))) return "ppt-studio";
   if (exts.some((e) => e === "pdf")) return "pdf-pages";
+  if (exts.some((e) => e === "txt")) return "word-studio";
   if (exts.some((e) => ["epub", "tex", "rtf", "typ"].includes(e))) return "doc-engine-convert";
   if (exts.some((e) => IMG_EXTS.has(e))) return "image-to-pdf";
   return "pdf-pages";

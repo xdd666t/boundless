@@ -9,10 +9,15 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/xdd666t/boundless/backend/internal/core/contract"
 )
 
 func TestPDFCPUFullRoundtripAndOfficeScrub(t *testing.T) {
@@ -382,5 +387,141 @@ func TestFivePDFWriteOpsBlockSamePathAndDeduplicate(t *testing.T) {
 		if second.OutputPath == first.OutputPath {
 			t.Fatalf("%s must deduplicate existing output path, got same %s", op.name, second.OutputPath)
 		}
+	}
+}
+
+type stubDocRegistrar struct {
+	authOK bool
+}
+
+func (s stubDocRegistrar) Register(string, contract.HandlerFunc)        {}
+func (s stubDocRegistrar) RegisterHTTPHandler(string, http.HandlerFunc) {}
+func (s stubDocRegistrar) CheckAuth(*http.Request) bool                 { return s.authOK }
+func (s stubDocRegistrar) CheckAuthHeaderOnly(*http.Request) bool       { return s.authOK }
+func (s stubDocRegistrar) BaseURL() string                              { return "http://127.0.0.1:0" }
+func (s stubDocRegistrar) AllowCORSHeaders(...string)                   {}
+
+func TestDocRound4TypstStreamScrubWriteFileAndCJKCache(t *testing.T) {
+	dir := t.TempDir()
+	rt := NewRuntime(func(id string) (string, bool) {
+		if id == "typst" {
+			return filepath.Join(dir, "never-launched-typst.exe"), true
+		}
+		return "", false
+	}, nil)
+	ctx := context.Background()
+
+	// 1. Typst 仅允许 .typ 输入，非 .typ 立即报错且不启动进程
+	mdPath := filepath.Join(dir, "readme.md")
+	_ = os.WriteFile(mdPath, []byte("# Title"), 0o600)
+	if _, err := rt.ConvertDocument(ctx, ConvertDocRequest{
+		InputPath:    mdPath,
+		TargetFormat: "pdf",
+		EngineHint:   "typst",
+	}); err == nil || !strings.Contains(err.Error(), "Typst 仅支持编译 .typ 源码文件") {
+		t.Fatalf("expected typst extension validation error, got %v", err)
+	}
+
+	// 2. ScrubOfficeMetadata 流式写盘，剥离隐私并保留正文，且不残留临时文件
+	docxPath := filepath.Join(dir, "stream.docx")
+	createFakeDocx(t, docxPath)
+	scrubbed, err := ScrubOfficeMetadata(docxPath)
+	if err != nil {
+		t.Fatalf("stream ScrubOfficeMetadata failed: %v", err)
+	}
+	meta, err := InspectOfficeMetadata(scrubbed)
+	if err != nil || meta.Props["creator"] != "" {
+		t.Fatalf("expected stripped creator, got %+v err=%v", meta, err)
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, ent := range entries {
+		if strings.Contains(ent.Name(), ".mote-scrub-") {
+			t.Fatalf("unexpected scrub temp file leftover: %s", ent.Name())
+		}
+	}
+
+	// 3. POST /api/doc/write-file：方法/鉴权/空载荷/相对路径/目录写入与 % 文件名安全去重/绝对路径写入
+	recGet := httptest.NewRecorder()
+	rt.handleWriteFile(stubDocRegistrar{authOK: true}, recGet, httptest.NewRequest(http.MethodGet, "/api/doc/write-file", nil))
+	if recGet.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("expected 405 for GET, got %d", recGet.Code)
+	}
+
+	recUnauth := httptest.NewRecorder()
+	rt.handleWriteFile(stubDocRegistrar{authOK: false}, recUnauth, httptest.NewRequest(http.MethodPost, "/api/doc/write-file", bytes.NewReader([]byte("ok"))))
+	if recUnauth.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 when unauthenticated, got %d", recUnauth.Code)
+	}
+
+	recEmpty := httptest.NewRecorder()
+	rt.handleWriteFile(stubDocRegistrar{authOK: true}, recEmpty, httptest.NewRequest(http.MethodPost, "/api/doc/write-file", bytes.NewReader(nil)))
+	if recEmpty.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for empty body, got %d", recEmpty.Code)
+	}
+
+	reqRel := httptest.NewRequest(http.MethodPost, "/api/doc/write-file", bytes.NewReader([]byte("%PDF-1.4")))
+	reqRel.Header.Set("X-Doc-Target-Path", "relative/escape.pdf")
+	recRel := httptest.NewRecorder()
+	rt.handleWriteFile(stubDocRegistrar{authOK: true}, recRel, reqRel)
+	if recRel.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for relative target path, got %d", recRel.Code)
+	}
+
+	outDir := filepath.Join(dir, "exports")
+	doDirWrite := func() string {
+		req := httptest.NewRequest(http.MethodPost, "/api/doc/write-file", bytes.NewReader([]byte("%PDF-1.4-payload")))
+		req.Header.Set("X-Doc-Dir", url.QueryEscape(outDir))
+		req.Header.Set("X-Doc-File-Name", "100%report.pdf")
+		rec := httptest.NewRecorder()
+		rt.handleWriteFile(stubDocRegistrar{authOK: true}, rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 for dir write, got %d body=%s", rec.Code, rec.Body.String())
+		}
+		return rec.Body.String()
+	}
+	b1 := doDirWrite()
+	b2 := doDirWrite()
+	if !strings.Contains(b1, "100%report.pdf") || !strings.Contains(b2, "100%report_1.pdf") {
+		t.Fatalf("expected literal percent filename & dedup, got b1=%s b2=%s", b1, b2)
+	}
+
+	// 非法 % 序列与 '+' 字面保留（PathUnescape 不把 '+' 转为 ' '）
+	for _, wantName := range []string{"100%bad.txt", "a+b.pdf"} {
+		req := httptest.NewRequest(http.MethodPost, "/api/doc/write-file", bytes.NewReader([]byte("ok")))
+		req.Header.Set("X-Doc-Dir", url.QueryEscape(outDir))
+		req.Header.Set("X-Doc-File-Name", wantName)
+		rec := httptest.NewRecorder()
+		rt.handleWriteFile(stubDocRegistrar{authOK: true}, rec, req)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), wantName) {
+			t.Fatalf("expected %q preserved verbatim, got code=%d body=%s", wantName, rec.Code, rec.Body.String())
+		}
+	}
+	if got := decodeDocHeaderValue("%FF%FE"); got != "%FF%FE" {
+		t.Fatalf("expected invalid UTF-8 percent escape returned verbatim, got %q", got)
+	}
+
+	exactDest := filepath.Join(outDir, "exact.pdf")
+	reqExact := httptest.NewRequest(http.MethodPost, "/api/doc/write-file", bytes.NewReader([]byte("%PDF-exact")))
+	reqExact.Header.Set("X-Doc-Target-Path", url.QueryEscape(exactDest))
+	recExact := httptest.NewRecorder()
+	rt.handleWriteFile(stubDocRegistrar{authOK: true}, recExact, reqExact)
+	if recExact.Code != http.StatusOK {
+		t.Fatalf("expected 200 for exact write, got %d body=%s", recExact.Code, recExact.Body.String())
+	}
+	gotExact, err := os.ReadFile(exactDest)
+	if err != nil || string(gotExact) != "%PDF-exact" {
+		t.Fatalf("exact written content mismatch: %q err=%v", gotExact, err)
+	}
+
+	// 4. ensureCJKFontInstalled 不再被 sync.Once 锁死，并发调用无竞态
+	cjkFontMu.Lock()
+	cjkFontName = ""
+	cjkFontMu.Unlock()
+	doneCh := make(chan string, 2)
+	go func() { doneCh <- ensureCJKFontInstalled(ctx) }()
+	go func() { doneCh <- ensureCJKFontInstalled(ctx) }()
+	f1, f2 := <-doneCh, <-doneCh
+	if f1 != f2 {
+		t.Fatalf("expected consistent concurrent ensureCJKFontInstalled result, got %q vs %q", f1, f2)
 	}
 }

@@ -27,9 +27,10 @@
    - `active`: 布尔值，当前画布是否处于激活可见态
    - `hostCapabilities`: `{ nativeDialogs?, commandPalette?, fileTray?, settingsRoute?, hostToast? }`
    - `initialRelay?`: 可选初始跨工坊文件接力载荷（含 Transferable `ArrayBuffer` 或流式暂存句柄）
-   - `initialSubTab?`: 可选初始子工具标签页标识（兼容同时下发 `boundless:navigate-subtab`）
+   - `initialSubTab?`: 可选初始子工具标签页标识（首次握手仅通过 `boundless:init` 携带，不再冗余补发 `boundless:navigate-subtab`；后续动态切页仍通过 `boundless:navigate-subtab` 下发）
    - `highlightEngineId?`: 可选需在引擎中心高亮的引擎 ID
-5. 后续所有后端 HTTP/RPC 请求（`POST /api/rpc`、`POST /api/stage-file` 等）使用 `X-Boundless-Token` 请求头鉴权。
+5. 后续所有后端 HTTP/RPC 请求（`POST /api/rpc`、`POST /api/stage-file` 等）严格仅接受 `X-Boundless-Token` 请求头鉴权（拒绝 `?token=` 查询参数）。`/api/health` 会返回 `"requireToken": boolean`（不含令牌值），供独立打开的画布判定是否需宿主注入令牌；CSP `frame-ancestors` 覆盖本地回环与 `mygo://* tauri://* app://*`。
+6. `GET /api/local-file/<token>` 基于 192-bit 不透明随机令牌提供媒体流 Range 访问，不校验会话令牌（保证 `<img>/<video>` 直链预览）。
 
 ### 浏览器 SSE 鉴权限制说明
 
